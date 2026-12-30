@@ -35,10 +35,6 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.outOfDate;
     case "commandPanicked":
       return copy.panicked;
-    case "guidelineNotFound":
-      return copy.guidelineMissing;
-    case "stickyNoteClosed":
-      return copy.stickyNoteClosed;
     case "chatMessageNotDeletable":
       return copy.chatMessageNotDeletable;
     case "storageFailed":
@@ -53,7 +49,6 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
     case "chatMessageNotFound":
     case "chatChannelNotFound":
     case "chatThreadNotFound":
-    case "stickyNoteNotFound":
       return copy.notFound;
     case "dependencyCycle":
       return copy.dependencyCycle;
@@ -63,6 +58,16 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.invalidTransition;
     case "notPermitted":
       return copy.notPermitted;
+    case "laneUnavailable":
+      return copy.laneUnavailable;
+    case "laneUnreachable":
+      return copy.laneUnreachable;
+    case "laneNotPaused":
+      return copy.laneNotPaused;
+    case "laneNotResumed":
+      return copy.laneNotResumed;
+    case "laneFinished":
+      return copy.laneFinished;
     default:
       return error.message;
   }

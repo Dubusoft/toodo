@@ -96,6 +96,24 @@ describe("web platform", () => {
     expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0, 0, 0]);
   });
 
+  it("closes the shown notifications of settled decisions only", async () => {
+    const tags = ["chat-4", "chat-9", "thread-5-awaiting", "thread-6-awaiting", "task-1"];
+    const shown = tags.map((tag) => ({ tag, close: vi.fn() }));
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration: async () => ({ getNotifications: async () => shown }) },
+    });
+    const settled = vi.fn(async (_tags: readonly string[]) => ["chat-4", "thread-6-awaiting"]);
+    try {
+      await createWebPlatform().clearSettledNotifications(settled);
+    } finally {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+
+    expect(settled).toHaveBeenCalledExactlyOnceWith(["chat-4", "chat-9", "thread-5-awaiting", "thread-6-awaiting"]);
+    expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0, 0, 1, 0]);
+  });
+
   it("clears no notifications without a service worker", async () => {
     await expect(createWebPlatform().clearChatNotifications({ thread: 5 }, 5)).resolves.toBeUndefined();
   });
@@ -228,6 +246,71 @@ describe("capacitor platform", () => {
     await expect(createCapacitorPlatform({ Plugins: {} }).appReady()).resolves.toBeUndefined();
   });
 
+  describe("live update", () => {
+    const bundle = (id: string, version: string, status = "success") => ({ id, version, status });
+    const updater = (next: ReturnType<typeof bundle> | null, current = bundle("cur", "1.0.0")) => {
+      const listeners = new Map<string, (event: { bundle: ReturnType<typeof bundle> }) => void>();
+      const remove = vi.fn(async () => {});
+      return {
+        listeners,
+        remove,
+        plugin: {
+          notifyAppReady: vi.fn(async () => ({})),
+          getNextBundle: vi.fn(async () => next),
+          current: vi.fn(async () => ({ bundle: current })),
+          set: vi.fn(async () => {}),
+          addListener: vi.fn((event: string, cb: (event: { bundle: ReturnType<typeof bundle> }) => void) => {
+            listeners.set(event, cb);
+            return { remove };
+          }),
+        },
+      };
+    };
+    const appUpdate = (CapacitorUpdater: object) => createCapacitorPlatform({ Plugins: { CapacitorUpdater } }).appUpdate!;
+
+    it("reports the version of a queued successful bundle", async () => {
+      await expect(appUpdate(updater(bundle("new", "2.0.0")).plugin).ready!()).resolves.toBe("2.0.0");
+    });
+
+    it("reports no ready bundle when none is queued, it is the running or builtin one, or it did not download", async () => {
+      await expect(appUpdate(updater(null).plugin).ready!()).resolves.toBeNull();
+      await expect(appUpdate(updater(bundle("cur", "1.0.0")).plugin).ready!()).resolves.toBeNull();
+      await expect(appUpdate(updater(bundle("builtin", "1.0.0")).plugin).ready!()).resolves.toBeNull();
+      await expect(appUpdate(updater(bundle("new", "2.0.0", "downloading")).plugin).ready!()).resolves.toBeNull();
+    });
+
+    it("restarts into the queued bundle, and does nothing when none is ready", async () => {
+      const queued = updater(bundle("new", "2.0.0"));
+      await appUpdate(queued.plugin).restart!();
+      expect(queued.plugin.set).toHaveBeenCalledExactlyOnceWith({ id: "new" });
+
+      const none = updater(null);
+      await appUpdate(none.plugin).restart!();
+      expect(none.plugin.set).not.toHaveBeenCalled();
+    });
+
+    it("announces a download from either event and removes both listeners when unsubscribed", async () => {
+      const { plugin, listeners, remove } = updater(null);
+      const ready = vi.fn();
+
+      const stop = appUpdate(plugin).onReady!(ready);
+      listeners.get("updateAvailable")!({ bundle: bundle("a", "2.0.0") });
+      listeners.get("setNext")!({ bundle: bundle("b", "2.0.1") });
+      stop();
+
+      expect([...listeners.keys()].sort()).toEqual(["setNext", "updateAvailable"]);
+      expect(ready.mock.calls).toEqual([["2.0.0"], ["2.0.1"]]);
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    });
+
+    it("has no ready, onReady, or restart without the plugin", () => {
+      const { appUpdate: update } = createCapacitorPlatform({ Plugins: {} });
+      expect(update!.ready).toBeUndefined();
+      expect(update!.onReady).toBeUndefined();
+      expect(update!.restart).toBeUndefined();
+    });
+  });
+
   it("maps network status changes and removes its listener", async () => {
     let listener: (status: { connected: boolean }) => void = () => {};
     const remove = vi.fn(async () => {});
@@ -332,6 +415,32 @@ describe("capacitor platform", () => {
     expect(registration).toStrictEqual({ kind: "native", platform: "fcm", token: "fcm-token", publicKey: "key" });
   });
 
+  it("says the app handles the clear signal when its key plugin does", async () => {
+    let registered: (data: { value: string }) => void = () => {};
+    const PushNotifications = {
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
+        if (event === "registration") registered = cb;
+        return { remove: async () => {} };
+      }),
+      register: vi.fn(async () => registered({ value: "fcm-token" })),
+    };
+    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: "key", clears: true })) };
+
+    const registration = await createCapacitorPlatform({
+      getPlatform: () => "android",
+      Plugins: { PushNotifications, ToodoPushKey },
+    }).pushRegister();
+
+    expect(registration).toStrictEqual({
+      kind: "native",
+      platform: "fcm",
+      token: "fcm-token",
+      publicKey: "key",
+      clears: true,
+    });
+  });
+
   it.each([
     { receive: "prompt", permission: "prompt" },
     { receive: "prompt-with-rationale", permission: "denied" },
@@ -409,6 +518,53 @@ describe("capacitor platform", () => {
 
     await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ channel: 2 }, 6);
 
+    expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
+  });
+
+  it.each<{ shape: string; delivered: (tag: string) => { id: number | string; tag?: string; data: { tag: string } } }>([
+    { shape: "Android, with a tag", delivered: (tag: string) => ({ id: 0, tag, data: { tag } }) },
+    { shape: "iOS, with data.tag only", delivered: (tag: string) => ({ id: tag, tag: undefined, data: { tag } }) },
+  ])("removes the delivered notifications of settled decisions only ($shape)", async ({ delivered }) => {
+    const notifications = ["chat-4", "chat-8", "thread-5-awaiting", "thread-6-awaiting", "task-7"].map(delivered);
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({ notifications })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+    const settled = vi.fn(async (_tags: readonly string[]) => ["chat-4", "thread-5-awaiting"]);
+
+    await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearSettledNotifications(settled);
+
+    expect(settled).toHaveBeenCalledExactlyOnceWith(["chat-4", "chat-8", "thread-5-awaiting", "thread-6-awaiting"]);
+    expect(PushNotifications.removeDeliveredNotifications).toHaveBeenCalledExactlyOnceWith({
+      notifications: [notifications[0], notifications[2]].map(({ id, tag }) => ({ id, tag })),
+    });
+  });
+
+  it("asks about no notifications while none may be a decision's", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({ notifications: [{ id: 1, tag: "task-7", data: {} }] })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+    const settled = vi.fn(async (_tags: readonly string[]) => []);
+
+    await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearSettledNotifications(settled);
+
+    expect(settled).not.toHaveBeenCalled();
+    expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
+  });
+
+  it("keeps the tray when asking which decisions are over fails", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({ notifications: [{ id: 1, tag: "chat-4" }] })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+    const settled = vi.fn(async () => {
+      throw new Error("offline");
+    });
+
+    await expect(
+      createCapacitorPlatform({ Plugins: { PushNotifications } }).clearSettledNotifications(settled),
+    ).resolves.toBeUndefined();
     expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
   });
 

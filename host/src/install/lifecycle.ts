@@ -8,7 +8,7 @@ import { DORI_SRC } from "../dori-install.ts";
 import { readText } from "../fs-sync.ts";
 import { type Env, type Run, UNIT } from "../util.ts";
 import { binaryOf, type Install, paths, writeAtomic } from "./paths.ts";
-import { mustPowershell, ownsLegacyTask, pidFile, stopTaskScript, TASK_PATH, taskName, taskTn } from "./task-windows.ts";
+import { mustPowershell, pidFile, stopTaskScript, TASK_PATH, taskName, taskTn } from "./task-windows.ts";
 import { LAUNCHD_LABEL } from "./unit-launchd.ts";
 import { environment } from "./unit-systemd.ts";
 
@@ -109,7 +109,7 @@ export const start = async (d: Deps, install: Install): Promise<void> => {
     case "task":
       // The task ignores a start while it runs, so a restart ends the running wrapper first.
       await mustPowershell(d, `starting the task ${TASK_PATH}${taskName(d.env)}`, [
-        stopTaskScript(d.env, install, await ownsLegacyTask(d)),
+        stopTaskScript(d.env, install),
         `$Out = & schtasks.exe /Run /TN ${taskTn(d.env)} 2>&1`,
         "if ($LASTEXITCODE -ne 0) { throw ('schtasks /Run exited with ' + $LASTEXITCODE + ': ' + ($Out -join ' ')) }",
       ].join("\n"));
@@ -141,7 +141,7 @@ export const stop = async (d: Deps, install: Install): Promise<void> => {
       await stopLaunchd(d);
       return;
     case "task":
-      await mustPowershell(d, `stopping the task ${TASK_PATH}${taskName(d.env)}`, stopTaskScript(d.env, install, await ownsLegacyTask(d)));
+      await mustPowershell(d, `stopping the task ${TASK_PATH}${taskName(d.env)}`, stopTaskScript(d.env, install));
       return;
     case "process": {
       const pid = runningPid(install);

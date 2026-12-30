@@ -11,6 +11,7 @@ import { formatFull, formatWhen } from "@/lib/timeline";
 import { platform } from "@/platform";
 import {
   askPermission,
+  clearSettledNotifications,
   disablePush,
   enablePush,
   getPushState,
@@ -192,9 +193,9 @@ function PushControls({ state }: { state: PushState }) {
 }
 
 /**
- * In the mobile app, asks for notification permission once the session is signed in: on mount, which covers people
- * signed in before the app asked, and on each sign-in after. Only an undecided permission is asked about (see
- * `promptPushAfterSignIn`), and the Notifications settings then show the outcome.
+ * Once the session is signed in, on mount, which covers people signed in before, and on each sign-in after: sets up the
+ * mobile app's notifications (see `promptPushAfterSignIn`), whose outcome the Notifications settings then show, and
+ * takes the notifications of decisions that are over out of the tray.
  */
 export function usePushPromptAfterSignIn() {
   const queryClient = useQueryClient();
@@ -207,7 +208,11 @@ export function usePushPromptAfterSignIn() {
   useEffect(() => {
     const prompt = () => {
       if (!isSignedIn()) return;
-      void promptPushAfterSignIn(messages.current).then(() => queryClient.invalidateQueries({ queryKey: pushKey }));
+      void promptPushAfterSignIn(messages.current).then(() => {
+        // Only now: iOS lets the app read its tray once it has registered for pushes.
+        void clearSettledNotifications();
+        return queryClient.invalidateQueries({ queryKey: pushKey });
+      });
     };
     prompt();
     return subscribeToken(prompt);

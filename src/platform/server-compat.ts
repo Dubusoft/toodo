@@ -1,6 +1,8 @@
 /**
- * Whether the `toodo-server` the app is about to talk to is one this build can use. Native shells (Tauri, Capacitor)
- * and the web app call `checkServer()` before anything else.
+ * Whether the `toodo-server` the app talks to is one this build can use. The app checks it once signed in, since the
+ * check needs the stored token, and again after each reconnect: `ServerCompatBanner`, which `src/App.tsx` renders,
+ * runs `checkServer()` and warns while the server is older than `MIN_SERVER_VERSION`. Nothing waits for the check, and
+ * the native shells (Tauri, Capacitor) load the same app, so they show the same warning.
  *
  * The check runs the `app_info` command through `invoke` (`POST /api/rpc/app_info`, answering `{ name: "toodo",
  * version }`), so it reaches the active server the way every command does: relative URLs, or the relay session, with
@@ -15,7 +17,7 @@ export const MIN_SERVER_VERSION = "2.0.0";
  * The features a server has, by the first version that has them. The server reports no feature list, so a client
  * infers them from the version it reports. Keep it to features a client must gate on.
  */
-export const FEATURE_SINCE: Readonly<Record<string, string>> = {
+const FEATURE_SINCE: Readonly<Record<string, string>> = {
   /** The device list and per-device tokens (`/api/devices/...`). */
   devices: "2.0.0",
   /** Web Push subscriptions (`/api/push/...`). */
@@ -24,9 +26,9 @@ export const FEATURE_SINCE: Readonly<Record<string, string>> = {
   relay: "2.0.0",
 };
 
-export type ServerStatus = "compatible" | "too-old" | "unreachable" | "not-toodo";
+type ServerStatus = "compatible" | "too-old" | "unreachable" | "not-toodo";
 
-export interface ServerCheck {
+interface ServerCheck {
   readonly status: ServerStatus;
   /** The version the server reported, null when it did not answer as a toodo server. */
   readonly version: string | null;

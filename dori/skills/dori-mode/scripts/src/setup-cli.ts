@@ -6,12 +6,12 @@ import { parseArgs } from "node:util";
 import { ConfigKeyError, DORI_CONFIG_KEYS, parseSetArgs } from "./config-keys.ts";
 import { configPath } from "./config.ts";
 import { envFilePath } from "./credentials.ts";
-import { doctorMain } from "./doctor.ts";
+import { doctorMain, githubSignInChecks } from "./doctor.ts";
 import { run } from "./run.ts";
 import { ReposError } from "./repos.ts";
 import { type Prompter, runSetup, SetupError, type SetupInput } from "./setup.ts";
 
-export const SETUP_USAGE = `dori setup [options]
+const SETUP_USAGE = `dori setup [options]
 
   Interactive by default: every question shows the current value in [brackets] (none shown: the default applies),
   Enter keeps it and - clears an optional key.
@@ -153,6 +153,7 @@ export const setupMain = async (args: readonly string[]): Promise<number> => {
         bins: { dori: Bun.which("dori") ?? join(home, ".bun", "bin", "dori"),
           // hc's installer puts it in ~/.local/bin, which a login PATH may not hold yet.
           hc: Bun.which("hc") ?? (existsSync(join(home, ".local", "bin", "hc")) ? join(home, ".local", "bin", "hc") : undefined), shell: process.env.SHELL || "/bin/bash" },
+        githubSignIns: () => githubSignInChecks({ run, home }),
       },
       input,
     );

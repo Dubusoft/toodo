@@ -3,12 +3,13 @@
 // messages.
 
 import type * as B from "../../../src/lib/api.ts";
-import { type ChatAttachmentId, FIRST_CHANNEL, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
+import { type ChatAttachmentId, FIRST_CHANNEL, chatChannelId, chatMessageId } from "../domain/chat.ts";
 import { taskId } from "../domain/model.ts";
 import { trim } from "../domain/rust.ts";
 import { chatAttachment } from "../storage/chat-attachments.ts";
 import * as channels from "../storage/chat-channels.ts";
 import { findMessage, listChatMessages } from "../storage/chat-messages.ts";
+import { messagePlace } from "../storage/chat-places.ts";
 import * as chatSearch from "../storage/chat-search.ts";
 import * as threads from "../storage/chat-threads.ts";
 import * as posts from "../storage/chat.ts";
@@ -29,11 +30,10 @@ import {
   searchHit,
   searchQuery,
   thread,
-  threadEdit,
   threadFilter,
   threadTitle,
 } from "./chat-types.ts";
-import { command } from "./errors.ts";
+import { command, invalidInput } from "./errors.ts";
 import type { Args, Command, Reply } from "./types.ts";
 
 /** How many messages the app loads at a time. */
@@ -137,14 +137,24 @@ export function bodyWithFiles(storage: Storage, body: string, attachments: reado
 
 /** Sends a person's message to the agent in `place`, a channel or an open thread, with the
  * files uploaded for it (`POST /api/chat/attachments`); `body` may be blank when there are
- * files. `clientId` names it, so sending it again after a lost answer stores it once. */
-export const sendChatMessage: Command<"sendChatMessage"> = command((storage, at, body, client, files) => {
+ * files. `clientId` names it, so sending it again after a lost answer stores it once.
+ * `replyTo` names the message in the same place it replies to; one deleted by now is no
+ * reason to refuse the reply. */
+export const sendChatMessage: Command<"sendChatMessage"> = command((storage, at, body, client, files, replyTo) => {
   const id = clientId(client);
   const attachments = attachmentIds(files);
   const text = bodyWithFiles(storage, body, attachments);
+  const to = place(at);
+  const original = replyTo === null ? null : findMessage(storage.db, chatMessageId(replyTo));
+  if (original !== null) {
+    const where = messagePlace(original);
+    if (where.kind !== to.kind || where.id !== to.id) {
+      throw invalidInput(`message ${original.id} is in ${where.kind} ${where.id}; a reply goes where the message it replies to is`);
+    }
+  }
   const sent = posts.postUserMessage(
     storage.db,
-    { place: place(at), body: text, clientId: id, attachments },
+    { place: to, body: text, clientId: id, attachments, replyTo: replyTo === null ? null : chatMessageId(replyTo) },
     storage.now(),
   );
   return message(sent, storage.now());
@@ -173,13 +183,25 @@ export const saveChatFormDraft: Command<"saveChatFormDraft"> = command((storage,
 
 /** Submits `answers`, one for every item, to the form on the agent's message `messageId`: the agent gets them
  * as a person's message with `formOf`. A new submission replaces the earlier one until the agent closes the
- * message's actions. `clientId` names the submission, so sending it again stores it once. Returns the
- * person's message. */
-export const submitChatForm: Command<"submitChatForm"> = command((storage, messageId, answers, client) => {
+ * message's actions. `clientId` names the submission, so sending it again stores it once. `note` is what the
+ * person adds to the whole submission, or `null` for nothing. Returns the person's message. */
+export const submitChatForm: Command<"submitChatForm"> = command((storage, messageId, answers, client, note) => {
   const id = clientId(client);
   const { answer } = posts.submitChatForm(
     storage.db,
-    { message: chatMessageId(messageId), answers: formAnswers(answers), clientId: id },
+    { message: chatMessageId(messageId), answers: formAnswers(answers), clientId: id, note },
+    storage.now(),
+  );
+  return message(answer, storage.now());
+});
+
+/** Closes the form on the agent's message `messageId` without answering it: the agent gets a person's message with
+ * `formOf` and no answers, and the message's actions close, so the form takes no further answers. `clientId` names
+ * the closing, so sending it again stores it once. Returns the person's message. */
+export const dismissChatForm: Command<"dismissChatForm"> = command((storage, messageId, client) => {
+  const { answer } = posts.dismissChatForm(
+    storage.db,
+    { message: chatMessageId(messageId), clientId: clientId(client) },
     storage.now(),
   );
   return message(answer, storage.now());
@@ -191,20 +213,6 @@ export const submitChatForm: Command<"submitChatForm"> = command((storage, messa
 export const deleteChatMessage: (storage: Storage, ...args: Args<"deleteChatMessage">) => string[] = command(
   (storage, id) => posts.deleteUserMessage(storage.db, chatMessageId(id), storage.now()),
 );
-
-/** The event announcing `choice`, a person's message that records a choice. */
-export function chosenEvent(choice: B.ChatMessage): B.ChatActionChosen | null {
-  if (choice.choiceOf === null) return null;
-  return {
-    messageId: choice.choiceOf.messageId,
-    key: choice.choiceOf.key,
-    label: choice.body,
-    choiceId: choice.id,
-    channelId: choice.channelId,
-    threadId: choice.threadId,
-    at: choice.at,
-  };
-}
 
 /** The messages matching `query` (every word, as a case-insensitive substring), best match
  * first; `place` keeps to a channel with its threads, or one thread. */
@@ -258,7 +266,3 @@ export const createChatThread: Command<"createChatThread"> = command((storage, c
     { channel: FIRST_CHANNEL, title: threadTitle(created.title), task: taskId(created.taskId) },
     storage.now(),
   )));
-
-/** Retitles a thread, links or unlinks its task, or opens or closes it. */
-export const updateChatThread: Command<"updateChatThread"> = command((storage, id, edit) =>
-  thread(threads.updateChatThread(storage.db, chatThreadId(id), threadEdit(edit), storage.now())));

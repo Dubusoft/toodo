@@ -85,7 +85,7 @@ export const appendFileDurable = (path: string, data: string, mode: number): voi
 };
 
 /** Seams for `renameWithRetry`: the platform (default `process.platform`), the rename itself, and the pause between tries. */
-export type RenameDeps = {
+type RenameDeps = {
   readonly platform?: NodeJS.Platform;
   readonly rename?: (from: string, to: string) => void;
   readonly sleep?: (ms: number) => void;

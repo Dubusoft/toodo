@@ -1,4 +1,4 @@
-import type { AccountGitHubReply, GitHubEvent, GitHubEventsReply, GitHubInstallation } from "../../src/lib/remote-access.ts";
+import type { AccountGitHubReply, GitHubAckRequest, GitHubEvent, GitHubEventsReply, GitHubInstallation } from "../../src/lib/remote-access.ts";
 import { installationDetails, manageUrl } from "./github-app.ts";
 import type { GitHubAppConfig, InstallationDetails, Send } from "./github-app.ts";
 import { checkMachine, machineHandle } from "./handles.ts";
@@ -196,9 +196,9 @@ export async function receiveWebhook(store: Store, request: Request, config: Git
 
 /**
  * The account whose server sent the request: only the primary machine of an active handle, which runs the account's
- * Toodo, reads its GitHub events and gets its GitHub tokens, whether remote access is on or not. A runner is refused.
+ * Toodo, reads its GitHub events and installations, whether remote access is on or not. A runner is refused.
  */
-export async function accountServer(store: Store, request: Request): Promise<number> {
+async function accountServer(store: Store, request: Request): Promise<number> {
   const { row, digest } = await machineHandle(store, bearer(request));
   if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
   if (row.user_id === null) throw new ApiError("unauthorized", "This machine's handle has no account.");
@@ -249,8 +249,8 @@ export async function pullEvents(store: Store, request: Request): Promise<Respon
 /** `POST /api/v1/github/events/ack` `{ cursor }`: the server handled every event up to the cursor; they are dropped. */
 export async function ackEvents(store: Store, request: Request): Promise<Response> {
   const userId = await accountServer(store, request);
-  const cursor = cursorValue((await body(request))["cursor"], "cursor");
-  await store.sql("DELETE FROM github_events WHERE user_id = ? AND id <= ?", userId, cursor).run();
+  const ack: GitHubAckRequest = { cursor: cursorValue((await body(request))["cursor"], "cursor") };
+  await store.sql("DELETE FROM github_events WHERE user_id = ? AND id <= ?", userId, ack.cursor).run();
   return json(ok);
 }
 
@@ -305,6 +305,17 @@ export async function accountGitHub(store: Store, userId: number, config: GitHub
     });
   }
   return { installUrl, installations };
+}
+
+/**
+ * `GET /api/v1/github/installations`: the account's installations as `GET /api/v1/account/github` lists them, for the
+ * account's server, which has no browser session. It asks the same question of GitHub, so the Toodo app shows the
+ * installations without sending the owner to toodo.dev.
+ */
+export async function serverGitHub(store: Store, request: Request, config: GitHubAppConfig, send: Send, now: number):
+  Promise<Response> {
+  const userId = await accountServer(store, request);
+  return json(await accountGitHub(store, userId, config, send, now));
 }
 
 /**

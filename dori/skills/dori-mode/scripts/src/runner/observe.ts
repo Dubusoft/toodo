@@ -41,7 +41,7 @@ export const briefLane = (argv: readonly string[] | undefined): string | undefin
   return undefined;
 };
 
-export type TurnStop = Pick<TurnEvidence, "cause" | "hold" | "continuation">;
+type TurnStop = Pick<TurnEvidence, "cause" | "hold" | "continuation">;
 
 const STOP_LABELS: readonly (readonly [RegExp, TurnStopCause])[] = [
   [/^Operation aborted$|^Interrupted by the user's Stop before it finished\./, "aborted"],
@@ -83,7 +83,7 @@ export const turnStop = (screen: string, asking: boolean): TurnStop => {
   return { cause, hold, continuation };
 };
 
-export type ObserveHostDeps = {
+type ObserveHostDeps = {
   readonly run: Runner;
   readonly panes?: readonly Pane[];
   readonly procs?: () => Promise<readonly Proc[]>;

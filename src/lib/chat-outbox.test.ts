@@ -17,7 +17,7 @@ const refusal = {
   status: "error",
   error: { kind: "rejected", code: "rejected", message: "the thread is closed" },
 } as const;
-const message = { clientId: "c-1", place: { channel: 1 }, body: "Hello", attachments: [] };
+const message = { clientId: "c-1", place: { channel: 1 }, body: "Hello", attachments: [], replyTo: { messageId: 7, original: null } };
 
 beforeEach(() => {
   localStorage.clear();
@@ -31,7 +31,7 @@ describe("chat outbox", () => {
 
     expect(await queueChatMessage(message, refresh)).toBe(true);
 
-    expect(send).toHaveBeenCalledWith({ channel: 1 }, "Hello", "c-1", []);
+    expect(send).toHaveBeenCalledWith({ channel: 1 }, "Hello", "c-1", [], 7);
     expect(refresh).toHaveBeenCalledOnce();
     expect(chatOutbox()).toEqual([]);
   });
@@ -49,7 +49,7 @@ describe("chat outbox", () => {
 
     expect(await Promise.all(flushes)).toEqual([1, 0]);
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]).toEqual([{ channel: 1 }, "Hello", "c-1", []]);
+    expect(send.mock.calls[1]).toEqual([{ channel: 1 }, "Hello", "c-1", [], 7]);
     expect(chatOutbox()).toEqual([]);
   });
 

@@ -8,19 +8,19 @@ import { task } from "../../commands/types.ts";
 import { taskId } from "../../domain/model.ts";
 import { debugString, trim } from "../../domain/rust.ts";
 import type { Storage } from "../../storage/storage.ts";
-import { describeLinks, Links, taskDetails, type TaskLink } from "./queries.ts";
+import { describeLinks, Links, receipt, taskDetails, type TaskLink } from "./queries.ts";
 import type * as R from "./requests.ts";
-import { liveWorkspace, storedTask, taskGuidelines } from "./workspaces.ts";
+import { liveWorkspace, storedTask } from "./workspaces.ts";
 
-/** Pauses an `in_progress` or `in_review` task as the app's Pause does and records the
- * reason in its status history and as a progress note. References and criteria stay. */
+/** Pauses an `in_progress` or `in_review` task, or one waiting to be resumed, as the app's Pause does and records
+ * the reason in its status history. References and criteria stay. */
 export function pauseTask(storage: Storage, request: ReturnType<typeof R.pauseTask>): B.Task {
   const reason = trim(request.reason);
   if (reason === "") {
     throw invalidInput('reason must say why the work stops, e.g. {"id": 5, "reason": "Waiting for the API design"}');
   }
   const current = storedTask(storage, request.id);
-  if (current.status === "planned") {
+  if (current.status === "planned" && current.resumeRequestedAt === null) {
     throw rejected(
       `task ${current.id} is planned, so nobody works on it; call resume_task for a paused task or start_task to start it`,
     );
@@ -28,8 +28,7 @@ export function pauseTask(storage: Storage, request: ReturnType<typeof R.pauseTa
   if (current.status === "done") {
     throw rejected(`task ${current.id} is done; create a follow-up task with create_task for more work`);
   }
-  tasks.pause(storage, request.id, reason);
-  return task(storage.addTaskNote(current.id, "progress", `Paused: ${reason}`));
+  return tasks.pause(storage, request.id, reason);
 }
 
 /** The seconds a `jiff::Timestamp` holds, `Timestamp::MIN` and `Timestamp::MAX`. */
@@ -65,7 +64,7 @@ export function endWait(storage: Storage, request: ReturnType<typeof R.endWait>)
   return tasks.endTaskWait(storage, request.id, request.note);
 }
 
-/** Resumes a previously started, paused task. */
+/** Resumes a previously started, paused task and records the optional note in its status history. */
 export function resumeTask(storage: Storage, request: ReturnType<typeof R.resumeTask>): B.Task {
   const current = task(storedTask(storage, request.id));
   if (current.status !== "planned" || current.milestones.startedAt === null) {
@@ -73,11 +72,7 @@ export function resumeTask(storage: Storage, request: ReturnType<typeof R.resume
       `task ${request.id} is not paused; call start_task to start a planned task, or pause_task before resuming active work`,
     );
   }
-  const resumed = tasks.startTask(storage, request.id, request.note, null);
-  const note = request.note === null ? "" : trim(request.note);
-  if (note === "") return resumed;
-  storage.addTaskNote(taskId(request.id), "progress", `Resumed: ${note}`);
-  return task(storedTask(storage, request.id));
+  return tasks.startTask(storage, request.id, request.note, null);
 }
 
 /** The reply of a tool that changes nothing until it is called again with `confirm: true`. */
@@ -188,16 +183,9 @@ export function reopenTask(storage: Storage, request: ReturnType<typeof R.reopen
   return { confirmed: true, task: reopened, message: `task ${id} is reopened and planned; ${next} once it is ready.` };
 }
 
-/** A started task with the guidelines it follows, as start_task returns it. */
-export type StartedTask = B.Task & {
-  /** The global guidelines and those of the task's workspace, to read before working on it. */
-  guidelines: B.Guideline[];
-};
-
 /** Records the start of a ready task. */
-export function startTask(storage: Storage, request: ReturnType<typeof R.startTask>): StartedTask {
-  const started = tasks.startTask(storage, request.id, request.reason, request.refs);
-  return { ...started, guidelines: taskGuidelines(storage, started.workspaceId) };
+export function startTask(storage: Storage, request: ReturnType<typeof R.startTask>): B.Task {
+  return tasks.startTask(storage, request.id, request.reason, request.refs);
 }
 
 /** Completes a task after checking its completion criteria. */
@@ -205,12 +193,9 @@ export async function completeTask(storage: Storage, request: ReturnType<typeof 
   return task(await complete(storage, taskId(request.id), request.note, request.refs));
 }
 
-/** A task concluded without merging, with the tasks that its conclusion leaves blocked. */
+/** A task concluded without merging, with what its conclusion means for the tasks that depend on it. */
 export type ConcludedTask = B.Task & {
-  /** Tasks that depend on the concluded task and stay blocked by it, since work that was not
-   * adopted is not there to build on. */
-  blockedDependents: TaskLink[];
-  /** What the conclusion means for those tasks and what to do next. */
+  /** What the conclusion means for the tasks that depend on it and what to do next. */
   message: string;
 };
 
@@ -223,23 +208,25 @@ export function concludeTask(storage: Storage, request: ReturnType<typeof R.conc
     request.outcome ?? "not_adopted",
     request.shipped_with === null ? null : taskId(request.shipped_with),
   );
+  if (concluded.resolution !== "not_adopted") {
+    return { ...task(concluded), message: `task ${concluded.id} is done; call get_task to read its outcome and references` };
+  }
   const links = new Links(storage, [concluded.id]);
-  const notAdopted = concluded.resolution === "not_adopted";
-  const blockedDependents = notAdopted
-    ? links.links(links.dependents(concluded.id).filter((id) => {
-      const dependent = links.tasks.get(id);
-      return dependent !== undefined && dependent.status !== "done";
-    }))
-    : [];
-  const message = notAdopted
-    ? conclusionMessage(concluded.id, blockedDependents)
-    : `task ${concluded.id} is done; call get_task to read its outcome and references`;
-  return { ...task(concluded), blockedDependents, message };
+  const dependents = links.links(links.dependents(concluded.id).filter((id) => {
+    const dependent = links.tasks.get(id);
+    return dependent !== undefined && dependent.status !== "done";
+  }));
+  const ready = dependents.filter((dependent) => receipt(storage, dependent.id).ready);
+  return { ...task(concluded), message: conclusionMessage(concluded.id, dependents, ready) };
 }
 
-/** What concluding task `id` means for `dependents`, the tasks that depend on it. */
-function conclusionMessage(id: number, dependents: readonly TaskLink[]): string {
-  const [first] = dependents;
-  if (first === undefined) return `task ${id} is done as not_adopted; no task depends on it.`;
-  return `task ${id} is done as not_adopted, which blocks every task that depends on it: ${describeLinks(dependents)}. For each, call remove_dependency (e.g. {"task_id": ${first.id}, "depends_on": ${id}}) if it can go ahead without this work, or conclude_task ${id} with outcome shipped_with and shipped_with set to the completed task id if another merged pull request shipped it.`;
+/** What concluding task `id` as not adopted means for `dependents`, the unfinished tasks that depend on it, of
+ * which `ready` can start now: it is done, so none of them waits on it any longer. */
+function conclusionMessage(id: number, dependents: readonly TaskLink[], ready: readonly TaskLink[]): string {
+  if (dependents.length === 0) return `task ${id} is done as not_adopted; no unfinished task depends on it.`;
+  let message = `task ${id} is done as not_adopted, so ${describeLinks(dependents)} no longer ${waitWord(dependents)} on it.`;
+  if (ready.length > 0) {
+    message += ` ${describeLinks(ready)} ${ready.length === 1 ? "is" : "are"} ready now: start_task (or resume_task for a paused task) can begin ${ready.length === 1 ? "it" : "them"}.`;
+  }
+  return message;
 }

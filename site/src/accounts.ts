@@ -3,6 +3,7 @@ import { hash, secret, secretPattern } from "./crypto.ts";
 import { owned } from "./handles.ts";
 import type { Handles } from "./handles.ts";
 import { ApiError, json, ok } from "./http.ts";
+import { unlinkMachines } from "./relay.ts";
 import type { HandleRow, Store } from "./store.ts";
 
 const cookieName = "__Host-toodo_session";
@@ -71,18 +72,28 @@ export async function logout(store: Store, request: Request): Promise<Response> 
  * How long the handle of a deleted account stays released before another account may take its name (30 days), so no
  * one takes over the name the deleted account's links and bookmarks still point at.
  */
-export const DELETED_HANDLE_QUARANTINE = 30 * 24 * 3600;
+const DELETED_HANDLE_QUARANTINE = 30 * 24 * 3600;
+
+/**
+ * How long toodo.dev keeps a deleted account's handle, named after the email's local part, and its audit entries (90
+ * days): the quarantine of the name, plus 60 days to match a late abuse report against the audit log.
+ */
+const DELETED_ACCOUNT_RETENTION = 90 * 24 * 3600;
+
+/** The audit reason of the release that deleting an account writes; {@link expireDeletedAccounts} finds it by this. */
+const ACCOUNT_DELETED = "Account deleted";
 
 /** Revokes a stored Sign in with Apple refresh token at Apple; throws when Apple does not confirm it. */
 export type RevokeApple = (token: string) => Promise<void>;
 
 /**
- * Deletes the account and everything toodo.dev keeps for it. Every stored Sign in with Apple refresh token is revoked
+ * Deletes the account. Every stored Sign in with Apple refresh token is revoked
  * first; when Apple does not confirm one, the error goes up and nothing is deleted. The rest goes in one batch: its
  * handle, under the handle's lock, signs every linked machine out, denies the machine requests still waiting on it, and
  * is released into quarantine with an audit entry; deleting the user then takes its sessions, sign-ins, link codes,
- * grants, and sign-in states with it.
- * Expires the browser's cookie.
+ * grants, and sign-in states with it. The released handle and its audit entries stay for
+ * `DELETED_ACCOUNT_RETENTION`, until {@link expireDeletedAccounts} deletes them.
+ * Expires the browser's cookie. The caller ends the machines' uplinks with `endUplinks` afterwards.
  */
 export async function deleteAccount(store: Store, user: User, revoke: RevokeApple): Promise<Response> {
   const tokens = await store.sql(`SELECT refresh_token FROM identities
@@ -94,11 +105,11 @@ export async function deleteAccount(store: Store, user: User, revoke: RevokeAppl
     await store.lock(held.handle, async row => {
       owned(row, user.id);
       await store.db.batch([
-        store.sql("DELETE FROM machine_links WHERE handle = ?", row.handle),
+        ...unlinkMachines(store, "handle", row.handle),
         store.sql("UPDATE connect_requests SET status = 'denied' WHERE handle = ? AND status IN ('pending', 'approved')", row.handle),
         store.sql(`UPDATE handles SET status = 'released', user_id = NULL, enabled = 0, reason = NULL, quarantine_until = ?
           WHERE handle = ?`, store.now() + DELETED_HANDLE_QUARANTINE, row.handle),
-        store.audit(row.handle, "release", "Account deleted"),
+        store.audit(row.handle, "release", ACCOUNT_DELETED),
         remove,
       ]);
     });
@@ -106,6 +117,30 @@ export async function deleteAccount(store: Store, user: User, revoke: RevokeAppl
     await store.db.batch([remove]);
   }
   return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
+}
+
+/**
+ * Deletes what is left of accounts deleted `DELETED_ACCOUNT_RETENTION` ago or longer: the audit entries of their
+ * handle up to the deletion, then the handle once no entry names it and its quarantine has ended. Entries written after
+ * the deletion belong to the account that took the name next and stay, as does that account's handle. A release without
+ * a reason was not an account deletion (accounts could once give up their handle), so its account may still exist: the
+ * entries up to it stay, and so does the handle.
+ */
+export async function expireDeletedAccounts(store: Store): Promise<void> {
+  const now = store.now();
+  const unused = `SELECT handle FROM handles WHERE status = 'released' AND quarantine_until <= ?
+    AND NOT EXISTS (SELECT 1 FROM audit_log WHERE audit_log.handle = handles.handle)`;
+  await store.db.batch([
+    store.sql(`DELETE FROM audit_log WHERE id IN (SELECT entry.id FROM audit_log AS entry
+      JOIN audit_log AS deletion ON deletion.handle = entry.handle AND deletion.id >= entry.id
+      WHERE deletion.action = 'release' AND deletion.reason = ? AND deletion.created_at <= ?
+        AND NOT EXISTS (SELECT 1 FROM audit_log AS given_up WHERE given_up.handle = entry.handle
+          AND given_up.action = 'release' AND given_up.reason IS NULL AND given_up.id >= entry.id))`,
+    ACCOUNT_DELETED, now - DELETED_ACCOUNT_RETENTION),
+    store.sql(`DELETE FROM machine_links WHERE handle IN (${unused})`, now),
+    store.sql(`DELETE FROM connect_requests WHERE handle IN (${unused})`, now),
+    store.sql(`DELETE FROM handles WHERE handle IN (${unused})`, now),
+  ]);
 }
 
 /** A row of `machine_links` as the replies that list machines read it. */

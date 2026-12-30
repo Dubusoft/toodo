@@ -1,4 +1,4 @@
-// A PR's check rollup as `gh pr view|list --json statusCheckRollup` gives it, reduced to the runs that still count.
+// A PR's check rollup, reduced to the runs that still count.
 // GitHub keeps every check run of the head commit in the rollup, so a check that ran twice at the same head (a duplicate
 // trigger whose older run the workflow's concurrency cancelled, or a rerun) shows up twice. Only the newest run of a
 // check decides it: an older CANCELLED or FAILURE run that a newer run replaced is not a failure, and a newest run that

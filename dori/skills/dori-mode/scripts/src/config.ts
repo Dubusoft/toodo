@@ -87,7 +87,7 @@ export type PushConfig = {
   readonly ackSec: number;
   /** Pushes after the first before LEAD_PUSH_UNTAKEN; later pushes back off, doubling up to 10 min. */
   readonly retries: number;
-  /** Idle lead: minutes untaken before a cold restart. Working lead: the one-tool-call restart clock. */
+  /** Minutes an idle lead leaves events untaken, or its model calls keep failing, before a restart. */
   readonly escalateMin: number;
   /** Longest pointer line typed into the lead pane. */
   readonly maxChars: number;
@@ -111,7 +111,7 @@ export type DeliveryConfig = {
 };
 
 /** The supervisor's delivery tick: the push step runs at most once per tick. */
-export const DELIVERY_TICK_SEC = 5;
+const DELIVERY_TICK_SEC = 5;
 
 /** Why `delivery` cannot run, or undefined when it can. */
 export const deliveryConfigError = (delivery: DeliveryConfig): string | undefined => {
@@ -145,8 +145,8 @@ export type DriftConfig = {
 export const DEFAULT_DRIFT: DriftConfig = { enabled: true, ciFailStreak: 3 };
 
 /** The shortest pointer (kinds cut to `+N more`) fits in MIN_POINTER_CHARS; omo kept 800 typed chars in one input. */
-export const MIN_POINTER_CHARS = 140;
-export const MAX_POINTER_CHARS = 800;
+const MIN_POINTER_CHARS = 140;
+const MAX_POINTER_CHARS = 800;
 
 /** Where `dori launch` starts a lane (placement.ts): "local" is this host, anything else a machine label. */
 export type PlacementConfig = {
@@ -214,22 +214,20 @@ export type DoriConfig = {
   readonly hooks: Hooks;
   /** Default limit in ms for every external call (hc, git, df, ...) that sets none itself; 0 turns it off. */
   readonly runTimeoutMs: number;
-  /** Minutes a working/blocked lead may leave owner messages unread before it is cold-restarted with them; 0 turns it off. */
+  /**
+   * Minutes the lead may stay stuck without an error (a model call that never returns, a dialog nobody answers, pushes
+   * that start no turn) before it is restarted, or the owner is told why not. Must be positive. A healthy model call
+   * ends within about 5 min, omo's own limit for a silent one.
+   */
   readonly leadStuckRestartMin: number;
   /**
    * Minutes an idle lead whose omo session still waits on its own children (subagents, child tasks, background cells)
    * keeps a lead-restart request or a cold/context-cap restart deferred, counted from when it began waiting. Must be positive.
-   * 60 is kept: a deferred lead still gets its events in place, and push-ladder and stuck restarts never wait for it.
+   * 60 is kept: a deferred lead still gets its events in place, and push-ladder restarts never wait for it.
    */
   readonly leadChildWaitMaxMin: number;
   /** The only base branch the supervisor merges lane PRs into; `main` is refused whatever this says. */
   readonly ciMergeBase: string;
-  /**
-   * GitHub App mode (default false): the supervisor merges, closes issues and opens lane PRs through GitHub's REST API
-   * with the toodo.dev App's installation tokens, and lanes get no GitHub token from the secret store. Turn it on once
-   * the App's installation granted pull requests, contents and issues write; while it is off every path uses gh.
-   */
-  readonly githubApp: boolean;
   /** Which machine a launch runs on. */
   readonly placement: PlacementConfig;
   /** Lane drift signals (LANE_DRIFT). */
@@ -245,14 +243,6 @@ export type DoriConfig = {
    * mergeable lane PR is merged directly.
    */
   readonly review?: ReviewConfig;
-  /**
-   * Whose clean done claims the supervisor reports to the owner itself (done-flow.ts, auto-report.ts): `final` (the
-   * default) every lane but review lanes, with one post once the PR merges (the merged follow-up) and the claim-time post
-   * only as a fallback when the merge stalls, a review holds it, or no merged post could be made; `all` every lane but
-   * review lanes, posted at the claim and again at the merge; `autopilot` as `all` for the lanes an autopilot launch
-   * attempt names only; `off` none, so every claim wakes the lead as LANE_DONE_CLAIMED and the lead reports it.
-   */
-  readonly autoReport: AutoReportScope;
   /**
    * Lane key patterns (`*` matches any run of characters) whose lanes, launched while the Toodo server and the lane's runner support
    * it, answer the owner's messages in their task threads themselves (`lane.conversation`, lane-conversation.ts). Read
@@ -273,8 +263,6 @@ export type DoriConfig = {
 
 export type ReviewConfig = { readonly repos?: readonly string[] };
 
-export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all", "final"] as const;
-export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
 
 /** Tools the lead never uses; with `leadDiet` they are excluded from its omo session (`--exclude-tools`). */
 export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
@@ -287,7 +275,17 @@ export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
 
 /** Lead-only launch additions for `leadDiet`: the env assignments and the omo flags. */
 export const LEAD_DIET_ENV = ["SENPI_PROMPT_SURFACE=chat"] as const;
-export const LEAD_DIET_ARGS = ["--no-skills", "--exclude-tools", LEAD_DIET_EXCLUDED_TOOLS.join(",")] as const;
+export const LEAD_DIET_ARGS = ["--no-skills"] as const;
+
+/**
+ * Tools every lead omo session excludes, whatever `leadDiet` says: the lead asks the owner in plain Toodo chat messages
+ * (dori send) and takes the answer as an inbound message, never through omo's question tool. Lanes keep the tool.
+ */
+export const LEAD_EXCLUDED_TOOLS: readonly string[] = ["ask_user_question"];
+
+/** The one `--exclude-tools` flag of a lead launch: LEAD_EXCLUDED_TOOLS, plus LEAD_DIET_EXCLUDED_TOOLS with `leadDiet`. */
+export const leadExcludeToolsArgs = (leadDiet: boolean): string[] =>
+  ["--exclude-tools", [...(leadDiet ? LEAD_DIET_EXCLUDED_TOOLS : []), ...LEAD_EXCLUDED_TOOLS].join(",")];
 
 /** One lead model: "provider/model", or an object whose `thinking` replaces `leadThinking` for this model only. */
 export type LeadModelEntry = string | { readonly model: string; readonly thinking?: string };
@@ -322,15 +320,13 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   memoryLimits: DEFAULT_MEMORY_LIMITS,
   hooks: {},
   runTimeoutMs: 60_000,
-  leadStuckRestartMin: 30,
+  leadStuckRestartMin: 15,
   leadChildWaitMaxMin: 60,
   ciMergeBase: "dev",
-  githubApp: false,
   displayTimeZone: DEFAULT_DISPLAY_TIME_ZONE,
   placement: { defaultMachine: "local", fallback: [] },
   drift: DEFAULT_DRIFT,
   autopilot: DEFAULT_AUTOPILOT,
-  autoReport: "final",
   laneConversation: [],
   ownerBannedTerms: DEFAULT_OWNER_BANNED_TERMS,
   laneQuestionAckMs: 120_000,
@@ -355,7 +351,7 @@ export const leadLanguageInstruction = (ownerLanguage: string | undefined): stri
 /** The line an open lane gets when `ownerLanguage` changes, so its reports follow at once. */
 export const laneLanguageChange = (ownerLanguage: string | undefined): string => {
   const rule = languageInstruction(ownerLanguage);
-  return rule ? `[LEAD] The owner's language changed. From now on: ${rule}` : "[LEAD] The owner's language setting was cleared: keep writing dori report text in the language your brief uses.";
+  return rule ? `[system] The owner's language changed. From now on: ${rule}` : "[system] The owner's language setting was cleared: keep writing dori report text in the language your brief uses.";
 };
 
 /** The config's `review`: absent is no gated repo; otherwise `{ "repos"?: ["owner/repo", ...] }`, else TypeError. */
@@ -366,21 +362,6 @@ const reviewConfig = (raw: unknown): ReviewConfig => {
   if (raw.repos == null) return {};
   if (!Array.isArray(raw.repos) || raw.repos.some((repo) => typeof repo !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(repo.trim()))) throw bad;
   return { repos: (raw.repos as string[]).map((repo) => repo.trim()) };
-};
-
-/** The config's `githubApp`; absent is false. Throws TypeError unless it is a boolean. */
-const githubApp = (raw: unknown): boolean => {
-  if (raw == null) return false;
-  if (typeof raw !== "boolean") throw new TypeError(`githubApp must be true or false, not ${JSON.stringify(raw)}`);
-  return raw;
-};
-
-/** The config's `autoReport`, trimmed; absent is `final`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
-const autoReport = (raw: unknown): AutoReportScope => {
-  if (raw == null) return "final";
-  const value = typeof raw === "string" ? raw.trim() : raw;
-  if (!AUTO_REPORT_SCOPES.some((scope) => scope === value)) throw new TypeError(`autoReport must be one of ${AUTO_REPORT_SCOPES.join("|")}, not ${JSON.stringify(raw)}`);
-  return value as AutoReportScope;
 };
 
 /** The config's `ownerBannedTerms`, trimmed; absent is DEFAULT_OWNER_BANNED_TERMS. Throws TypeError on a non-string, blank or uncompilable entry. */
@@ -564,14 +545,14 @@ const placement = (raw: unknown): PlacementConfig => {
 /**
  * The only top-level keys read from config.json: who the owner is and where things live on this machine. Every other
  * tunable is a built-in constant (BUILT_IN in tunables.ts), so a config written by any dori version loads on any other.
- * A retired key (e.g. reportQuietLanes, or nudgeWorking since working lanes are no longer nudged) is simply absent here:
+ * A retired key (e.g. reportQuietLanes, or nudgeWorking since lanes are no longer nudged) is simply absent here:
  * loadConfig names it in CONFIG_KEYS_IGNORED and `dori setup` prunes it.
  */
 export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
-  "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "githubApp", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
+  "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
+  "memoryLimits", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
   "ownerBannedTerms",
 ] as const;
 
@@ -593,7 +574,7 @@ export const TOODO_DEFAULT_ROOM_REF = "toodo";
 export const HOOK_KEYS = ["threadReply", "transcribe"] as const;
 
 /** `leadCwd`'s former name: still read while a file has no `leadCwd`, until `dori setup` renames it. */
-export const LEGACY_LEAD_CWD_KEY = "defaultCwd";
+const LEGACY_LEAD_CWD_KEY = "defaultCwd";
 
 const warned = new Set<string>();
 const warnOnce = (id: string, line: string): void => {
@@ -641,8 +622,6 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     ...merged,
     laneRules: laneRules(raw.laneRules),
     review: reviewConfig(raw.review),
-    autoReport: autoReport(raw.autoReport),
-    githubApp: githubApp(raw.githubApp),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
     ownerBannedTerms: ownerBannedTerms(raw.ownerBannedTerms),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),

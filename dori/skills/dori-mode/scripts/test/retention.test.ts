@@ -17,9 +17,9 @@ const T0 = 1_800_000_000_000;
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
 
-/** A busy lead pane (every due event is appended to the log without a restart), a fake gh, and the sqlite store. */
-const fixture = (gh?: Runner, root?: string) => {
-  const state = withState(root);
+/** A busy lead pane (every due event is appended to the log without a restart) and the sqlite store. */
+const fixture = () => {
+  const state = withState();
   cleanups.push(state.done);
   const clock = fakeClock(T0);
   const world = newWorld();
@@ -28,7 +28,6 @@ const fixture = (gh?: Runner, root?: string) => {
   const terminal = fakeRunner(world);
   const run: Runner = async (argv, opts) => {
     if (argv[0] === "hc") return terminal(argv, opts);
-    if (argv[0] === "gh" && gh) return gh(argv, opts);
     throw new Error(`unexpected ${argv.join(" ")}`);
   };
   const deps = () => ({ ...depsFor(world, clock, state.dir), run });
@@ -56,7 +55,7 @@ test("a delivered event body leaves after 7 days for a tombstone that dedupes it
   supervisor.enqueue("report:b", "LANE_REPORT beta question");
   // When 7 days pass and the loop runs retention.
   f.clock.at += RETENTION.eventBodyMs + HOUR;
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   // Then only the delivered, unneeded body is gone, leaving its tombstone; its delivery row goes with it.
   const store = f.db();
   const ids = store.read(false).events.map((event) => event.id);
@@ -75,7 +74,7 @@ test("a delivered event body leaves after 7 days for a tombstone that dedupes it
   expect(f.logIds().filter((id) => id === "report:a")).toHaveLength(1);
   // And once its tombstone expires at day 90, the same id is a new event again.
   f.clock.at += RETENTION.tombstoneMs;
-  await after.reportTick();
+  await after.journalTick();
   after.enqueue("report:a", "LANE_REPORT alpha again");
   expect(f.db().read(false).events.map((event) => event.line)).toContain("LANE_REPORT alpha again");
 });

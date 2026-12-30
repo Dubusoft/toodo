@@ -118,7 +118,7 @@ test("acceptance: a local RunnerLanes over localPolicy(cfg) starts a lane with t
   const started = await lanes.start(start);
   expect(started.result).toEqual({ pane: "hc:t1", tab: "", startup: { verdict: "ok", detail: "ready" }, cwd: start.cwd, model: start.model });
   const command = launchLines(calls)[0] ?? "";
-  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute the lane brief at `);
+  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")} OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute the lane brief at `);
   expect(lanes.records()["lane-a"]?.profile).toBe("sandboxed");
   // The wrapper's check ran before anything else of the launch.
   expect(calls[0]).toEqual(["lane-sandbox", "--check"]);
@@ -228,7 +228,7 @@ test("a web-manual lane.start leaves out the prompt, checks the secret env loade
   const started = await t.lanes.start(t.start);
   expect(started.result.startup).toEqual({ verdict: "ok", detail: "idle" });
   expect(launchLines(t.calls)).toEqual([
-    `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_DAG=${laneDagFile("wm-1")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")}; `
+    `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_DAG=${laneDagFile("wm-1")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")} OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; `
       + `__dori_secret_env="$(DORI_SECRET_ENV_LOAD=1 dori secret env)" || exit 1; eval "$__dori_secret_env"; unset __dori_secret_env; `
       + `exec lane-sandbox omo --extension ${join(t.runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --tui-mode fullscreen`,
   ]);
@@ -299,8 +299,13 @@ test("the runner never steers a web-manual lane: send, pause and resume are refu
   await t.lanes.start(t.start);
   const typed = t.calls.length;
   expect((await t.lanes.send("wm-1", "hello", true)).result).toEqual({ delivery: "failed", refusal: expect.stringMatching(/^RUNNER_WEB_MANUAL wm-1 /) });
+  expect((await t.lanes.answer("wm-1", { option: 0 })).result).toEqual({ outcome: "invalid", detail: expect.stringMatching(/^RUNNER_WEB_MANUAL wm-1 /) });
+  // The owner's own input is let through to the lane, which shows no prompt here.
+  expect((await t.lanes.answer("wm-1", { option: 0, owner: true })).result.detail ?? "").not.toContain("RUNNER_WEB_MANUAL");
+  expect((await t.lanes.send("wm-1", "hello", true, { owner: true })).result.refusal ?? "").not.toContain("RUNNER_WEB_MANUAL");
   await expect(t.lanes.pause("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
   await expect(t.lanes.resume("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
+  expect((await t.lanes.pause("wm-1", "stop", true)).result).toEqual({ working: false, stopped: true });
   const rule = "─".repeat(40);
   t.world.screen = [rule, "", " Permission required: external_directory", "", " Directory: /home/u/x", "", " Patterns:", "   - /home/u/x", "",
     " → Allow once", "   Allow always", "   Deny", "   Deny with feedback", "", " ↑↓ navigate  enter select  esc/ctrl+c cancel", "", rule, "~/repo"].join("\n");

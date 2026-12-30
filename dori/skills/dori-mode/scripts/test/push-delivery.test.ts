@@ -5,13 +5,9 @@ import { join } from "node:path";
 import { type DeliveryConfig, defaultConfig } from "../src/config.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { ToodoChat } from "../src/messenger/toodo-chat.ts";
-import { readDecisions } from "../src/decision-store.ts";
 import { inputState, OWNER_POINTER_TAIL, pointerText, POINTER_TAIL } from "../src/supervise-push.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { take, takeOutput } from "../src/inbox.ts";
-import { resolveEventPolicy } from "../src/event-policy.ts";
-import { recordReported, takeReminders } from "../src/lane-outcomes.ts";
 import { readWakes } from "../src/store.ts";
 import { depsFor, fakeClock, leadTake, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 import { BUILT_IN } from "../src/tunables.ts";
@@ -144,7 +140,7 @@ test("an urgent event for an idle lead gets exactly one [dori] pointer and one E
   expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE delivered attempt=1$/.test(line))).toBe(true);
 });
 
-test("a lone LANE_CLOSED (default policy, no INBOUND, no UNREPORTED) is logged and pushed to an idle lead at once, not after digestMaxDelayMin", async () => {
+test("a lone LANE_CLOSED (default policy, no INBOUND) is logged and pushed to an idle lead at once, not after digestMaxDelayMin", async () => {
   const f = fixture({ delivery: delivery() });
   f.onEnter("working");
   const supervisor = new Supervisor(f.deps);
@@ -155,29 +151,6 @@ test("a lone LANE_CLOSED (default policy, no INBOUND, no UNREPORTED) is logged a
   expect(f.texts()[0]).toStartWith("[dori] supervisor: 1 new event (urgent: LANE_CLOSED).");
   expect(f.enters()).toBe(1);
   expect(lines.some((line) => /^LEAD_PUSH \w+ 1 LANE_CLOSED delivered attempt=1$/.test(line))).toBe(true);
-});
-
-test("a taken outcome still ends its reporting turn and pushes UNREPORTED before the timeout", async () => {
-  const f = fixture({ delivery: delivery() });
-  f.onEnter("working");
-  const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("closed:alpha", "LANE_CLOSED alpha x");
-  await flush(supervisor);
-  expect(readJournal(f.state.dir).outcomes[0].deliveredAt).toBe(f.clock.now());
-  // Working before the take is not the reporting turn yet.
-  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBeUndefined();
-  leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
-  f.clock.at += 1_000;
-  await flush(supervisor);
-  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
-  f.pane.agent_status = "idle";
-  f.clock.at += 2_000;
-  await flush(supervisor);
-  const reminders = readJournal(f.state.dir).events.filter((event: { line: string }) => event.line.startsWith("UNREPORTED "));
-  expect(reminders).toHaveLength(1);
-  expect(reminders[0].id).toBe(`unreported:alpha:${f.clock.now() - 3_000}:1`);
-  expect(f.texts()).toHaveLength(2);
-  expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
 });
 
 test("an untaken event is pushed again after ackSec though nothing is pending, and a take receipt past it stops the pushes", async () => {
@@ -358,41 +331,20 @@ test("a new lead is not escalated before escalateMin after its start, and gets a
   expect(f.launches()).toHaveLength(2);
 });
 
-test("a finished lane taken but not reported keeps an idle lead pushed and escalates it like an untaken urgent event; dori reported ends it", async () => {
-  const f = fixture({ cacheTtlMin: 60, delivery: delivery({ tailMonitor: false }), eventPolicy: resolveEventPolicy({ kinds: { LANE_CLOSED: "lead-urgent" } }) });
+test("a finished lane the lead took is never pushed again and never restarts the lead", async () => {
+  const f = fixture({ cacheTtlMin: 60, delivery: delivery({ tailMonitor: false }) });
   const supervisor = new Supervisor(f.deps);
   supervisor.enqueue("lane-closed:alpha", "LANE_CLOSED alpha merged");
   await flush(supervisor);
   expect(f.texts()).toHaveLength(1);
   expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toEqual(["lane-closed:alpha\tLANE_CLOSED alpha merged"]);
-  await flush(supervisor);
+  for (let i = 0; i < 36; i++) {
+    f.clock.at += 5 * 60_000;
+    await supervisor.journalTick();
+    await flush(supervisor);
+  }
   expect(f.texts()).toHaveLength(1);
-  // Taken, yet past reportTimeoutMin it is pushed again with nothing untaken in the log.
-  f.clock.at += 5 * 60_000;
-  await flush(supervisor);
-  expect(f.texts()).toHaveLength(2);
-  expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
-  // The supervisor now journals the timeout reminder during flush; take it so the ladder below tests the report debt.
-  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })?.[0]).toStartWith(`unreported:alpha:${f.clock.now() - 5 * 60_000}:1\tUNREPORTED alpha `);
-  for (let i = 0; i < 8 && !f.launches().length; i++) {
-    f.clock.at += 60_000;
-    await flush(supervisor);
-  }
-  expect(f.launches()).toHaveLength(1);
-  const prompt = f.prompt() ?? "";
-  expect(prompt).toContain("it did not take pushed events (1 finished lane(s) not reported to the owner for 5 min)");
-  // The prompt carries no obligation line: the new lead's take prints it as a reminder.
-  expect(prompt).not.toContain("UNREPORTED alpha");
-  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^report-open:alpha\tREPORT_OPEN alpha since /)]);
-  recordReported(f.state.dir, "alpha", f.clock.now());
-  await supervisor.reportTick();
-  const pushed = f.texts().length;
-  for (let i = 0; i < 12; i++) {
-    f.clock.at += 60_000;
-    await flush(supervisor);
-  }
-  expect(f.texts()).toHaveLength(pushed);
-  expect(f.launches()).toHaveLength(1);
+  expect(f.launches()).toEqual([]);
 });
 
 test("with the tail monitor on, untaken events re-push without restarting the lead", async () => {
@@ -495,7 +447,7 @@ test("after retries + 1 pushes the next one waits twice ackSec (N7)", async () =
 test("digest traffic is pushed only once overdue, and a _WARN line never", async () => {
   const f = fixture({ delivery: delivery({ push: { escalateMin: 120 } }), digestMaxDelayMin: 60 });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudge:1", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:1", "OWNER_DECISION_OPENED d1 lane question");
   supervisor.enqueue("warn:1", "SWEEP_WARN guard slow");
   await flush(supervisor);
   expect(f.texts()).toEqual([]);
@@ -510,7 +462,7 @@ test("digest traffic is pushed only once overdue, and a _WARN line never", async
 test("a noise-only batch keeps one pointer at its take cursor: never typed again, idle or working, until a take", async () => {
   const f = fixture({ delivery: delivery({ push: { escalateMin: 120 } }), digestMaxDelayMin: 60 });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudge:1", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:1", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
   await flush(supervisor);
@@ -519,13 +471,13 @@ test("a noise-only batch keeps one pointer at its take cursor: never typed again
     f.pane.agent_status = status;
     f.clock.at += 11 * 60_000;
     utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
-    supervisor.enqueue(`nudge:${f.clock.now()}`, "OWNER_DECISION_OPENED d1 lane question");
+    supervisor.enqueue(`decision:${f.clock.now()}`, "OWNER_DECISION_OPENED d1 lane question");
     await flush(supervisor);
   }
   expect(f.texts()).toHaveLength(1);
   expect(f.launches()).toHaveLength(0);
   leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
-  supervisor.enqueue("nudge:after", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:after", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
   f.pane.agent_status = "idle";
@@ -536,7 +488,7 @@ test("a noise-only batch keeps one pointer at its take cursor: never typed again
 test("an actionable event joining a pointed noise-only batch still retries after ackSec and escalates an idle lead", async () => {
   const f = fixture({ delivery: delivery({ tailMonitor: false }), digestMaxDelayMin: 60 });
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudge:1", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("decision:1", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
   await flush(supervisor);
@@ -658,7 +610,7 @@ test("a take restarts a working lead's ackSec wait: a newer event is not typed a
   expect(f.texts()).toHaveLength(2);
 });
 
-test("the pointer names the lanes its events concern (meta.lane, UNREPORTED), cut to fit maxChars", async () => {
+test("the pointer names the lanes its events concern (meta.lane), cut to fit maxChars", async () => {
   const f = fixture({ delivery: delivery() });
   f.onEnter("working");
   const supervisor = new Supervisor(f.deps);
@@ -676,52 +628,6 @@ test("the pointer names the lanes its events concern (meta.lane, UNREPORTED), cu
 });
 
 const RPC_OK: Ran = { code: 0, out: JSON.stringify({ kind: "ok", delivery: { kind: "new_turn" } }), err: "" };
-
-const askingLead = async (f: ReturnType<typeof fixture>, session = "11111111-1111-4111-8111-111111111111") => {
-  const supervisor = new Supervisor(f.deps);
-  cleanups.unshift(() => supervisor.close());
-  const chat = new ToodoChat({
-    call: async (name) => {
-      switch (name) {
-        case "create_thread": return { id: 9 };
-        case "list_threads": return [{ id: 9, status: "open" }];
-        case "reply_in_chat": return { id: 42, channelId: 1, threadId: 9, author: "agent", body: "Card" };
-        case "update_thread": return {};
-        default: throw new Error(name);
-      }
-    },
-    uploadAttachment: async () => { throw new Error("unexpected upload"); },
-    attachment: async () => { throw new Error("unexpected attachment"); },
-  });
-  await supervisor.leadQuestions.sample({ config: f.deps.config, home: "", now: f.clock.now, toodo: () => chat },
-    session, new Map([["call", [{ question: "Ship?", options: ["Yes", "No"], truncated: false }]]]));
-  return supervisor;
-};
-
-test.each(["blocked", "working", "idle"])("an asking %s lead gets a non-answer pointer immediately by RPC only", async (status) => {
-  const f = fixture({ delivery: delivery({ push: { toWorking: false } }) });
-  f.pane.agent_status = status;
-  f.onRpc({ code: 1, out: "", err: "unavailable" });
-  const supervisor = await askingLead(f);
-  supervisor.enqueue("owner", "INBOUND owner");
-  await flush(supervisor);
-  expect(f.rpcCalls().map((args) => args[4])).toEqual([
-    "[dori] Not an answer to your open question; it stays open as decision d1 in the Dori chat and the owner's answer will arrive as a [dori] Owner answered line. "
-      + pointerText(1, true, ["INBOUND"], 200),
-  ]);
-  expect(f.enters()).toBe(0);
-});
-
-test.each([true, false])("a question answer uses only the watched session's RPC (same session: %s)", async (same) => {
-  const f = fixture();
-  f.onRpc(RPC_OK);
-  const supervisor = await askingLead(f, same ? undefined : "old");
-  const [card] = readDecisions(f.state.dir).decisions;
-  if (!card) throw new Error("missing decision");
-  await supervisor.leadQuestions.answer({ ...card, answers: [{ channel: "toodo:thread/9", message: "101", at: 1, choice: 2 }] });
-  expect(f.rpcCalls().map((args) => args[3])).toEqual(same ? ["11111111-1111-4111-8111-111111111111"] : []);
-  expect(f.enters()).toBe(0);
-});
 
 test("an omo lead gets the pointer over omo thread RPC, nothing typed, and the turn it starts is a wake", async () => {
   const f = fixture({ delivery: delivery() });

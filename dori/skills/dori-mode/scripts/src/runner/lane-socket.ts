@@ -4,19 +4,20 @@ import { isRecord } from "../guards.ts";
 import { RUNNER_PATHS } from "./fs-safety.ts";
 import { isReportKind } from "./report-kinds.ts";
 import type { LaneNotice } from "./lanes.ts";
+import type { OutboxBody } from "./outbox.ts";
 import type { RunnerEventBodies, RunnerEventType } from "./protocol.ts";
 import type { Connector, Listener, Transport } from "./transport.ts";
 import { LaneFileError } from "../lane-file-contract.ts";
 import type { LaneOutputFiles } from "./protocol.ts";
 import type { SecretRunResult } from "./secret-run.ts";
 import type { SecretUse } from "./secret-audit.ts";
-import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
-import { GITHUB_OP_CODES, parseGitHubOpRequest, type GitHubOpReply, type GitHubOpRequest } from "./github-op.ts";
+import { LANE_TOODO_OPS, laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
 
 /**
  * The lane socket `<runnerDir>/sock/lane.d/lane` (design 2.5): one JSON request line in, one JSON reply line out, many per
  * connection. Verbs:
- * - `{kind: <report kind>, key, token, text, evidence?}`: the report goes to the outbox as `lane.report`; `{ok}`.
+ * - `{kind: <report kind>, key, token, text, evidence?, requestId?}`: the report goes to the outbox as `lane.report`;
+ *   `{ok}`. A lane that got no answer sends the same `requestId` again, and the outbox stores the report once.
  * - `{kind: "status", key, token}`: the lane's status as the supervisor last pushed it with `lane.notify`
  *   (`{ok, status, objection, claim}`; before any notify `working` with no objection and no claim).
  * - `{kind: "ack", key, token, id}`: publishes `lane.ack {key, id}`; `{ok}`.
@@ -24,17 +25,26 @@ import { GITHUB_OP_CODES, parseGitHubOpRequest, type GitHubOpReply, type GitHubO
  *   non-review lanes. `command` is the exec program's basename, recorded in the audit only.
  * - `{kind: "secret-run", key, token, op}`: has the host run config `secretCommands.<op>` for the lane (secret-run.ts);
  *   `{ok, exitCode, stdout, stderr, truncated}` or a refusal. The token is checked before `op`; the output is never logged.
- * - `{kind: "toodo", key, token, op, id?, query?}`: a read-only Toodo read for the lane (toodo-lane-read.ts: op `get`
- *   [id], `search` query or `guidelines`; nothing else, so no write); `{ok, text, truncated}` or a refusal.
- * - `{kind: "github", key, token, op, repo, head?, base?, title?, body?}`: a GitHub operation the supervisor decides
- *   and runs (github-op.ts, lane-pr.ts: `pr-create`, `pr-status`, `push-credential`); `{ok, result}` or a refusal.
- *   Neither the request nor the answer (a push token) is ever logged.
- * Every verb needs the key's own token (`RUNNER_LANE_AUTH_FAILED`). A failure is `{ok:false, code, detail}`.
+ * - `{kind: "toodo", key, token, op, id?, query?, offset?}`: a read-only Toodo read (toodo-lane-read.ts: op `get` [id],
+ *   `search` query, `context` [id] or `document` id [offset]; nothing else, so no write); `{ok, text, truncated}` or a
+ *   refusal.
+ * Every verb needs the key's own token (`RUNNER_LANE_AUTH_FAILED`). A failure is `{ok:false, code, detail}`;
+ * `RUNNER_STOPPING` asks the lane to send the request again, once the restarted runner listens.
  * Every well-formed `secret` and `secret-run` request, allowed or refused, leaves one `audit` entry (secret-audit.ts):
  * lane, verb, target, outcome, refusal code and granted names, never a value.
  */
 
 export const LANE_SOCKET = "lane";
+
+/**
+ * How long a lane's call outlasts a restart: the lane CLI keeps trying to reach the runner for this long, and the
+ * runner keeps a request waiting for its supervisor link as long. An update installs tools and dependencies between
+ * stopping the service and starting it again, which takes minutes.
+ */
+export const LANE_CALL_BUDGET_MS = 10 * 60_000;
+
+/** The refusal of a request a stopping runner did not carry out, or whose repeat is safe: the lane sends it again. */
+export const RUNNER_STOPPING = "RUNNER_STOPPING";
 
 /**
  * The lane socket's own 0700 directory under `sock/`. A Linux lane sandbox binds this directory, not the socket file: a
@@ -49,7 +59,7 @@ export const laneSocketPath = (runnerDir: string): string => join(runnerDir, RUN
 /** How a lane's `dori` dials the lane socket: the `lane.d` path. */
 export const connectLaneSocket = (runnerDir: string, connect: (path: string) => Connector): Connector => connect(laneSocketPath(runnerDir));
 
-type Publish = <T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]) => void;
+type Publish = <T extends RunnerEventType>(type: T, body: OutboxBody<T>) => void;
 
 /** The runner's answer to a `secret` request: the values by name, or a refusal. */
 export type SecretGrant =
@@ -76,12 +86,13 @@ export type LaneSocketLanes = {
   readonly toodoRead?: LaneToodoReader;
   /** Records each lane secret use, allowed or refused, without values. */
   readonly audit?: (use: SecretUse) => void;
-  /** Asks the supervisor for a lane's GitHub operation; absent on a runner that does not support them. */
-  readonly githubOp?: (request: GitHubOpRequest) => Promise<GitHubOpReply>;
 };
 
 /** A `secretCommands` op name. */
 const SECRET_OP = /^[a-z][a-z0-9-]{0,63}$/;
+
+/** A report's `requestId`: a random id the lane CLI makes for one invocation. */
+const REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
 
 const str = (v: unknown): v is string => typeof v === "string";
 
@@ -103,33 +114,16 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
       try { req = JSON.parse(line); } catch { bad("not JSON"); return; }
       if (!isRecord(req)) { bad("not a JSON object"); return; }
       const known = req.kind === "status" || req.kind === "ack" || req.kind === "secret" || req.kind === "secret-run" || req.kind === "toodo"
-        || req.kind === "github" || isReportKind(req.kind);
-      if (!str(req.key) || !str(req.token) || !known) { bad("needs key, token, and a report kind, status, ack, secret, secret-run, toodo or github"); return; }
-      if (req.kind === "github") {
-        if (!lanes.tokenFor(req.key, req.token)) {
-          log(`RUNNER_LANE_AUTH_FAILED key=${req.key} verb=github`);
-          reply({ ok: false, code: "RUNNER_LANE_AUTH_FAILED", detail: `not ${req.key}'s lane token` });
-          return;
-        }
-        const { kind: _kind, token: _token, ...fields } = req;
-        const parsed = parseGitHubOpRequest(fields);
-        if (!parsed.ok) { reply({ ok: false, code: GITHUB_OP_CODES.bad, detail: parsed.detail }); return; }
-        if (!lanes.githubOp) { reply({ ok: false, code: GITHUB_OP_CODES.unsupported, detail: "this runner does not serve GitHub operations" }); return; }
-        const runOp = lanes.githubOp;
-        void Promise.resolve().then(() => runOp(parsed.request)).then(
-          (result) => { reply(result.ok ? { ok: true, result: result.result } : { ok: false, code: result.code, detail: result.detail }); },
-          (error: unknown) => { reply({ ok: false, code: GITHUB_OP_CODES.failed, detail: error instanceof Error ? error.message : String(error) }); },
-        );
-        return;
-      }
+        || isReportKind(req.kind);
+      if (!str(req.key) || !str(req.token) || !known) { bad("needs key, token, and a report kind, status, ack, secret, secret-run or toodo"); return; }
       if (req.kind === "toodo") {
         if (!lanes.tokenFor(req.key, req.token)) {
           log(`RUNNER_LANE_AUTH_FAILED key=${req.key} verb=toodo`);
           reply({ ok: false, code: "RUNNER_LANE_AUTH_FAILED", detail: `not ${req.key}'s lane token` });
           return;
         }
-        const request = laneToodoRequest(req.op, req.id, req.query);
-        if (!request) { bad("toodo is read-only: op get [id], search with a query, or guidelines"); return; }
+        const request = laneToodoRequest(req.op, req.id, req.query, req.offset);
+        if (!request) { bad(`toodo is read-only: ${LANE_TOODO_OPS}`); return; }
         if (!lanes.toodoRead) { reply({ ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "this runner does not read Toodo for lanes" }); return; }
         const read = lanes.toodoRead;
         const key = req.key;
@@ -204,6 +198,7 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
           }
           if (!result.ok) {
             if (!exec) answer({ ok: false, code: result.code, detail: result.detail });
+            else if (result.code === RUNNER_STOPPING) answer({ ok: false, code: result.code, detail: result.detail });
             else if (result.code === "RUNNER_SECRET_FAILED") answer({ ok: false, code: "RUNNER_SECRET_EXEC_FAILED" });
             else refuse();
             return;
@@ -231,6 +226,10 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
         bad("reply needs replyTo and replyToken (both, and only on reply or blocked)"); return;
       }
       if (answering && req.kind !== "reply" && req.kind !== "blocked") { bad("replyTo and replyToken go only with reply and blocked"); return; }
+      const requestId = req.requestId;
+      if (requestId !== undefined && (!str(requestId) || !REQUEST_ID.test(requestId))) {
+        bad("requestId must be 1-64 letters, digits or dashes"); return;
+      }
       if (req.kind === "ack" && (!str(req.id) || !req.id)) { bad("ack needs an id"); return; }
       if (!lanes.tokenFor(req.key, req.token)) {
         log(`RUNNER_LANE_AUTH_FAILED key=${req.key}`);
@@ -250,7 +249,8 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
       try {
         const files = req.kind === "done" ? lanes.reportFiles?.(req.key) : undefined;
         publish("lane.report", { key: req.key, kind: req.kind as RunnerEventBodies["lane.report"]["kind"], text: req.text as string, ...(str(req.evidence) && req.evidence ? { evidence: req.evidence } : {}), ...(files ? { files } : {}),
-          ...(answering ? { replyTo: req.replyTo as string, token: req.replyToken as string } : {}) });
+          ...(answering ? { replyTo: req.replyTo as string, token: req.replyToken as string } : {}),
+          ...(requestId !== undefined ? { requestId } : {}) });
         reply({ ok: true });
       } catch (error) {
         const failure = error instanceof LaneFileError ? error : new LaneFileError("LANE_REPORT_STORE_FAILED", req.key,

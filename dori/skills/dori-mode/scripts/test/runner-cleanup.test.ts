@@ -6,6 +6,9 @@ import {
   CLEANUP_CHECK_MS, CLEANUP_FIRST_DELAY_MS, cleanupLine, closedLanesOf, cleanupPaths, cleanupSettings, type CleanupDeps, type CleanupPaths, type CleanupReport,
   memoryAgentSuffix, parseLsof, runCleanup, sessionDirName, startCleanup,
 } from "../src/runner/cleanup.ts";
+import { processCommands } from "../src/runner/cleanup-artifacts.ts";
+import { repoMemorySources } from "../src/runner/lane-git.ts";
+import { WIN32_PROC_TABLE } from "../src/session-id.ts";
 import { run as realRun } from "../src/run.ts";
 
 // Real git subprocesses (init, worktree add/prune) run in the fixture; the budget only bounds a hang.
@@ -39,6 +42,21 @@ const fixture = (): Fixture => {
 const deps = (f: Fixture, over: Partial<CleanupDeps> = {}): CleanupDeps => ({
   paths: f.paths, now: NOW, run: realRun, log: () => {}, repos: [], openLanes: [], keepAgents: [],
   inUse: async () => ({ files: [], dirs: [] }), procs: async () => [], uid: process.getuid?.(), ...over,
+});
+
+test("Windows process listing returns command lines and throws on failure", async () => {
+  const calls: { argv: readonly string[]; timeoutMs?: number }[] = [];
+  const run = async (argv: readonly string[], options?: { timeoutMs?: number }) => {
+    calls.push({ argv, timeoutMs: options?.timeoutMs });
+    return { code: 0, out: "123 1 C:\\tools\\gradle.exe --daemon\r\n456 123 node.exe metro\r\n789 1 \r\n", err: "" };
+  };
+  expect(await processCommands("win32", run)).toEqual([
+    "C:\\tools\\gradle.exe --daemon",
+    "node.exe metro",
+  ]);
+  expect(calls).toEqual([{ argv: WIN32_PROC_TABLE, timeoutMs: 30_000 }]);
+  await expect(processCommands("win32", async () => ({ code: 1, out: "", err: "denied" })))
+    .rejects.toThrow("process listing exited 1: denied");
 });
 
 test("removes aged lane temp, temp files, browser profiles, memory agents and empty dirs; archives old sessions", async () => {
@@ -119,6 +137,123 @@ test("never removes open lanes' dirs, git checkouts, secrets, live-session temp,
   const refused = await runCleanup(deps(f, { paths: { ...paths, temps: [home, join(home, ".dori", "secrets"), "/"] } }));
   expect(refused.skippedRoots).toEqual(expect.arrayContaining([home, join(home, ".dori", "secrets"), "/"]));
   expect(existsSync(secretsA) && existsSync(secretsB)).toBe(true);
+});
+
+test("a process or lane at the home dir or above it shields nothing below; other working dirs and open files still do", async () => {
+  const f = fixture();
+  const { paths, tmp, home } = f;
+  const sandboxOld = file(join(paths.laneSandbox, "closed-lane", "a.o"));
+  const tempOld = file(join(tmp, "stale", "f.txt"));
+  const sessionOld = file(join(paths.sessions, "--data-old--", "2026-09-01_a.jsonl"), "{}\n");
+  const agentOld = join(paths.memoryAgents, `gone${memoryAgentSuffix("/data/gone")}`);
+  file(join(agentOld, "repo", "a.md"));
+  const busy = file(join(paths.omoTmp, "busy", "inner", "f.txt"));
+  const held = file(join(paths.omoTmp, "held", "open.log"));
+  // omo started in a directory uses that directory's memory, whatever files it holds open at the moment.
+  const agentBusy = join(paths.memoryAgents, `busy${memoryAgentSuffix(join(paths.omoTmp, "busy"))}`);
+  file(join(agentBusy, "repo", "a.md"));
+
+  const report = await runCleanup(deps(f, {
+    openLanes: [{ key: "home-lane", cwd: home }],
+    inUse: async () => ({ files: [held], dirs: ["/", dirname(home), home, join(paths.omoTmp, "busy")] }),
+  }));
+
+  for (const gone of [sandboxOld, tempOld, sessionOld, agentOld]) expect({ gone, exists: existsSync(gone) }).toEqual({ gone, exists: false });
+  for (const kept of [busy, held, agentBusy]) expect({ kept, exists: existsSync(kept) }).toEqual({ kept, exists: true });
+  expect(report.targets.memoryAgents).toMatchObject({ removed: 1, kept: 1, skipped: { shielded: 1 } });
+});
+
+test("a process at a temp root or above it shields nothing below; dirs processes run in and open files there still stay", async () => {
+  const f = fixture();
+  const { tmp } = f;
+  const varTmp = join(dirname(tmp), "var-tmp");
+  const old = [file(join(tmp, "stale", "f.txt")), file(join(tmp, ".abc.bun-chrome", "Prefs")), file(join(varTmp, "stale.txt"))];
+  const busy = file(join(tmp, "busy", "inner", "f.txt"));
+  const held = file(join(tmp, "held", "open.log"));
+
+  await runCleanup(deps(f, {
+    paths: { ...f.paths, varTmp },
+    inUse: async () => ({ files: [held], dirs: [dirname(tmp), tmp, varTmp, join(tmp, "busy")] }),
+  }));
+
+  for (const gone of old) expect({ gone, exists: existsSync(gone) }).toEqual({ gone, exists: false });
+  for (const kept of [busy, held]) expect({ kept, exists: existsSync(kept) }).toEqual({ kept, exists: true });
+});
+
+test("an open lane keeps its files in a temp dir recorded through a link, and in the temp root it runs in", async () => {
+  const f = fixture();
+  // As macOS links /tmp to /private/tmp: the lane records the path it was given, the sweep walks the real one.
+  const link = join(dirname(f.tmp), "link");
+  symlinkSync(f.tmp, link);
+  const laneFile = file(join(f.tmp, "lane", "notes.txt"));
+  const stale = file(join(f.tmp, "stale.txt"));
+  const paths = { ...f.paths, temps: [link] };
+
+  await runCleanup(deps(f, { paths, openLanes: [{ key: "root-lane", cwd: link }] }));
+  expect(existsSync(laneFile) && existsSync(stale)).toBe(true);
+
+  await runCleanup(deps(f, { paths, openLanes: [{ key: "dir-lane", cwd: join(link, "lane") }] }));
+  expect({ lane: existsSync(laneFile), stale: existsSync(stale) }).toEqual({ lane: true, stale: false });
+});
+
+/** A memory agent whose repo has one commit at `at` (none when undefined); its files are as old as the test run. */
+const memoryAgent = async (f: Fixture, name: string, at: number | undefined): Promise<string> => {
+  const dir = join(f.paths.memoryAgents, name), repo = join(dir, "repo");
+  file(join(repo, "a.md"));
+  await git("-C", repo, "init", "-q", "-b", "main");
+  if (at === undefined) return dir;
+  await git("-C", repo, "add", "a.md");
+  const r = await realRun(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a"], { env: { GIT_COMMITTER_DATE: new Date(at).toISOString() } });
+  if (r.code !== 0) throw new Error(`git commit: ${r.err}`);
+  return dir;
+};
+
+test("a memory agent is as old as its last commit on any branch, whatever touched its git dir since", async () => {
+  const f = fixture();
+  const old = await memoryAgent(f, `old${memoryAgentSuffix("/data/old")}`, NOW - 31 * DAY);
+  const recent = await memoryAgent(f, `recent${memoryAgentSuffix("/data/recent")}`, NOW - 29 * DAY);
+  const branched = await memoryAgent(f, `branched${memoryAgentSuffix("/data/branched")}`, NOW - 29 * DAY);
+  await git("-C", join(branched, "repo"), "branch", "-m", "reflection");
+  await git("-C", join(branched, "repo"), "symbolic-ref", "HEAD", "refs/heads/main");
+  // git maintenance rewrites the HEAD log of an unused memory every day.
+  fresh(join(old, "repo", ".git", "logs", "HEAD"));
+  fresh(join(old, "repo", ".git"));
+  // Without a commit the newest file outside the git dir counts.
+  const uncommittedOld = await memoryAgent(f, `empty${memoryAgentSuffix("/data/empty")}`, undefined);
+  fresh(join(uncommittedOld, "repo", ".git", "HEAD"));
+  const uncommittedNew = await memoryAgent(f, `draft${memoryAgentSuffix("/data/draft")}`, undefined);
+  fresh(join(uncommittedNew, "repo", "a.md"));
+  // A repo git cannot read says nothing about its age.
+  const broken = await memoryAgent(f, `broken${memoryAgentSuffix("/data/broken")}`, NOW - 31 * DAY);
+  writeFileSync(join(broken, "repo", ".git", "HEAD"), "garbage");
+
+  const report = await runCleanup(deps(f));
+
+  for (const gone of [old, uncommittedOld]) expect({ gone, exists: existsSync(gone) }).toEqual({ gone, exists: false });
+  for (const kept of [recent, branched, uncommittedNew, broken]) expect({ kept, exists: existsSync(kept) }).toEqual({ kept, exists: true });
+  expect(report.targets.memoryAgents).toMatchObject({ removed: 2, kept: 1, errors: 0, skipped: { unreadable: 1 } });
+});
+
+test("repo memories and the memory of an open lane without a cwd stay however old they are", async () => {
+  const f = fixture();
+  const checkout = join(f.tmp, "..", "site");
+  file(join(checkout, ".omo", "omo.jsonc"), '{ "memory": { "agent": "Own.Name" } } // by hand\n');
+  const at = NOW - 90 * DAY;
+  const kept = [
+    // Named by a repo this runner no longer has: the folder is the name and its own hash.
+    await memoryAgent(f, `acme-app${memoryAgentSuffix("acme-app")}`, at),
+    // omo writes a name's other characters as dashes, so these are found through the runner's repos.
+    await memoryAgent(f, `acme-site-io${memoryAgentSuffix("acme-site.io")}`, at),
+    await memoryAgent(f, `own-name${memoryAgentSuffix("Own.Name")}`, at),
+    await memoryAgent(f, `site${memoryAgentSuffix(checkout)}`, at),
+    await memoryAgent(f, `repo-ap-7-1${memoryAgentSuffix("/data/worktrees/repo-ap-7-1")}`, at),
+  ];
+  const gone = await memoryAgent(f, `repo-ap-6-1${memoryAgentSuffix("/data/worktrees/repo-ap-6-1")}`, at);
+
+  await runCleanup(deps(f, { openLanes: [{ key: "ap-7-1" }], keepAgents: repoMemorySources([{ repo: "Acme/site.io", path: checkout }]) }));
+
+  for (const dir of kept) expect({ dir, exists: existsSync(dir) }).toEqual({ dir, exists: true });
+  expect(existsSync(gone)).toBe(false);
 });
 
 test("a dry run removes and moves nothing, and reports each target's candidates, bytes and skip reasons", async () => {

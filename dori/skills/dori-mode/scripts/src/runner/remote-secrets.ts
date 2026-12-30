@@ -4,32 +4,15 @@ import type { SecretRunResult } from "./secret-run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import type { LaneToodoReader } from "../toodo-lane-read.ts";
 import { isRecord } from "../guards.ts";
-import { GITHUB_APP_ENV, withoutGitHubTokens } from "./lane-secret-exec.ts";
 
-export type RemoteSecretDeps = {
+type RemoteSecretDeps = {
   readonly client: Pick<RunnerClient, "secretRequest">;
   readonly laneRepo: (key: string) => Promise<string | undefined>;
   readonly log: (line: string) => void;
   readonly onGranted?: (values: readonly string[]) => void;
-  /** Where this runner keeps the App mode the supervisor last reported (GITHUB_APP_ENV); default `process.env`. */
-  readonly env?: Record<string, string | undefined>;
 };
 
-/**
- * Records the App mode the supervisor reported (a grant or a `hello.ok`) in GITHUB_APP_ENV of `env`, where this
- * runner's next launch lines read it (lanes.ts).
- */
-export const recordGitHubApp = (env: Record<string, string | undefined> = process.env) => (app: boolean): void => {
-  if (app) env[GITHUB_APP_ENV] = "1";
-  else delete env[GITHUB_APP_ENV];
-};
-
-/**
- * Pull every value over the authenticated, sealed supervisor link. A grant saying `githubApp: true` (App mode,
- * secret-serve.ts) loses any GitHub token name the supervisor still sent, and each grant records whether it said so in
- * GITHUB_APP_ENV, where this runner's next launch lines read it (lanes.ts): a supervisor that gains or loses App access
- * changes how the lanes started after its next grant get GitHub credentials.
- */
+/** Pull every value over the authenticated, sealed supervisor link. */
 export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: string): Promise<SecretGrant> => {
   try {
     const reply = await deps.client.secretRequest("secret.get", { key, names: [] });
@@ -38,15 +21,13 @@ export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: strin
     if (!isRecord(parsed) || !isRecord(parsed.values) || !Object.entries(parsed.values).every(([name, value]) => SECRET_NAME.test(name) && typeof value === "string")) {
       return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the supervisor's grant is not a map of secret names to values" };
     }
-    const app = parsed.githubApp === true;
-    recordGitHubApp(deps.env)(app);
-    const values = app ? withoutGitHubTokens(parsed.values as Record<string, string>) : parsed.values as Record<string, string>;
+    const values = parsed.values as Record<string, string>;
     deps.onGranted?.(Object.values(values));
     return { ok: true, values };
   } catch { return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the supervisor's grant could not be read" }; }
 };
 
-export type RemoteSecretRunDeps = Omit<RemoteSecretDeps, "onGranted">;
+type RemoteSecretRunDeps = Omit<RemoteSecretDeps, "onGranted">;
 
 /** The exit code and output of a `secret.run.result` plaintext when it is well formed; else undefined. */
 const runOutcome = (plaintext: string): SecretRunResult | undefined => {
@@ -84,8 +65,9 @@ export const remoteSecretRunner = (deps: RemoteSecretRunDeps) => async (key: str
 export const remoteToodoReader = (deps: Pick<RemoteSecretDeps, "client">): LaneToodoReader => async (key, request) => {
   const reply = await deps.client.secretRequest("toodo.read", {
     key, op: request.op,
-    ...(request.op === "get" && request.id !== undefined ? { id: request.id } : {}),
+    ...(request.op !== "search" && request.id !== undefined ? { id: request.id } : {}),
     ...(request.op === "search" ? { query: request.query } : {}),
+    ...(request.op === "document" && request.offset !== undefined ? { offset: request.offset } : {}),
   });
   if (!reply.ok) return reply;
   let parsed: unknown;
@@ -96,7 +78,7 @@ export const remoteToodoReader = (deps: Pick<RemoteSecretDeps, "client">): LaneT
   return { ok: true, text: parsed.text, truncated: parsed.truncated };
 };
 
-export type HostCommandRouterDeps = {
+type HostCommandRouterDeps = {
   /** This runner's live runner-config `hostCommands` (a reload rewrites the policy in place). */
   readonly hostCommands: () => Readonly<Record<string, unknown>>;
   /** Runs a hostCommands op on this host (secretCommandRunner over hostCommands). */

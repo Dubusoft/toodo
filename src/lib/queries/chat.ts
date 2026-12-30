@@ -19,7 +19,6 @@ import {
   type ChatMessageId,
   type ChatPlace,
   type ChatThread,
-  type ChatThreadEdit,
   type ChatThreadFilter,
   type ChatThreadId,
   type ChatView,
@@ -268,15 +267,6 @@ export function useDeleteChatMessage() {
   });
 }
 
-/** Retitles a thread, links or unlinks its task, or opens or closes it. */
-export function useUpdateChatThread() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, edit }: { id: ChatThreadId; edit: ChatThreadEdit }) => unwrap(commands.updateChatThread(id, edit)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
-  });
-}
-
 /** The messages the loaded pages of the chat hold, oldest first. */
 export function chatMessages(data: InfiniteData<ChatView, unknown>): ChatMessage[] {
   return [...data.pages].reverse().flatMap((page) => page.messages);
@@ -309,14 +299,37 @@ export function useSaveChatFormDraft() {
 }
 
 /**
- * Submits an answer to every item of the form on the agent's message, which the agent receives as the person's
- * message; `clientId` names the submission, so a retry stores it once.
+ * Submits an answer to every item of the form on the agent's message, with the note the person adds to them all, or
+ * null for none, which the agent receives as the person's message; `clientId` names the submission, so a retry stores
+ * it once.
  */
 export function useSubmitChatForm() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ messageId, answers, clientId }: { messageId: ChatMessageId; answers: ChatFormAnswer[]; clientId: string }) =>
-      unwrap(commands.submitChatForm(messageId, answers, clientId)),
+    mutationFn: ({
+      messageId,
+      answers,
+      clientId,
+      note,
+    }: {
+      messageId: ChatMessageId;
+      answers: ChatFormAnswer[];
+      clientId: string;
+      note: string | null;
+    }) => unwrap(commands.submitChatForm(messageId, answers, clientId, note)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
+/**
+ * Closes the form on the agent's message without answering it, which the agent receives as the person's message with
+ * no answers; `clientId` names the closing, so a retry stores it once.
+ */
+export function useDismissChatForm() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, clientId }: { messageId: ChatMessageId; clientId: string }) =>
+      unwrap(commands.dismissChatForm(messageId, clientId)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }

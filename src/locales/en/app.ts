@@ -127,6 +127,10 @@ export const app = {
     needsAnswer: "Needs answer",
     blocked: "Blocked",
     noReport: "No report yet",
+    /** After the task that heads a lane, how many other tasks its work was recorded on. */
+    moreRecorded: (count: number) => `+${count} more`,
+    /** Names those other tasks in the lane's task details. */
+    alsoRecorded: "Also recorded in",
     /** What a finished lane's card says when it has no final result report, by how the lane finished. */
     finishedLine: { closed: "Closed without a result report.", "verified-done": "Verified as done." },
     /** What the card of a lane waiting on the owner's answer says for a progress report while no prompt is read. */
@@ -140,13 +144,54 @@ export const app = {
     /** The phone header's button that opens what waits on an answer: decisions and requests. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
+  /** Opening a lane to work in a workspace without a task, from the workspace or the Agents page. */
+  openLane: {
+    action: "Open lane",
+    /** What names a lane opened so, which has no task to name it. */
+    lane: "Lane you opened",
+    /** What its card says while its agent does nothing: it sends no reports. */
+    quiet: "Tell it what to do in its conversation.",
+    hint: "Work with an agent here directly, without a task",
+    /** Names the choice of the machine the lane opens on. */
+    machine: "Machine the lane opens on",
+    /** Marks the machine it opens on when none is picked. */
+    default: "Default",
+    /** With several workspaces, no machine is picked: each lane opens on its workspace's own. */
+    placed: "Workspace default",
+    /** Why no lane can open on a machine. */
+    blocked: {
+      disconnected: "Not connected",
+      "no-repository": "Repository not on this machine",
+      "no-worktree-root": "No work folder set",
+      "no-room": "No room now",
+    },
+    blockedOn: (machine: string, reason: string) => `${machine}: ${reason}`,
+    preparing: "Preparing the work folder and starting the agent. This can take a minute or two.",
+    failed: (reason: string) => `The lane did not open: ${reason}`,
+    next: "No agent was started. Fix the cause above, then choose Open lane again.",
+    /** Which part of preparing the lane's folder failed, and what to do about it; the tool's own output is under it. */
+    preparation: {
+      "worktree-failed": {
+        why: "the new work folder could not be made.",
+        next: "No agent was started. Check that the work machine has a checkout of this repository and can reach it, then choose Open lane again.",
+      },
+      "install-failed": {
+        why: "the dependencies could not be installed in the new work folder.",
+        next: "No agent was started. Fix the error below in the repository, such as a lock file that does not match package.json, push it to the base branch, then choose Open lane again.",
+      },
+    },
+    details: "Error details",
+    held: (detail: string) => `no machine is free right now (${detail}). End a lane you no longer need, or try again later.`,
+    heldPicked: (detail: string) =>
+      `the machine you picked cannot take a lane right now (${detail}). It was not opened on another machine either: pick one, or try again later.`,
+    unconfirmed: (detail: string) => `its start could not be confirmed (${detail}). Choose Open lane again to check it.`,
+    noDori: "Dori does not run on this server, so no agent can start.",
+  },
   attention: {
     title: "Needs attention",
     waiting: "Waiting on your decision",
     openChat: "Open its chat",
     openWork: "Open work",
-    stickyNotes: "Sticky notes Dori asks about",
-    answerOnBoard: "Answer on the sticky notes board",
     tasks: "Tasks needing attention",
     showTimeline: "Show on the timeline",
     reasons: { blocker_note: "Blocker", stalled: "Stalled" },
@@ -163,8 +208,16 @@ export const app = {
     region: "Toodo update",
     title: (version: string) => `Toodo ${version} is ready`,
     description: "Restart now to update, or it installs the next time you quit Toodo.",
+    mobileDescription: "Restart now to update, or it applies the next time you leave the app.",
     restart: "Restart to update",
     restarting: "Restarting...",
+  },
+  /** The warning shown while the server the app is signed in to is older than this build supports. */
+  serverTooOld: {
+    region: "Server out of date",
+    title: (version: string) => `Toodo server ${version} is out of date`,
+    description: (minimum: string) =>
+      `This app needs server version ${minimum} or later, so some features may not work. Update the server.`,
   },
   offline: {
     deviceOffline: "This device is offline.",
@@ -190,14 +243,17 @@ export const app = {
   commandError: {
     outOfDate: "This page is out of date with the Toodo server. Reload the page, then try again.",
     panicked: 'Something went wrong on the Toodo server. Try again; if it keeps failing, look for "a command panicked" in the toodo-server log.',
-    guidelineMissing: "This guideline no longer exists; it was deleted elsewhere. Reload the page to see the current guidelines, and add your text as a new guideline if it is still needed.",
     storageFailed: (error: string) => `The Toodo server could not use its database (${error}). Try again; if it keeps failing, check the toodo-server log.`,
     notFound: "What this refers to no longer exists; it was deleted or moved elsewhere. Reload the page to see the current data.",
     dependencyCycle: "This dependency would make the tasks wait on each other in a loop. Check which task waits on which, and remove one dependency along the loop.",
     dependenciesNotDone: "This task cannot start yet: a task it depends on is not done. Finish or conclude its prerequisites first.",
     invalidTransition: "The task cannot move to that status from the one it is in now. Reload the page to see its current status.",
     notPermitted: "This connection may not make that change.",
-    stickyNoteClosed: "Dori closed this note already, so it can no longer be changed. Change the tasks it became, or post a new note.",
+    laneUnavailable: "Dori is not running or did not answer, so it is not known whether the agent stopped or went on. The task was not changed. Try again once Dori runs.",
+    laneUnreachable: "The machine the agent works on is not connected, so the task was not changed. Try again once it is back.",
+    laneNotPaused: "The agent did not confirm that it stopped, so it may still be working. Pause again.",
+    laneNotResumed: "The agent did not go on, so the task stays paused. Resume again.",
+    laneFinished: "The agent finished its work and waits for its pull request to merge, so there is nothing to pause. To hold the merge, message the lane or end it.",
     chatMessageNotDeletable: "Only your own messages can be deleted, and not one that answered a question.",
   },
   /** Shown instead of the text of an error the app itself ran into, such as a reply it could not read. */
@@ -263,46 +319,6 @@ export const app = {
     machineHint: "Where the workspace lives; the navigation shows it under this machine.",
     noMachine: "Not set (by its lanes)",
   },
-  guidelines: {
-    title: "Guidelines",
-    add: "Add guideline",
-    addTooltip: "Add a rule or memory for agents",
-    loadFailed: (error: string) => `Failed to load guidelines: ${error}`,
-    loading: "Loading guidelines...",
-    empty: "No rules or memory yet; agents read them before working on a task in this workspace.",
-    emptyGlobal: "No AI guidelines yet.",
-    count: {
-      rule: (n: number) => `${n} ${n === 1 ? "rule" : "rules"}`,
-      memory: (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`,
-    },
-    groups: { rule: "Rules", memory: "Memory" },
-    kinds: { rule: "Rule", memory: "Memory" },
-    inlineKinds: { rule: "rule", memory: "memory" },
-    hints: { rule: "Agents must follow it.", memory: "A lesson or fact worth keeping for this workspace." },
-    globalHints: { rule: "Agents must follow it in every workspace.", memory: "A lesson or fact worth keeping for every workspace." },
-    item: (kind: string, position: number) => `${kind} ${position}`,
-    /** A global guideline among a workspace's, read-only there, e.g. "Global rule 1". */
-    globalItem: (kind: string, position: number) => `Global ${kind} ${position}`,
-    global: "Global",
-    globalNote: "These apply to every workspace; change them in Settings > AI guidelines.",
-    /** How agents rated a memory, on the badge beside it; an unrated one has none. */
-    effects: { helped: "Helped", no_effect: "No effect", harmful: "Harmful" },
-    /** Beside a memory rated no effect or harmful, which agents are no longer handed. */
-    pruned: "Agents no longer get it with their tasks.",
-    edit: (name: string) => `Edit ${name}`,
-    delete: (name: string) => `Delete ${name}`,
-    deleteLabel: (name: string) => `Delete ${name}?`,
-    deleteQuestion: (kind: string) => `Delete this ${kind}? It cannot be restored.`,
-    confirmDelete: (name: string) => `Confirm delete ${name}`,
-    deleting: "Deleting...",
-    kind: "Kind",
-    guideline: "Guideline",
-    placeholder: "Write it in Markdown",
-    discardEditLabel: "Discard guideline changes",
-    discardNewLabel: "Discard new guideline",
-    discardEditQuestion: "Discard the changes to the guideline?",
-    discardNewQuestion: "Discard the new guideline?",
-  },
   machines: {
     title: "Machines",
     add: "Add machine",
@@ -354,6 +370,16 @@ export const app = {
       "not-done": "Not done",
       closed: "Closed",
     },
+    modelStop: {
+      login: "Sign-in needed",
+      limit: "Usage limit",
+      other: "Model error",
+    },
+    modelStopHint: {
+      login: "Its AI sign-in ended. Sign in again under Settings > Agent and it goes on.",
+      limit: "The lane stopped at its AI account's usage limit.",
+      other: "The lane stopped because its last AI model call failed.",
+    },
     laneStatusHint: {
       working: "The lane is working on its task.",
       paused: "The lane is paused and will not continue until resumed.",
@@ -362,28 +388,25 @@ export const app = {
       "not-done": "The check found the work is not done yet.",
       closed: "The lane is closed.",
     },
+    // A lane whose work is done and which stays open for the owner's next message, then one of its two closing times.
+    laneWaits: "Open for questions",
+    laneWaitsHint: "The lane finished its work and stays open for a while, so you can still write to it.",
+    laneWaitsUntil: (time: string) => `It finished. You can write to it until around ${time}.`,
+    laneWaitsSoon: "It finished and closes soon.",
     showLane: (key: string) => `Show lane ${key}`,
     /**
      * A lane's status line, in the words Dori writes it in (owner-post.ts SENTENCES): by the kind of its latest
-     * report, by the stage of its result post, and for an open pull request by its checks.
+     * report, or by how the lane ended. `paused` and `claimed` are the app's own lines for a lane in that status.
      */
     laneReport: {
       kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
       stages: {
-        working: "Work is in progress.",
         paused: "It is paused.",
         claimed: "Completion is being checked.",
         merged: "Merged.",
         report: "The investigation is finished.",
         "review-failed": "The review did not pass.",
         "not-adopted": "It was not adopted.",
-        cancelled: "The work was cancelled.",
-        unknown: "Its state could not be read.",
-      },
-      checks: {
-        pending: "The fix is up and its checks are running.",
-        passed: "The fix passed its checks.",
-        failed: "The fix failed its checks.",
       },
     },
     stale: "Dori has not reported for a while; these states may be old.",

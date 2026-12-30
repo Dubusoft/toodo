@@ -4,6 +4,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { configureKeys, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
 import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, type NoOpValues, removalReason } from "./config-schema.ts";
 import { defaultConfig, expandHome } from "./config.ts";
+import type { Check } from "./doctor.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { isRecord } from "./guards.ts";
 import { hostServices, pruneLocalRunnerConfig } from "./host-runtimes.ts";
@@ -39,6 +40,8 @@ export type SetupDeps = {
   readonly unitDir: string;
   readonly templatesDir: string;
   readonly bins: { readonly dori: string; readonly hc?: string; readonly shell: string };
+  /** This machine's gh and git sign-ins as `dori doctor` checks them (githubSignInChecks). */
+  readonly githubSignIns: () => Promise<readonly Check[]>;
 };
 
 export type SetupInput = {
@@ -70,7 +73,7 @@ type Json = Record<string, unknown>;
 /** In `<stateDir>`: the config keys setup has already shown, so a later run asks only new ones. */
 export const SETUP_KEYS_FILE = "setup-keys.json";
 /** The config keys the core setup flow owns (asks, or takes from flags); the generic key pass skips them. */
-export const SETUP_CORE_KEYS = ["defaultModel", "leadModel", "leadCwd", "stateDir", "githubIssueAuthors", "ignorePanes"] as const;
+const SETUP_CORE_KEYS = ["defaultModel", "leadModel", "leadCwd", "stateDir", "githubIssueAuthors", "ignorePanes"] as const;
 
 const labelOf = (key: string): string => {
   const spec = DORI_CONFIG_KEYS.find((s) => s.key === key);
@@ -99,7 +102,7 @@ const keepPending = (source: Json, pruned: Json, pending: readonly string[]): Js
  * Schema step 11's check (a `dropsNoOps` step): the values of a config.json that leave what loadConfig resolves, and the
  * lead's argv, unchanged when removed, against `home`'s built-in defaults. A value that makes any difference is kept.
  */
-export const noOpValues = (home: string): NoOpValues => (config) => {
+const noOpValues = (home: string): NoOpValues => (config) => {
   const base = defaultConfig(home);
   const defaults = base as unknown as Json;
   const next: Json = { ...config };
@@ -244,10 +247,10 @@ export const saveConfig = (path: string, existing: Json, next: Json, log?: (line
 const modeOf = (path: string): number => statSync(path).mode & 0o777;
 
 /** The distinct entries of a comma- or space-separated list. */
-export const parseList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
+const parseList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
 
 /** Fills a template's `@NAME@` markers (the format templates/hc-core.service shares with `dori runner install`). */
-export const fillMarkers = (text: string, values: Readonly<Record<string, string>>): string =>
+const fillMarkers = (text: string, values: Readonly<Record<string, string>>): string =>
   text.replace(/@(\w+)@/g, (_, name: string) => {
     const v = values[name];
     if (v === undefined) throw new SetupError(`template value @${name}@ is missing`);
@@ -256,7 +259,7 @@ export const fillMarkers = (text: string, values: Readonly<Record<string, string
   });
 
 /** The values the unit templates take; hc must be on PATH (hc-core.service runs it). */
-export const templateValues = (d: SetupDeps, workDir: string): Record<string, string> => {
+const templateValues = (d: SetupDeps, workDir: string): Record<string, string> => {
   if (!d.bins.hc) throw new SetupError(`hc is not on PATH; install it (curl -fsSL ${HC_INSTALL_URL} | sh) before turning on autostart`);
   const bins = [dirname(d.bins.dori), dirname(d.bins.hc), join(d.home, ".bun", "bin"), join(d.home, ".local", "bin"), "/usr/local/bin", "/usr/bin", "/bin"];
   return {
@@ -277,7 +280,7 @@ export const templateValues = (d: SetupDeps, workDir: string): Record<string, st
  * The autostart files for this host's units (hostServices): hc-core.service (its `@HC_BIN@` and `@PATH@` filled), the
  * supervisor, the failure notifier and the boot prep script.
  */
-export const renderAutostart = (d: SetupDeps, workDir: string): Map<string, { content: string; mode: number }> => {
+const renderAutostart = (d: SetupDeps, workDir: string): Map<string, { content: string; mode: number }> => {
   const values = templateValues(d, workDir);
   const out = new Map<string, { content: string; mode: number }>();
   for (const unit of [...hostServices(), NOTIFY_UNIT]) {
@@ -296,6 +299,13 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 const reportMissing = (d: SetupDeps, missing: readonly string[]): boolean => {
   for (const key of missing) d.log(`SETUP_KEY_MISSING ${key} [required]`);
   return missing.length > 0;
+};
+
+/** Warns about each GitHub sign-in lanes will miss, with its fix. Setup itself needs none, so it does not fail. */
+const warnSignIns = async (d: SetupDeps): Promise<void> => {
+  for (const check of await d.githubSignIns()) {
+    if (check.level !== "OK") d.log(`SETUP_WARN ${check.id}: ${check.detail}\n     fix: ${check.fix}`);
+  }
 };
 
 /**
@@ -318,6 +328,7 @@ const runMigrate = async (d: SetupDeps, input: SetupInput): Promise<number> => {
   d.log(`SETUP config ${saveConfig(d.configPath, raw, configured.next, d.log) ? "written" : "unchanged"}: ${d.configPath}`);
   await pruneLocalRunnerConfig(d.home, d.log);
   if (d.interactive) writeSeenKeys(seenPath, [...seen, ...configured.shown]);
+  await warnSignIns(d);
   if (reportMissing(d, configured.missingRequired)) {
     d.log("SETUP_MIGRATE_DONE with problems: config");
     return 2;
@@ -430,6 +441,7 @@ export const runSetup = async (d: SetupDeps, input: SetupInput = {}): Promise<nu
   if (await d.prompt.confirm("Start hc and the supervisor automatically at boot (systemd user units)?", input.autostart ?? false)) {
     problems.push(...(await autostart(d, workDir, advanced)));
   } else d.log("SETUP autostart skipped");
+  await warnSignIns(d);
 
   d.log(problems.length ? `SETUP_DONE with problems: ${[...new Set(problems)].join(", ")}` : "SETUP_DONE");
   return problems.length ? 2 : 0;

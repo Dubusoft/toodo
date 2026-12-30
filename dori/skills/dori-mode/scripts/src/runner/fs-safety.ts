@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, normalize, sep } from "node:path";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { writeFileAtomic } from "../durable-write.ts";
 import { tryStateLock } from "../state-lock.ts";
@@ -22,7 +22,7 @@ import { shellQuote } from "../line-text.ts";
  * a UNC path.
  */
 
-export const RUNNER_DIR_MODE = 0o700;
+const RUNNER_DIR_MODE = 0o700;
 export const RUNNER_FILE_MODE = 0o600;
 
 /** Entries of the runner directory, relative to it. */
@@ -39,6 +39,8 @@ export const RUNNER_PATHS = {
   bin: "bin",
   bun: "bun",
   lanes: "lanes",
+  /** One private git directory per call against a lane's checkout (clean-git.ts), removed when the call ends. */
+  git: "git",
   /** The relay key and toodo.dev link of a runner reached through the relay (relay-transport.ts). */
   relay: "relay",
 } as const;
@@ -64,7 +66,7 @@ export const holdServeLock = (dir: string): (() => void) | undefined => {
  */
 export const defaultRunnerDir = (home: string = homedir()): string => resolveToodoHome(home).runner;
 
-export type UnsafeReason = "symlink" | "mode" | "owner" | "not-directory" | "not-file" | "acl" | "remote";
+type UnsafeReason = "symlink" | "mode" | "owner" | "not-directory" | "not-file" | "acl" | "remote";
 
 /** The first unsafe entry found. Message: `RUNNER_DIR_UNSAFE <path> <reason>`. */
 export class RunnerDirUnsafe extends Error {
@@ -102,6 +104,7 @@ type WinCheck = { readonly root: string; readonly userSid: string; readonly acl:
 const isUncPath = (path: string): boolean => /^[\\/]{2}(?![?.][\\/][A-Za-z]:)/.test(path);
 
 const DIRECTORY_ENTRIES: ReadonlySet<string> = new Set([
+  RUNNER_PATHS.git,
   RUNNER_PATHS.bodies, RUNNER_PATHS.briefs, RUNNER_PATHS.keys, RUNNER_PATHS.sock, RUNNER_PATHS.logs, RUNNER_PATHS.bin, RUNNER_PATHS.bun, RUNNER_PATHS.lanes,
 ]);
 /**
@@ -160,6 +163,20 @@ const walk = (dir: string, uid: number | undefined, top: boolean, executable = f
   if (dirname(dir) === join(root, RUNNER_PATHS.lanes)) return;
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name);
+    /**
+     * Git creates ordinary files inside each private scratch directory. Its owner may finish during this walk,
+     * so check the shared parent alone and reap only scratch names whose process is known to have exited.
+     */
+    if (dir === join(root, RUNNER_PATHS.git)) {
+      const pid = /^call-([1-9]\d*)-[a-zA-Z0-9]+$/.exec(name)?.[1];
+      if (pid) {
+        try { process.kill(Number(pid), 0); }
+        catch (e) {
+          if (e instanceof Error && "code" in e && e.code === "ESRCH") rmSync(path, { recursive: true, force: true });
+        }
+        continue;
+      }
+    }
     // A socket left under `sock\` by a killed runner can't be lstat'd on Windows (EACCES); inspectWindows reads it.
     if (win && socketDirs(win.root).includes(dir) && lstatDenied(path)) { inspectWindows(path, win, "file"); continue; }
     const st = lstatSync(path);
@@ -222,7 +239,7 @@ const tightenLaneRoots = (dir: string, uid: number | undefined): void => {
  * On Windows there is no chmod: the installer sets the protected DACL, which new entries inherit.
  */
 export const ensureRunnerDir = (dir: string, options: FsSafetyOptions = {}): void => {
-  if (!(isWindows(options) && isUncPath(dir)) && !existsSync(dir) && !isDanglingLink(dir)) {
+  if (!(isWindows(options) && isUncPath(dir)) && !existsSync(dir) && !firstLinkBelow(dirname(dir), basename(dir))) {
     mkdirSync(dir, { recursive: true, mode: RUNNER_DIR_MODE });
     if (!isWindows(options)) chmodSync(dir, RUNNER_DIR_MODE);
   }
@@ -230,20 +247,37 @@ export const ensureRunnerDir = (dir: string, options: FsSafetyOptions = {}): voi
   checkRunnerDir(dir, options);
 };
 
-const isDanglingLink = (path: string): boolean => {
-  try { return lstatSync(path).isSymbolicLink(); } catch { return false; }
+/**
+ * The first component of `path` below `root` that is a link, as a path relative to `root`: a symbolic link (a dangling
+ * one too) or a regular file with more than one hard link, either of which can carry a write to a file elsewhere.
+ * `root` itself is never judged. A missing component ends the walk, as nothing below it can exist.
+ */
+export const firstLinkBelow = (root: string, path: string): string | undefined => {
+  let below = "";
+  for (const name of normalize(path).split(sep)) {
+    below = join(below, name);
+    let st: Stats;
+    try { st = lstatSync(join(root, below)); }
+    catch (e) {
+      if (e instanceof Error && "code" in e && (e.code === "ENOENT" || e.code === "ENOTDIR")) return undefined;
+      throw e;
+    }
+    if (st.isSymbolicLink() || (st.isFile() && st.nlink > 1)) return below;
+  }
+  return undefined;
 };
 
 /** Creates a subdirectory of the runner directory with 0700, refusing an existing symlink in its place. */
 export const ensureRunnerSubdir = (dir: string, name: string, options: Pick<FsSafetyOptions, "platform"> = {}): string => {
   const path = join(dir, name);
-  let st: Stats | undefined;
-  try { st = lstatSync(path); } catch { st = undefined; }
-  if (!st) {
+  try {
     mkdirSync(path, { mode: RUNNER_DIR_MODE });
     if (!isWindows(options)) chmodSync(path, RUNNER_DIR_MODE);
     return path;
+  } catch (e) {
+    if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
   }
+  const st = lstatSync(path);
   if (st.isSymbolicLink()) throw new RunnerDirUnsafe(path, "symlink");
   if (!st.isDirectory()) throw new RunnerDirUnsafe(path, "not-directory");
   return path;
@@ -265,10 +299,10 @@ export const lockDownDatabase = (path: string, options: Pick<FsSafetyOptions, "p
   }
 };
 
-export type StartupIo = { readonly stderr: (text: string) => void; readonly exit: (code: number) => void };
+type StartupIo = { readonly stderr: (text: string) => void; readonly exit: (code: number) => void };
 
 /** How to make the entry `e` names safe, as one line for the owner of the machine. */
-export const unsafeFix = (e: RunnerDirUnsafe): string => {
+const unsafeFix = (e: RunnerDirUnsafe): string => {
   const path = shellQuote(e.path);
   switch (e.reason) {
     case "mode": {
@@ -280,7 +314,7 @@ export const unsafeFix = (e: RunnerDirUnsafe): string => {
     case "symlink": return `remove the link and run the command again: rm ${path}`;
     case "not-directory":
     case "not-file": return `move it out of the runner directory: mv ${path} ${shellQuote(`${e.path}.bak`)}`;
-    case "acl": return "reinstall the runner from Settings > Dori, which resets the directory's permissions";
+    case "acl": return "reinstall the runner from Settings > Agent, which resets the directory's permissions";
     case "remote": return "keep the runner directory on a local disk";
   }
 };

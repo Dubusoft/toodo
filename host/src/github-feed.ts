@@ -3,7 +3,7 @@
 // supervisor Worker as re-read signals (GitHubSignal in host/src/protocol.ts). An event only says when to look again:
 // the supervisor reads GitHub itself before it acts, so a lost, repeated or forged event only delays or repeats a read.
 
-import type { GitHubEventsReply } from "../../src/lib/remote-access.ts";
+import type { GitHubAckRequest, GitHubEventsReply } from "../../src/lib/remote-access.ts";
 import type { GitHubSignal } from "./protocol.ts";
 import { realTimers, type Timers } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
@@ -15,7 +15,7 @@ export const GITHUB_FEED_FORBIDDEN_MS = 30 * 60_000;
 /** Events per read; a full page is followed by the next one at once. */
 export const GITHUB_FEED_PAGE = 100;
 /** How long one request to toodo.dev may take. */
-export const GITHUB_FEED_TIMEOUT_MS = 15_000;
+const GITHUB_FEED_TIMEOUT_MS = 15_000;
 
 export type GitHubFeedOptions = {
   /** The service origin, e.g. `https://toodo.dev`. */
@@ -157,7 +157,8 @@ export class GitHubFeed {
   }
 
   async #ack(token: string, cursor: number): Promise<void> {
-    await this.#call("/api/v1/github/events/ack", token, { cursor });
+    const ack: GitHubAckRequest = { cursor };
+    await this.#call("/api/v1/github/events/ack", token, ack);
   }
 
   async #call(path: string, token: string, body?: unknown): Promise<unknown> {

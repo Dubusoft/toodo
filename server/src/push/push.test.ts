@@ -1,18 +1,28 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
+import { MAX_ENVELOPE_BYTES, fromBase64Url } from "../../../src/lib/push-gateway/wire.ts";
+import { FIRST_CHANNEL, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import { deviceId } from "../domain/device.ts";
 import { DEFAULT_PUSH_SETTINGS } from "../domain/push.ts";
 import { taskId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
+import { chooseChatAction, postAgentMessage } from "../storage/chat.ts";
 import { StorageError } from "../storage/errors.ts";
 import { type ChatNotice, markChatRead } from "../storage/chat-channels.ts";
+import { createChatThread, updateChatThread } from "../storage/chat-threads.ts";
 import { activePushSubscriptions, activePushTargets, nativePushDevice, pushSubscription } from "../storage/push.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { watchedTasks } from "../storage/task-watch.ts";
 import { openMemoryDatabase } from "../storage/testing.ts";
-import { type WatchedTask, Watch, agentMessageAlert, awaitingAlert, testAlert } from "./alerts.ts";
+import {
+  type WatchedTask,
+  Watch,
+  agentMessageAlert,
+  alertPayload,
+  awaitingAlert,
+  testAlert,
+} from "./alerts.ts";
 import { PushTestError, deliver, sendTest } from "./deliver.ts";
 import { RETRY_DELAYS_MS, TIME_TO_LIVE } from "./push.ts";
 import { PushInputError, parseSubscription } from "./subscription.ts";
@@ -661,5 +671,179 @@ describe("native push delivery", () => {
     expect(nativeFailures(db)).toEqual([null]);
     const tablet = activePushTargets(db, 100)[0]!.device;
     expect(await errorOf(sendTest(db, off, tablet))).toBeInstanceOf(StorageError);
+  });
+});
+
+describe("notifications of decisions that are over", () => {
+  const PHONE = "phone".padEnd(22, "0");
+  const OLD_PHONE = "old".padEnd(22, "0");
+  const IPHONE = "iphone".padEnd(22, "0");
+  const NOTICE: ChatNotice = {
+    channel: "general",
+    thread: null,
+    channelId: chatChannelId(1),
+    threadId: null,
+    taskId: null,
+    awaiting: false,
+  };
+
+  /** A phone whose app clears, one whose app does not, and a laptop's browser, with a worker over them. */
+  async function setup(settings = DEFAULT_PUSH_SETTINGS) {
+    const fake = new FakeGateway();
+    const transport = new FakeTransport();
+    const gateway = await testGateway(fake);
+    const push = await testPush(transport, undefined, gateway);
+    const storage = memoryStorage();
+    const { db } = storage;
+    const phone = registered(db, "Phone", PHONE, settings, "fcm", true);
+    const oldPhone = registered(db, "Old phone", OLD_PHONE, settings, "fcm");
+    await subscribed(db, "Laptop", "https://push.example/laptop", settings);
+    const worker = new PushWorker(db, push, () => [], { now: () => 0 });
+    /** Posts a message that offers a choice and raises its notification. */
+    const ask = () => {
+      const post = { place: null, body: "Ship?", handles: [], changeable: false, form: null, attachments: [] };
+      const { id } = postAgentMessage(db, { ...post, actions: [{ key: "yes", label: "Yes", style: "primary" }] }, 100);
+      worker.alert(agentMessageAlert("Agent", NOTICE, id, "Ship?", true));
+      return id;
+    };
+    const answer = (id: ReturnType<typeof ask>) => {
+      chooseChatAction(db, { message: id, key: "yes", clientId: `c${id}` }, 100);
+      worker.decisionsChanged();
+    };
+    /** What each phone was sent so far: the tags, those of clear signals after `clear `. */
+    const sent = async () => {
+      await worker.idle();
+      const got: { phone: string[]; oldPhone: string[] } = { phone: [], oldPhone: [] };
+      for (const message of fake.messages) {
+        const name = message.handle === PHONE ? "phone" : "oldPhone";
+        const opened = (await { phone, oldPhone }[name].open(message)) as { tag: string; clear?: true };
+        got[name].push(opened.clear ? `clear ${opened.tag}` : opened.tag);
+      }
+      return got;
+    };
+    return { fake, transport, gateway, storage, phone, worker, ask, answer, sent };
+  }
+
+  test("only an app that clears gets the signal, sealed, calm, and in place of the notification", async () => {
+    const { fake, transport, gateway, phone, worker, ask, answer, sent } = await setup();
+    const [answered, open] = [ask(), ask()];
+    const both = [`chat-${answered}`, `chat-${open}`];
+    expect(await sent()).toEqual({ phone: both, oldPhone: both });
+    expect(transport.requests.length).toBe(2);
+
+    answer(answered);
+    expect(await sent()).toEqual({ phone: [...both, `clear chat-${answered}`], oldPhone: both });
+    expect(transport.requests.length).toBe(2);
+    const signal = fake.messages.at(-1)!;
+    expect(await phone.open(signal)).toEqual({ clear: true, tag: `chat-${answered}` });
+    expect(signal).toMatchObject({
+      handle: PHONE,
+      urgency: "normal",
+      ttl: TIME_TO_LIVE,
+      collapse: await gateway.key.collapse(`chat-${answered}`),
+    });
+
+    // It goes out once.
+    worker.decisionsChanged();
+    expect((await sent()).phone.length).toBe(3);
+  });
+
+  test("the signal goes out whatever the settings and while another device is in use", async () => {
+    const none = { important: false, messages: false, started: false, completion: false, finished: false };
+    const { worker, ask, answer, sent } = await setup(none);
+    worker.activity("laptop-tab", deviceId(3), true);
+    const id = ask();
+    await worker.idle();
+    answer(id);
+    expect(await sent()).toEqual({ phone: [`clear chat-${id}`], oldPhone: [] });
+  });
+
+  test("a held notification of a decision answered meanwhile is never sent, though nobody read the chat", async () => {
+    const { worker, ask, answer, sent } = await setup();
+    worker.activity("laptop-tab", deviceId(3), true);
+    const [answered, open] = [ask(), ask()];
+    expect(await sent()).toEqual({ phone: [], oldPhone: [] });
+
+    answer(answered);
+    worker.activity("laptop-tab", deviceId(3), false);
+    expect(await sent()).toEqual({ phone: [`clear chat-${answered}`, `chat-${open}`], oldPhone: [`chat-${open}`] });
+  });
+
+  test("a notification still queued when its decision ends is not sent", async () => {
+    const { worker, ask, answer, sent } = await setup();
+    // The first one is being delivered, so the next waits for it.
+    const [first, second] = [ask(), ask()];
+    answer(second);
+    expect(await sent()).toEqual({
+      phone: [`chat-${first}`, `clear chat-${second}`],
+      oldPhone: [`chat-${first}`],
+    });
+    await worker.close();
+  });
+
+  test("the iOS app gets no signal, but its next notification names the decision that is over", async () => {
+    const { fake, storage, phone, worker, ask, answer } = await setup();
+    const iphone = registered(storage.db, "iPhone", IPHONE);
+    const to = (handle: string) => fake.messages.filter((message) => message.handle === handle);
+    const [answered, open] = [ask(), ask()];
+    await worker.idle();
+    expect(to(IPHONE).length).toBe(2);
+    for (const message of to(IPHONE)) expect(await iphone.open(message)).not.toHaveProperty("settled");
+
+    answer(answered);
+    await worker.idle();
+    expect(to(IPHONE).length).toBe(2);
+
+    const next = ask();
+    await worker.idle();
+    expect(to(IPHONE).length).toBe(3);
+    const opened = (await iphone.open(to(IPHONE).at(-1)!)) as { tag: string; settled: string[] };
+    expect(opened.tag).toBe(`chat-${next}`);
+    expect(opened.settled).toEqual([`chat-${answered}`]);
+    expect(opened.settled).not.toContain(`chat-${open}`);
+    const android = await phone.open(to(PHONE).at(-1)!);
+    expect(android).toMatchObject({ tag: `chat-${next}` });
+    expect(android).not.toHaveProperty("settled");
+  });
+
+  test("a notification to the iOS app too long with the settled tags goes out without them", async () => {
+    const { fake, storage, worker, ask, answer } = await setup();
+    answer(ask());
+    await worker.idle();
+    const iphone = registered(storage.db, "iPhone", IPHONE);
+    // Fills the envelope to its last byte: it adds an ephemeral key of 32 bytes and a tag of 16.
+    const bare = JSON.stringify(alertPayload({ ...testAlert(), body: "" }));
+    const alert = { ...testAlert(), body: "x".repeat(MAX_ENVELOPE_BYTES - 48 - bare.length) };
+    worker.alert(alert);
+    await worker.idle();
+    const messages = fake.messages.filter((message) => message.handle === IPHONE);
+    expect(messages.length).toBe(1);
+    expect(fromBase64Url(messages[0]!.envelope)!.byteLength).toBe(MAX_ENVELOPE_BYTES);
+    expect(await iphone.open(messages[0]!)).toEqual(alertPayload(alert));
+  });
+
+  test("a thread that waits again is notified again and not cleared by the earlier answer", async () => {
+    const { storage, worker, ask, sent } = await setup();
+    const { id } = createChatThread(storage.db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
+    const tag = `thread-${id}-awaiting`;
+    const wait = () => {
+      updateChatThread(storage.db, id, { awaiting: true }, 100);
+      worker.alert(awaitingAlert("Agent", { ...NOTICE, thread: "Deploy", threadId: id }, null));
+    };
+    const answered = () => {
+      updateChatThread(storage.db, id, { awaiting: false }, 100);
+      worker.decisionsChanged();
+    };
+    wait();
+    expect((await sent()).phone).toEqual([tag]);
+
+    // Another delivery is under way, so the clear is still queued when the thread waits again.
+    const other = ask();
+    answered();
+    wait();
+    expect((await sent()).phone).toEqual([tag, `chat-${other}`, tag]);
+
+    answered();
+    expect((await sent()).phone).toEqual([tag, `chat-${other}`, tag, `clear ${tag}`]);
   });
 });

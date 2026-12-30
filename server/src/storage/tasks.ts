@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { NewCriterion } from "../domain/criteria.ts";
 import { taskId } from "../domain/model.ts";
-import type { LinkedIssue, NoteKind, Task, TaskId } from "../domain/model.ts";
+import type { DecidedBy, NoteAuthor, NoteKind, Task, TaskId, TaskNote } from "../domain/model.ts";
 import { insertCriteria } from "./criteria.ts";
 import { StorageError } from "./errors.ts";
 import { linkRelated } from "./search.ts";
@@ -96,10 +96,12 @@ export function createTasks(storage: Storage, plan: readonly NewPlanTask[]): Tas
   }, "deferred");
 }
 
+/** Writes the editable fields of `task`; taking it off autopilot drops its resume request. */
 export function updateTask(storage: Storage, task: Task): void {
   const { changes } = storage.db.run(`UPDATE tasks
     SET type = ?2, title = ?3, description = ?4, estimate_unit = ?5, estimate_amount = ?6,
-        due_date = ?7, autopilot = ?8, autopilot_at = ?9 WHERE id = ?1`,
+        due_date = ?7, autopilot = ?8, autopilot_at = ?9,
+        resume_requested_at = CASE WHEN ?9 IS NULL THEN NULL ELSE resume_requested_at END WHERE id = ?1`,
     [task.id, task.taskType, task.title, task.description, task.estimate?.unit ?? null,
     task.estimate?.amount ?? null, task.dueDate?.toString() ?? null, Number(task.autopilotAt !== null),
     task.autopilotAt]);
@@ -125,26 +127,90 @@ export function setTaskRefs(storage: Storage, id: TaskId, refs: readonly string[
   }, "deferred");
 }
 
-export function addNote(db: Database, id: TaskId, note: { readonly kind: NoteKind; readonly body: string; readonly at: number }): void {
-  const { changes } = db.run(`INSERT INTO task_notes (task_id, kind, body, at)
-    SELECT id, ?2, ?3, ?4 FROM tasks WHERE id = ?1`, [id, note.kind, note.body, note.at]);
-  if (changes === 0) throw new StorageError({ kind: "task_not_found", task: id });
+export type NewNote = {
+  readonly kind: NoteKind;
+  readonly body: string;
+  readonly author: NoteAuthor;
+  readonly decidedBy?: DecidedBy | null;
+  readonly supersedes?: number | null;
+  readonly effectKey?: string | null;
+};
+
+function insertNote(db: Database, id: TaskId, note: NewNote, at: number): number {
+  const written = db.query<{ id: number }, [TaskId, NoteKind, string, number, NoteAuthor, DecidedBy | null, string | null]>(
+    `INSERT INTO task_notes
+    (task_id, kind, body, at, author, decided_by, effect_key)
+    SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM tasks WHERE id = ?1 RETURNING id`,
+  ).get(id, note.kind, note.body, at, note.author, note.decidedBy ?? null, note.effectKey ?? null);
+  if (written === null) throw new StorageError({ kind: "task_not_found", task: id });
+  return written.id;
 }
 
-export function addTaskNote(storage: Storage, id: TaskId, kind: NoteKind, body: string): Task {
-  const at = storage.now();
-  return storage.transaction(() => {
-    addNote(storage.db, id, { kind, body, at });
-    return requireTask(storage.db, id);
-  }, "deferred");
+/** Automatic note in the transaction that recorded the corresponding task change. */
+export function addNote(db: Database, id: TaskId, note: Pick<TaskNote, "kind" | "body" | "at">): void {
+  insertNote(db, id, { ...note, author: "toodo" }, note.at);
 }
 
-export function setTaskIssue(storage: Storage, id: TaskId, issue: LinkedIssue | null): Task {
+export type NoteWrite = { readonly task: Task; readonly note: TaskNote; readonly changed: boolean };
+
+function noteRejected(problem: string): never {
+  throw new StorageError({ kind: "note_rejected", problem });
+}
+
+export function writeTaskNote(storage: Storage, id: TaskId, input: NewNote): NoteWrite {
   const { db } = storage;
   return storage.transaction(() => {
-    const { changes } = db.run("UPDATE tasks SET issue_number = ?2, issue_url = ?3 WHERE id = ?1",
-      [id, issue?.number ?? null, issue?.url ?? null]);
-    if (changes === 0) throw new StorageError({ kind: "task_not_found", task: id });
-    return requireTask(db, id);
-  }, "deferred");
+    if (input.effectKey != null) {
+      const existing = db.query<{ id: number }, [number, string]>(
+        "SELECT id FROM task_notes WHERE task_id = ? AND effect_key = ?",
+      ).get(id, input.effectKey);
+      if (existing) {
+        const task = requireTask(db, id);
+        return { task, note: task.notes.find((n) => n.id === existing.id)!, changed: false };
+      }
+    }
+    if (input.kind !== "decision" && (input.decidedBy != null || input.supersedes != null)) {
+      noteRejected("only decisions take decided_by or supersedes; use kind decision or omit both fields");
+    }
+    const at = storage.now();
+    const next = insertNote(db, id, input, at);
+    if (input.supersedes != null) {
+      // Bun's change count can include pending writes by the search index.
+      const replaced = db.query(`UPDATE task_notes SET closed_at = ?1, closed_by = ?2
+        WHERE task_id = ?3 AND id = ?4 AND id <> ?2 AND kind = 'decision' AND closed_at IS NULL
+        RETURNING id`).get(at, next, id, input.supersedes);
+      if (!replaced) {
+        noteRejected(`note ${input.supersedes} is not an open decision of task ${id}; ` +
+          `choose an open decision from get_task ${id} or omit supersedes to add a new decision`);
+      }
+    }
+    const task = requireTask(db, id);
+    return { task, note: task.notes.at(-1)!, changed: true };
+  }, "immediate");
+}
+
+/** Adds a note the server words itself, such as the decision that keeps a removed criterion. */
+export function addTaskNote(storage: Storage, id: TaskId, kind: Exclude<NoteKind, "blocker">, body: string): Task {
+  return writeTaskNote(storage, id, { kind, body, author: "toodo" }).task;
+}
+
+export function closeTaskNote(storage: Storage, id: TaskId, noteId: number, text: string | null = null): TaskNote {
+  return storage.transaction(() => {
+    const note = requireTask(storage.db, id).notes.find((n) => n.id === noteId);
+    if (!note) {
+      noteRejected(`task ${id} has no note with id ${noteId}; pass the id of one of its notes from get_task ${id} ` +
+        "(noteId in a receipt is a position; note.id is the id)");
+    }
+    if (note.kind === "progress") {
+      noteRejected(`progress notes cannot be closed; choose an open blocker or decision from get_task ${id}`);
+    }
+    const written = storage.db.query<Pick<TaskNote, "closedAt" | "closedNote">, [number, string | null, number]>(
+      `UPDATE task_notes SET closed_at = ?, closed_note = ? WHERE id = ? AND closed_at IS NULL
+       RETURNING closed_at AS closedAt, closed_note AS closedNote`,
+    ).get(storage.now(), text, noteId);
+    if (written === null) {
+      noteRejected(`note ${noteId} is already closed; use get_task ${id} to see its resolution or add a new note`);
+    }
+    return { ...note, ...written };
+  }, "immediate");
 }

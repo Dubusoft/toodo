@@ -80,7 +80,7 @@ export async function publicAddresses(host: string): Promise<string[]> {
 }
 
 /** Why a GET of a URL from outside the server failed, worded as the Rust server words it. */
-export class OutboundError extends Error {
+class OutboundError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "OutboundError";

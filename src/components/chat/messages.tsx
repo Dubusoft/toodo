@@ -2,7 +2,6 @@ import { memo, Suspense, useEffect, useId, useMemo, useState, type ReactNode, ty
 import { CircleCheck, Download, Lock, MessageCircleQuestion, Paperclip } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Carousel } from "@astryxdesign/core/Carousel";
-import { useLightbox } from "@astryxdesign/core/Lightbox";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import {
   ChatMessage as Message,
@@ -14,11 +13,12 @@ import {
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
-import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { downloadLogged, formatSize, isImage, usePhotoViewer } from "@/components/chat/attachments";
 import { DecisionPanel, decisionOf, requestOf } from "@/components/chat/decision-panel";
 import { FormContent } from "@/components/chat/form-dialog";
 import { activityLine } from "@/components/machine-tree";
 import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
+import { ReplyQuote } from "@/components/chat/reply-quote";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
 import { TypingDots } from "@/components/typing-dots";
@@ -36,7 +36,7 @@ import {
 } from "@/lib/bindings";
 import { discardChatMessage, retryChatMessage, samePlace, type OutboxMessage } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
-import { useChatAttachmentUrls, useChooseChatAction } from "@/lib/queries";
+import { useChooseChatAction } from "@/lib/queries";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull, formatMessageTime } from "@/lib/timeline";
 import { toneText } from "@/lib/status-styles";
@@ -66,7 +66,7 @@ function Time({ at }: { at: Timestamp }) {
  * What a message the outbox holds says under it once sending it failed: that it waits for the
  * server, or why the server refused it, with a retry, and for a refused one a way to drop it.
  */
-export function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
   const m = useMessages();
   return (
     <span className="flex flex-wrap items-center gap-1">
@@ -94,9 +94,20 @@ export function OutboxNote({ message, refresh }: { message: OutboxMessage; refre
 
 /**
  * A message the person sent that the outbox holds until the server stores it: sending, then, once sending it failed,
- * waiting for the server or refused, with what its note offers (`OutboxNote`). `refresh` reloads the chat.
+ * waiting for the server or refused, with what its note offers (`OutboxNote`). `refresh` reloads the chat, and
+ * `onShowMessage` shows the message it replies to.
  */
-export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+export function OutgoingMessage({
+  message,
+  agent,
+  refresh,
+  onShowMessage,
+}: {
+  message: OutboxMessage;
+  agent: ChatAgent;
+  refresh: () => Promise<unknown>;
+  onShowMessage: (id: ChatMessageId) => void;
+}) {
   return (
     <Message sender="user">
       <ChatMessageBubble
@@ -109,6 +120,9 @@ export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; 
           />
         }
       >
+        {message.replyTo != null && (
+          <ReplyQuote replyTo={message.replyTo} agent={agent} onShow={onShowMessage} className="mb-1" />
+        )}
         <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(message.body)}</span>
         {message.attachments.length > 0 && (
           <p className="text-xs opacity-80">{message.attachments.map((attachment) => attachment.name).join(", ")}</p>
@@ -116,13 +130,6 @@ export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; 
       </ChatMessageBubble>
     </Message>
   );
-}
-
-/** The images the server sends inline, which the chat shows in place. */
-export const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-function isImage(attachment: ChatAttachment): boolean {
-  return inlineImages.includes(attachment.contentType);
 }
 
 /**
@@ -147,59 +154,14 @@ const menuRow = "group/message [-webkit-touch-callout:none] [@media(hover:none)]
 const highlightable =
   "rounded-lg data-highlighted:bg-(--color-accent-muted) data-highlighted:ring-6 data-highlighted:ring-(color:--color-accent-muted) motion-safe:transition-[background-color,box-shadow] motion-safe:duration-(--duration-medium) motion-safe:ease-(--ease-standard)";
 
-/** Whether `touch` left the screen over `element`, rather than off it after a drag. */
-function liftedOn(element: Element, touch: { clientX: number; clientY: number } | undefined): boolean {
-  const box = element.getBoundingClientRect();
-  return (
-    touch !== undefined &&
-    touch.clientX >= box.left &&
-    touch.clientX <= box.right &&
-    touch.clientY >= box.top &&
-    touch.clientY <= box.bottom
-  );
-}
-
-/** What the viewer shows under a photo: its name and a download of the file. */
-function PhotoCaption({ photo }: { photo: ChatAttachment }) {
-  const m = useMessages();
-  return (
-    <span className="flex flex-wrap items-baseline gap-x-3">
-      <span className="min-w-0 break-all">{photo.name}</span>
-      <button
-        type="button"
-        className="underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:py-3"
-        onClick={() => downloadLogged(photo)}
-        // The viewer takes a finger's tap anywhere on it for its own and swallows the click the lift would bring, so a
-        // lift on the button that lost its click downloads here.
-        onTouchEnd={(event) => {
-          if (event.nativeEvent.defaultPrevented && liftedOn(event.currentTarget, event.changedTouches[0])) {
-            downloadLogged(photo);
-          }
-        }}
-      >
-        {m.chat.downloadPhoto(formatSize(photo.size))}
-      </button>
-    </span>
-  );
-}
-
 /**
  * A message's images in a row that scrolls sideways. Each opens in a viewer that pages through
  * the message's images.
  */
 function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
   const m = useMessages();
-  const urls = useChatAttachmentUrls(photos.map((photo) => photo.id));
-  const viewer = useLightbox({
-    media: photos.map((photo, index) => ({
-      src: urls[index].data ?? "",
-      alt: photo.name,
-      caption: <PhotoCaption photo={photo} />,
-    })),
-    // It starts below the chat's header row and the screen's top inset, clear of their buttons (`src/index.css`).
-    // Its Close, Previous and Next are Astryx buttons of 32 px; under a finger each takes a 44 px target.
-    className: "chat-photo-viewer pointer-coarse:[&_.astryx-button]:min-h-11 pointer-coarse:[&_.astryx-button]:min-w-11",
-  });
+  // It starts below the chat's header row and the screen's top inset, clear of their buttons (`src/index.css`).
+  const { urls, viewer } = usePhotoViewer(photos, "chat-photo-viewer");
   return (
     <>
       {/* The scroll buttons Astryx draws over the photos are 24 px; under a finger each takes a 44 px target. */}
@@ -464,23 +426,29 @@ export function TypingMessage({
 }
 
 /**
- * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice or a
- * form's answers, which stay as the agent's message shows them. The menu opens from its "More" button, a right-click,
- * or a long-press. In a lane's conversation (`inLane`), a choice is no bubble but one muted line on the agent's side,
- * as the lane draws its agent's tool calls, and the person's other answers take the muted bubble of their messages to
- * the lane.
+ * A message the person sent, under the message it replies to, which `onShowMessage` shows, with a menu to copy it, to
+ * reply to it, and to delete it unless it records a choice or a form's answers, which stay as the agent's message shows
+ * them. The menu opens from its "More" button, a right-click, or a long-press. In a lane's conversation (`inLane`), a
+ * choice is no bubble but one muted line on the agent's side, as the lane draws its agent's tool calls, and the
+ * person's other answers take the muted bubble of their messages to the lane.
  */
 function UserMessage({
   message,
+  agent,
   highlighted,
   inLane,
   onShowTask,
+  onShowMessage,
+  onReply,
   onDelete,
 }: {
   message: ChatMessage;
+  agent: ChatAgent;
   highlighted: boolean;
   inLane?: boolean;
   onShowTask?: (id: TaskId) => void;
+  onShowMessage?: (id: ChatMessageId) => void;
+  onReply?: (message: ChatMessage) => void;
   onDelete?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
@@ -513,6 +481,11 @@ function UserMessage({
   );
   const text = copyText(message);
   const deletable = message.choiceOf === null;
+  const words = text === null ? null : (
+    <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
+      <PlainTaskText text={text} onShowTask={onShowTask} />
+    </span>
+  );
   return (
     <Message
       sender="user"
@@ -527,10 +500,13 @@ function UserMessage({
             <span className="whitespace-pre-wrap break-words-keep">
               {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
             </span>
-          ) : text === null ? null : (
-            <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
-              <PlainTaskText text={text} onShowTask={onShowTask} />
-            </span>
+          ) : message.replyTo != null ? (
+            <>
+              <ReplyQuote replyTo={message.replyTo} agent={agent} onShow={onShowMessage} className="mb-1 last:mb-0" />
+              {words}
+            </>
+          ) : (
+            words
           )
         }
         attachments={message.attachments}
@@ -538,7 +514,7 @@ function UserMessage({
         className={inLane ? "bg-muted" : undefined}
         metadata={
           <span className="flex items-center justify-end gap-1">
-            <MessageMenu message={message} text={text} menu={menu} onDelete={deletable ? onDelete : undefined} />
+            <MessageMenu message={message} text={text} menu={menu} onReply={onReply} onDelete={deletable ? onDelete : undefined} />
             {metadata}
           </span>
         }
@@ -548,13 +524,16 @@ function UserMessage({
 }
 
 /**
- * A message of the agent. A plain one has a menu to copy it or a link to it, opened as the person's own messages' is.
+ * A message of the agent. A plain one has a menu to copy it or reply to it, opened as the person's own messages' is.
  * A card that asks for the person's answer has no menu: its bubbles are ghosts the column wide, as a lane draws its
  * agent's text, under a line in the attention tone that names it a decision, or with a form or no choices a request,
  * as the prompt a lane waits on is headed. A form shows its content inline (`FormContent`), Dori's decision the
  * decision dialog's question (`DecisionPanel`), which takes the answer in `place` while it is `open`, and Dori's
- * request its text, which the composer answers. In a lane's conversation (`inLane`) every message of the agent is such
- * a card of the task's thread among the lane's quiet rows, one with other choices too.
+ * request its text, which the composer answers. A form's photos, such as the captures a lane asks the person to
+ * approve, show above the form, under the line that names the card, in view on every tab, the review's and a closed
+ * form's too, so the person sees them before answering; its other files stay under the form. Every other message shows
+ * its photos in a bubble of their own after its content (`Bubbles`). In a lane's conversation (`inLane`) every message
+ * of the agent is such a card of the task's thread among the lane's quiet rows, one with other choices too.
  */
 function AgentMessage({
   message,
@@ -565,6 +544,7 @@ function AgentMessage({
   place,
   open,
   onShowTask,
+  onReply,
 }: {
   message: ChatMessage;
   agent: ChatAgent | null;
@@ -574,6 +554,7 @@ function AgentMessage({
   place: ChatPlace | null;
   open: boolean;
   onShowTask?: (id: TaskId) => void;
+  onReply?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
   const menu = useMessageMenu();
@@ -584,7 +565,7 @@ function AgentMessage({
       <>
         {!filesAlone(message) && (
           <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(message.body)}</span>}>
-            <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
+            <Markdown source={message.body} variant="chat" className="text-inherit" onShowTask={onShowTask} />
           </Suspense>
         )}
         <Actions message={message} inLane={inLane} />
@@ -599,6 +580,8 @@ function AgentMessage({
       text
     );
   const timestamp = <ChatMessageMetadata timestamp={<Time at={message.at} />} />;
+  // A form's photos show in its card above the form rather than in a bubble of their own under its buttons.
+  const formPhotos = message.form === null ? [] : message.attachments.filter(isImage);
   return (
     <Message
       sender="assistant"
@@ -617,20 +600,25 @@ function AgentMessage({
                 {/* A card with neither buttons nor a form is Dori's request, which takes only words. */}
                 {message.form !== null || message.actions.length === 0 ? m.chat.laneRequest : m.chat.laneDecision}
               </p>
+              {formPhotos.length > 0 && (
+                <div className="my-2">
+                  <Photos photos={formPhotos} />
+                </div>
+              )}
               {content}
             </>
           ) : (
             content
           )
         }
-        attachments={message.attachments}
+        attachments={message.attachments.filter((attachment) => !formPhotos.includes(attachment))}
         metadata={
           card ? (
             timestamp
           ) : (
             <span className="flex items-center gap-1">
               {timestamp}
-              <MessageMenu message={message} text={copyText(message)} menu={menu} />
+              <MessageMenu message={message} text={copyText(message)} menu={menu} onReply={onReply} />
             </span>
           )
         }
@@ -658,6 +646,8 @@ export const ConversationMessage = memo(function ConversationMessage({
   place,
   open,
   onShowTask,
+  onShowMessage,
+  onReply,
   onDelete,
 }: {
   message: ChatMessage;
@@ -679,6 +669,10 @@ export const ConversationMessage = memo(function ConversationMessage({
   /** Whether a decision card takes answers here, as an open thread's or lane's does. */
   open: boolean;
   onShowTask?: (id: TaskId) => void;
+  /** Shows the message a reply answers; its quote is plain text without it. */
+  onShowMessage?: (id: ChatMessageId) => void;
+  /** Starts a reply to the message, where one can be sent. */
+  onReply?: (message: ChatMessage) => void;
   /** Asks before deleting the person's own message. */
   onDelete?: (message: ChatMessage) => void;
 }) {
@@ -703,15 +697,19 @@ export const ConversationMessage = memo(function ConversationMessage({
           place={place}
           open={open}
           onShowTask={onShowTask}
+          onReply={onReply}
         />
       );
     case "user":
       return (
         <UserMessage
           message={message}
+          agent={agent ?? defaultAgent}
           highlighted={highlighted}
           inLane={inLane}
           onShowTask={onShowTask}
+          onShowMessage={onShowMessage}
+          onReply={onReply}
           onDelete={onDelete}
         />
       );
@@ -721,8 +719,10 @@ export const ConversationMessage = memo(function ConversationMessage({
 /**
  * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
  * The `highlighted` one is the one a link jumped to. With `onShowTask`, the task numbers in their text link to
- * their tasks. `onDelete` asks before deleting one of the person's own messages. Dori's decision cards take their
- * answers in `place` while it is `open`.
+ * their tasks. `onShowMessage` shows the message a reply answers, `onReply` starts a reply to one while the place is
+ * `open`, and `onDelete` asks before deleting one of the person's own messages; the three stay the same functions from
+ * one render to the next so that the messages' memo holds. Dori's decision cards take their answers in `place` while it
+ * is `open`.
  */
 export function Messages({
   agent,
@@ -733,6 +733,8 @@ export function Messages({
   growReply,
   highlighted,
   onShowTask,
+  onShowMessage,
+  onReply,
   onDelete,
 }: {
   agent: ChatAgent;
@@ -743,6 +745,8 @@ export function Messages({
   growReply: Ref<HTMLDivElement>;
   highlighted: ChatMessageId | null;
   onShowTask?: (id: TaskId) => void;
+  onShowMessage: (id: ChatMessageId) => void;
+  onReply: (message: ChatMessage) => void;
   onDelete: (message: ChatMessage) => void;
 }) {
   // One object while the place stays the same, which the messages' memo compares.
@@ -758,15 +762,20 @@ export function Messages({
       highlighted={message.id === highlighted}
       growReply={message.id === reply ? growReply : undefined}
       onShowTask={onShowTask}
+      onShowMessage={onShowMessage}
+      onReply={open ? onReply : undefined}
       onDelete={onDelete}
     />
   ));
 }
 
 /** Whether the agent is writing in `place`: the chat's answer, then its chat-typing events
- * for that place. */
-export function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): boolean {
-  const [until, setUntil] = useState<Timestamp | null>(null);
+ * for that place. While it writes, this is the number of the stretch of typing, which grows each time the
+ * typing stops, so typing that stopped and started again between two renders still shows as a new stretch. */
+export function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): number | null {
+  const [{ until, stretch }, setTyping] = useState<{ until: Timestamp | null; stretch: number }>({ until: null, stretch: 0 });
+  const setUntil = (until: Timestamp | null) =>
+    setTyping(({ stretch }) => ({ until, stretch: until === null ? stretch + 1 : stretch }));
   useEffect(() => setUntil(initial ?? null), [initial]);
   useEffect(() => {
     const listening = events.chatTyping.listen((event) => {
@@ -782,7 +791,7 @@ export function useTyping(place: ChatPlace, initial: Timestamp | null | undefine
     const timer = setTimeout(() => setNow(Date.now() / 1000), wait);
     return () => clearTimeout(timer);
   }, [until]);
-  return until !== null && until > Math.max(now, Date.now() / 1000);
+  return until !== null && until > Math.max(now, Date.now() / 1000) ? stretch : null;
 }
 
 /** What the agent is doing, the same in every place: the chat's answer, then its chat-activity events. */
@@ -808,19 +817,23 @@ const GROW_MS = 260;
 /**
  * The typing dots and the reply they turn into. The server stops the agent's typing as the agent posts, a
  * moment before the reply loads, so the dots stay until the next agent message comes, or for REPLY_WAIT_MS
- * when the agent stopped without writing. That message is the reply, shown in the dots' place. Typing still
- * on when the reply came belongs to it, so the dots come back only once typing stops and starts again.
+ * when the agent stopped without writing. That message is the reply, shown in the dots' place. The stretch of
+ * typing the dots began with (`useTyping`) belongs to it, so the dots come back only once typing stops and starts
+ * again: at once when it already did while the reply loaded, as for an answer that goes on in another message.
  */
-export function useTypingReply(typing: boolean, newestAgent: number | undefined) {
-  const [dots, setDots] = useState<{ before: number | undefined; stopped: boolean } | null>(null);
-  const [reply, setReply] = useState<{ id: number; typing: boolean } | null>(null);
+export function useTypingReply(typing: number | null, newestAgent: number | undefined) {
+  const [dots, setDots] = useState<{ before: number | undefined; typing: number; stopped: boolean } | null>(null);
+  const [reply, setReply] = useState<{ id: number; typing: number | null } | null>(null);
+  const stopped = typing === null;
   if (dots !== null && newestAgent !== undefined && newestAgent !== dots.before) {
     setDots(null);
-    setReply({ id: newestAgent, typing });
-  } else if (reply?.typing && !typing) {
-    setReply({ ...reply, typing: false });
-  } else if (dots === null ? typing && !reply?.typing : dots.stopped === typing) {
-    setDots({ before: dots?.before ?? newestAgent, stopped: !typing });
+    setReply({ id: newestAgent, typing: dots.typing });
+  } else if (reply !== null && reply.typing !== null && stopped) {
+    setReply({ ...reply, typing: null });
+  } else if (dots !== null) {
+    if (dots.stopped !== stopped) setDots({ ...dots, stopped });
+  } else if (typing !== null && typing !== reply?.typing) {
+    setDots({ before: newestAgent, typing, stopped: false });
   }
   useEffect(() => {
     if (!dots?.stopped) return;

@@ -9,7 +9,7 @@ export const RUNNER_MACHINES_FILE = "runner-machines.json";
  * or "hc" (the kept hc terminal). Its own file: runner-machines.json holds only `install <target>` machines, and
  * runner-endpoints.json is read strictly by older supervisors.
  */
-export const RUNNER_TRANSPORTS_FILE = "runner-transports.json";
+const RUNNER_TRANSPORTS_FILE = "runner-transports.json";
 
 export type InstallTransport = "ssh" | "hc";
 

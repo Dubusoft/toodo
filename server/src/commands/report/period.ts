@@ -63,11 +63,6 @@ export class ReportPeriod {
     }
   }
 
-  /** The title of the period with its label, e.g. `Year review 2026`. */
-  name(): string {
-    return `${this.title()} ${this.label()}`;
-  }
-
   label(): string {
     switch (this.kind) {
       case "month":
@@ -83,7 +78,15 @@ export class ReportPeriod {
   }
 
   fileName(format: ReportFormat): string {
-    return `toodo-review-${this.label().replaceAll(" ", "-")}.${format === "markdown" ? "md" : "csv"}`;
+    const ending = { markdown: ".md", brief: "-brief.md", csv: ".csv" }[format];
+    return `toodo-review-${this.label().replaceAll(" ", "-")}${ending}`;
+  }
+
+  /** Whether the period is summarized from the summaries of its weeks or months rather than task by task: a month, a
+   * quarter, a year, or more than 31 days. */
+  isLong(): boolean {
+    if (this.kind === "week") return false;
+    return this.kind !== "custom" || this.from.until(this.to).days >= 31;
   }
 
   /** The calendar months the period touches, as `YYYY-MM`. */

@@ -124,7 +124,7 @@ class WsTransport extends LineTransport {
   }
 }
 
-export type WsListener = Listener & {
+type WsListener = Listener & {
   /** The bound port (useful after listening on port 0). */
   readonly port: number;
   /** The bound host exactly as requested. */
@@ -222,7 +222,7 @@ export const connectWs = (url: string, timeoutMs = CONNECT_TIMEOUT_MS): Connecto
     });
   });
 
-export type AcceptingConnector = {
+type AcceptingConnector = {
   readonly connect: Connector;
   readonly host: string;
   readonly port: number;
@@ -302,7 +302,7 @@ export const RECHECK_MS = 2 * 60_000;
 const REACHABLE_TIMEOUT_MS = 3_000;
 
 /** Whether `hostPort` accepts a TCP connection within REACHABLE_TIMEOUT_MS; the connection is closed at once. */
-export const tcpReachable = (hostPort: string): Promise<boolean> => {
+const tcpReachable = (hostPort: string): Promise<boolean> => {
   const parsed = splitHostPort(hostPort);
   if (!parsed) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {

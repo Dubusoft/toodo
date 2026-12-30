@@ -2,7 +2,7 @@ import { replaceInPlace } from "../config-watch.ts";
 import type { RunnerPolicy } from "./policy.ts";
 import type { RunnerEventBodies } from "./protocol.ts";
 
-export type PolicyReloadDeps = {
+type PolicyReloadDeps = {
   /** The live policy every part of the runner holds; a reload rewrites it in place. */
   readonly policy: RunnerPolicy;
   /** Reads and validates the files again; throws on a broken one. `restart` names settings that need a runner restart. */

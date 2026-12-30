@@ -170,7 +170,7 @@ export type ServiceError = {
   readonly message: string;
 };
 
-// The core's `/api/remote` for Settings > Dori's work computers (`server/src/http/remote.ts`),
+// The core's `/api/remote` for Settings > Agent's work computers (`server/src/http/remote.ts`),
 // answered by the host (`host/src/remote/`).
 
 /** What the host's remote access is doing. */
@@ -232,34 +232,26 @@ export type AccountGitHubReply = {
 };
 
 /**
- * What a short-lived GitHub App installation token may do. Each purpose is a fixed permission profile the site mints
- * for one repository only, so a caller never picks permissions itself:
- * - `observe`: read pull requests, issues, checks, commit statuses and workflows.
- * - `pr-create`: open a pull request (pull requests: write).
- * - `merge`: merge a pull request at its expected head (contents: write, pull requests: write).
- * - `issue-close`: comment on and close an issue (issues: write).
- * - `push`: push a lane's branch over HTTPS (contents: write, workflows: write; contents only where the
- *   installation has not granted workflows).
+ * `GET /api/github` on the core: the account's GitHub App state, which the host reads from toodo.dev
+ * (`GET /api/v1/github/installations`, the same reply as the account page's) with this machine's token. `signed-out`
+ * while this machine is not signed in to toodo.dev, so there is no account to ask.
  */
-export const GITHUB_TOKEN_PURPOSES = ["observe", "pr-create", "merge", "issue-close", "push"] as const;
-export type GitHubTokenPurpose = (typeof GITHUB_TOKEN_PURPOSES)[number];
+export type GitHubView = { readonly state: "signed-out" } | ({ readonly state: "connected" } & AccountGitHubReply);
 
-/** POST /api/v1/github/installation-token with the server machine's token: one repository (`owner/name`), one purpose. */
-export type GitHubTokenRequest = { readonly repo: string; readonly purpose: GitHubTokenPurpose };
-
-/** Why toodo.dev minted no token: the reply's `error` code. */
-export const GITHUB_TOKEN_ERRORS = [
-  "invalid", "sign-in", "not-primary", "suspended", "not-installed", "permissions", "throttled", "upstream",
-] as const;
-export type GitHubTokenError = (typeof GITHUB_TOKEN_ERRORS)[number];
-
-/** A minted installation token for exactly `repo`, valid until `expiresAt` (Unix milliseconds, as GitHub reports it). */
-export type GitHubTokenReply = {
-  readonly token: string;
-  readonly expiresAt: number;
-  readonly installationId: number;
-  readonly repo: string;
-  readonly purpose: GitHubTokenPurpose;
-  /** The App's bot login (`<slug>[bot]`), the author of what the token writes. */
-  readonly botLogin: string;
-};
+/**
+ * Whether the account's installations reach `repo` (`owner/name`, any case): true when one reaches it, false when none
+ * does, null when an installation of that owner could not list its repositories, so the answer is unknown.
+ */
+export function installationReaches(installations: readonly GitHubInstallation[], repo: string): boolean | null {
+  const wanted = repo.toLowerCase();
+  const owner = wanted.split("/")[0];
+  let unknown = false;
+  for (const installation of installations) {
+    if (installation.account.toLowerCase() !== owner) continue;
+    if (installation.repositorySelection === "all") return true;
+    if (installation.repositories === null) unknown = true;
+    else if (installation.repositories.some((name) => name.toLowerCase() === wanted)) return true;
+    else if (installation.repositoryCount !== null && installation.repositoryCount > installation.repositories.length) unknown = true;
+  }
+  return unknown ? null : false;
+}

@@ -12,10 +12,10 @@ import { oneLine } from "../line-text.ts";
  */
 
 export const CHROME_BUNDLE = "com.google.Chrome";
-export const BSK_RECHECK_MS = 10_000;
-export const BSK_RECHECK_STEP_MS = 1_000;
+const BSK_RECHECK_MS = 10_000;
+const BSK_RECHECK_STEP_MS = 1_000;
 /** What `bsk browsers` prints when the daemon runs but no extension is connected. */
-export const BSK_NO_BROWSERS = "no browsers connected";
+const BSK_NO_BROWSERS = "no browsers connected";
 
 export type BrowserWindowDeps = {
   readonly run: Runner;

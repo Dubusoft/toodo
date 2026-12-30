@@ -66,7 +66,7 @@ test("evacuate imports the runner's three unacked reports under their own ids, t
   expect(lane?.runner).toBe("worker-a");
   expect(lane?.status).toBe("working");
   expect(told).toHaveLength(1);
-  expect(told[0]).toContain("lane-a: [LEAD] the runner on worker-a is being stopped");
+  expect(told[0]).toContain("lane-a: [system] the runner on worker-a is being stopped");
   expect(told[0]).not.toContain("[REPORT]");
   expect(order).toEqual(["tell lane-a", "stop worker-a"]);
   expect(lines).toEqual(["RUNNER_EVACUATE_IMPORTED runner=worker-a events=3", "RUNNER_EVACUATE_LANE lane-a told", "RUNNER_EVACUATE_STOPPED runner=worker-a"]);

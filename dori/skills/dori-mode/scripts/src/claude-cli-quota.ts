@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { ClaudeCliAccount } from "./claude-cli-accounts.ts";
 import { type QuotaResult, quotaText, skipReason, type UsageLookup } from "./claude-quota.ts";
 
 /**
@@ -12,8 +13,8 @@ import { type QuotaResult, quotaText, skipReason, type UsageLookup } from "./cla
  * a request), so an idle or keychain-stored account keeps omo's last report forever and turns `stale-read`.
  *
  * For such an account `claude -p /usage` runs with the account's `CLAUDE_CONFIG_DIR`: a local command (no model turn,
- * no cost) that refreshes an expired token through the CLI's own lock and store, then prints the usage. Dori never
- * reads a token or calls the OAuth token endpoint, so the CLI and omo's lanes keep one refresh token between them.
+ * no cost) that refreshes an expired token through the CLI's own lock and store, then prints the usage. The read
+ * takes no token and calls no OAuth token endpoint, so the CLI and omo's lanes keep one refresh token between them.
  *
  * The `claude` that runs is the one omo downloads for its own Claude sessions (`omoSdkClaude`), never one on PATH, so
  * dori needs no Claude CLI install of its own.
@@ -21,23 +22,6 @@ import { type QuotaResult, quotaText, skipReason, type UsageLookup } from "./cla
 
 /** An omo read older than this means omo is not polling the account (omo polls Claude usage every 5 minutes). */
 export const CLI_READ_AFTER_MS = 10 * 60_000;
-
-/** A Claude account omo signed in through the Claude CLI: omo's account name and its `CLAUDE_CONFIG_DIR`. */
-export type ClaudeCliAccount = { readonly name: string; readonly configDir: string };
-
-const DIR_ID = /^[0-9a-f]{32}$/;
-
-/** The Claude CLI accounts in omo's `auth.json` under `agentDir` (only their names and dirs); none when unreadable. */
-export const omoClaudeCliAccounts = (agentDir = join(homedir(), ".omo", "agent")): ClaudeCliAccount[] => {
-  let stored: unknown;
-  try {
-    stored = (JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as Record<string, unknown>)["anthropic-subscription"];
-  } catch { return []; }
-  const accounts = (stored as { accounts?: unknown } | undefined)?.accounts;
-  return (Array.isArray(accounts) ? accounts : []).flatMap((a: { name?: unknown; store?: unknown; dirId?: unknown; signInRequired?: unknown }) =>
-    typeof a.name === "string" && a.store === "claude-cli" && typeof a.dirId === "string" && DIR_ID.test(a.dirId) && a.signInRequired === undefined
-      ? [{ name: a.name, configDir: join(agentDir, "anthropic-subscription-claude", a.dirId) }] : []);
-};
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -132,7 +116,7 @@ export const omoSdkClaude = (runtimeRoot = join(homedir(), ".omo", "binary-runti
 const FOREIGN_AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 /** How long one `claude -p /usage` may run (it takes a few seconds) before the account is left unread. */
-export const CLI_READ_TIMEOUT_MS = 10_000;
+const CLI_READ_TIMEOUT_MS = 10_000;
 
 /** One account's usage windows from a CLI read, or why the read failed (a short reason for the account's hold). */
 export type CliUsage = NonNullable<QuotaResult["windows"]> | { readonly failed: string };
@@ -164,7 +148,7 @@ export const claudeCliUsageRead = (executable: () => string | undefined = omoSdk
   }
 };
 
-export type ClaudeCliReadsOptions = {
+type ClaudeCliReadsOptions = {
   /** The Claude CLI accounts omo has; read only when some Claude result needs a CLI read. */
   readonly accounts: () => readonly ClaudeCliAccount[];
   /** The newest good read the shared cache holds for an account, with when it was made (quota-cache.ts). */

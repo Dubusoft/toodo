@@ -3,7 +3,9 @@ import type { Task as ModelTask, Workspace } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "../storage/storage-fixtures.ts";
 import { commandFailure } from "./command-fixtures.ts";
-import { reopenTask, searchTasks, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
+import {
+  closeNote, pause, pauseTask, reopenTask, requestResume, searchTasks, setCompletionNote, setTaskOutcome, startTask, updateTask, waitTask,
+} from "./tasks.ts";
 import { task } from "./types.ts";
 
 function storageWithTask(): [Storage, ModelTask, Workspace] {
@@ -35,6 +37,84 @@ test("Editing a task keeps its workflow fields", () => {
   expect(edited.taskType).toBe("fix");
   expect(edited.refs).toEqual(["branch:feat/add-commands-1"]);
   expect(task(stored(storage, original.id))).toEqual(edited);
+});
+
+/** A task marked for autopilot, started at 200 and paused at 300. */
+function pausedAutopilotTask(): [Storage, ModelTask["id"], Workspace] {
+  const [storage, { id, title }, ws] = storageWithTask();
+  updateTask(storage, { ...edit(id, title), autopilot: true });
+  storage.setClock(() => 200);
+  startTask(storage, id, null, null);
+  storage.setClock(() => 300);
+  pauseTask(storage, id);
+  storage.setClock(() => 400);
+  return [storage, id, ws];
+}
+
+test("A resume request keeps the task planned with its first time until its status moves", () => {
+  const [storage, id] = pausedAutopilotTask();
+  waitTask(storage, id, 9_000, null);
+  storage.writeTaskNote(id, { kind: "blocker", body: "The run ended early", author: "agent" });
+  const requested = requestResume(storage, id);
+  expect(requested).toMatchObject({ status: "planned", resumeRequestedAt: 400, wait: null });
+  expect(requested.notes.find((note) => note.kind === "blocker")?.closedAt).toBe(400);
+  storage.setClock(() => 500);
+  expect(requestResume(storage, id).resumeRequestedAt).toBe(400);
+
+  expect(startTask(storage, id, "Lane ap-1-1 resumed", null)).toMatchObject({ status: "in_progress", resumeRequestedAt: null });
+  // The other device's press comes after the lane went on.
+  expect(requestResume(storage, id)).toMatchObject({ status: "in_progress", resumeRequestedAt: null });
+  expect(pauseTask(storage, id).resumeRequestedAt).toBeNull();
+});
+
+test("A wait or taking the task off autopilot drops its resume request", () => {
+  const [storage, id] = pausedAutopilotTask();
+  requestResume(storage, id);
+  expect(updateTask(storage, edit(id, "Renamed")).resumeRequestedAt).toBe(400);
+  expect(waitTask(storage, id, 9_000, null).resumeRequestedAt).toBeNull();
+  requestResume(storage, id);
+  expect(updateTask(storage, { ...edit(id, "Renamed"), autopilot: false }).resumeRequestedAt).toBeNull();
+});
+
+test("Pausing a task that waits to be resumed drops the request with its reason, so it can be asked for again", () => {
+  const [storage, id] = pausedAutopilotTask();
+  requestResume(storage, id);
+  storage.setClock(() => 500);
+  const paused = pause(storage, id, "Autopilot ap-1-1 did not start: contract-changed");
+  expect(paused).toMatchObject({ status: "planned", resumeRequestedAt: null, milestones: { pausedAt: 500 } });
+  expect(paused.timeline.at(-1)).toMatchObject({ status: "planned", reason: "Autopilot ap-1-1 did not start: contract-changed" });
+  expect(commandFailure(() => pauseTask(storage, id)).code).toBe("rejected");
+  storage.setClock(() => 600);
+  expect(requestResume(storage, id).resumeRequestedAt).toBe(600);
+});
+
+test("Only a started autopilot task whose prerequisites are done can be asked to resume", () => {
+  const [storage, id, ws] = pausedAutopilotTask();
+  const fresh = storage.createTask({ ...newTask(ws, "Never started"), autopilot: true }).id;
+  expect(commandFailure(() => requestResume(storage, fresh)).code).toBe("rejected");
+  storage.addDependency(id, fresh);
+  expect(commandFailure(() => requestResume(storage, id)).code).toBe("dependenciesNotDone");
+  updateTask(storage, { ...edit(id, "Off"), autopilot: false });
+  expect(commandFailure(() => requestResume(storage, id)).code).toBe("rejected");
+  expect(stored(storage, id).resumeRequestedAt).toBeNull();
+});
+
+test("Closing a note resolves a blocker or withdraws a decision once, keeping what was written", () => {
+  const [storage, { id }] = storageWithTask();
+  const add = (kind: "blocker" | "decision", body: string) =>
+    storage.writeTaskNote(id, { kind, body, author: "agent" }).note.id;
+  const blocker = add("blocker", "Need a test account");
+  const decision = add("decision", "Cache the token");
+
+  closeNote(storage, id, blocker, "  The provider sent one ");
+  const closed = closeNote(storage, id, decision, "  ");
+
+  expect(closed.notes.map((note) => [note.kind, typeof note.closedAt, note.closedNote])).toEqual([
+    ["blocker", "number", "The provider sent one"],
+    ["decision", "number", null],
+  ]);
+  expect(commandFailure(() => closeNote(storage, id, blocker, "Again")).code).toBe("rejected");
+  expect(task(stored(storage, id))).toEqual(closed);
 });
 
 test("Rewording a criterion without a reason records that none was given", () => {
@@ -79,6 +159,43 @@ test("Searching finds a finished task by a word of its title", () => {
   finish(storage, old.id);
   expect(searchTasks(storage, "legacy", null)).toEqual([old.id]);
   expect(searchTasks(storage, "legacy exporter", 1)).toEqual([old.id]);
+});
+
+test("Searching one workspace leaves out the others before the limit", () => {
+  const [storage, , ws] = storageWithTask();
+  const own = storage.createTask({ ...newTask(ws, "Tidy up"), description: "once the ledger export is done" });
+  const other = workspace(storage, "other");
+  for (let i = 0; i < 25; i++) storage.createTask(newTask(other, "Ledger export"));
+  expect(searchTasks(storage, "ledger export", 5)).not.toContain(own.id);
+  expect(searchTasks(storage, "ledger export", 5, ws.id)).toEqual([own.id]);
+});
+
+test("Searching finds a task by a word that only its document has", () => {
+  const [storage, original] = storageWithTask();
+  expect(searchTasks(storage, "eviction", null)).toEqual([]);
+  storage.putDocument(original.id, { name: "report", source: "lane:cache", body: "Eviction by age wins" });
+  expect(searchTasks(storage, "eviction", null)).toEqual([original.id]);
+});
+
+test("Searching with documents names the document that adds words to a task, and no document for the others", () => {
+  const [storage, original, ws] = storageWithTask();
+  const titled = storage.createTask(newTask(ws, "Eviction"));
+  storage.putDocument(titled.id, { name: "copy", source: "", body: "Eviction by age wins" });
+  const [document] = storage.putDocument(original.id, {
+    name: "report", source: "lane:cache", body: "# Result\n\n- **Eviction** by `age` wins",
+  });
+  expect(searchTasks(storage, "eviction", null, null, true)).toEqual([
+    titled.id, { document, passage: "Result Eviction by age wins" },
+  ]);
+  expect(searchTasks(storage, "eviction", null)).toEqual([titled.id, original.id]);
+});
+
+test("A document found only by a link's address shows the address", () => {
+  const [storage, original] = storageWithTask();
+  storage.putDocument(original.id, { name: "report", source: "", body: "See [the run](https://example.com/quokka)" });
+  expect(searchTasks(storage, "quokka", null, null, true)).toMatchObject([
+    { passage: "See [the run](https://example.com/quokka)" },
+  ]);
 });
 
 test("Searching with a blank query finds nothing", () => {

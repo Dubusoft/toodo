@@ -33,7 +33,9 @@ const fixture = () => {
 const mockChat = (before: (args: Record<string, unknown>) => unknown = () => {}, supported = true) => {
   const posts: Record<string, unknown>[] = [];
   const chat = new ToodoChat({
-    capabilities: async () => ({ effectKey: supported, takeIds: true, statusLine: true, decided: false, form: false }),
+    capabilities: async () => ({
+      effectKey: supported, takeIds: true, statusLine: true, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
+    }),
     attachment: async () => { throw Error("unexpected attachment"); },
     uploadAttachment: async () => { throw Error("unexpected upload"); },
     call: async (tool, args) => {

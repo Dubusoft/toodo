@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { EventMeta } from "../supervise-journal.ts";
 import { decideHello, recordHello, resetGen, type StoredRunner } from "./fencing.ts";
 import {
-  LANE_ACTIVITY_FEATURE, LANE_ASKING_FEATURE, PROTO, checkProto, journalId, supervisorControl,
+  LANE_ACTIVITY_FEATURE, LANE_ASKING_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE,
+  LANE_MODEL_STOP_FEATURE, LANE_SESSION_FEATURE, PROTO, TOODO_CONTEXT_FEATURE, checkProto, journalId, supervisorControl,
   type AnyRunnerEvent, type RunnerControl, type RunnerEventBodies, type RunnerFrame, type SupervisorControl, type SupervisorFrame,
   type WorkspaceEntry,
 } from "./protocol.ts";
@@ -41,7 +42,7 @@ export const RUNNER_SILENT_CLOSE_MS = 120_000;
  */
 export type CommitFn = (id: string, line: string, meta?: EventMeta) => boolean;
 
-export type HubDeps = {
+type HubDeps = {
   readonly stateDir: string;
   readonly commit: CommitFn;
   /** Wall clock (persisted times). */
@@ -144,10 +145,10 @@ const parseMachine = (text: string | null): RunnerMachine | undefined => {
   };
 };
 
-export type RunnerLiveness = "connected" | "stale" | "offline" | "disconnected";
+type RunnerLiveness = "connected" | "stale" | "offline" | "disconnected";
 
 /** One `dori status` row. */
-export type RunnerStatus = {
+type RunnerStatus = {
   readonly label: string;
   readonly state: RunnerLiveness;
   readonly proto?: number;
@@ -159,12 +160,12 @@ export type RunnerStatus = {
   readonly outbox?: { readonly unacked: number; readonly oldestAgeMs: number };
 };
 
-export type HelloOutcome =
+type HelloOutcome =
   /** `replace`: the runner restarted (higher gen), so the connection held for the label must be closed. */
   | { readonly ok: true; readonly reply: SupervisorControl<"hello.ok">; readonly row: RunnerRow; readonly replace: boolean }
   | { readonly ok: false; readonly reply: SupervisorControl<"hello.reject"> };
 
-export type ReceiveOutcome = {
+type ReceiveOutcome = {
   /** `committed`: this call committed it; `duplicate`: at or below eventAck; `gap`: past eventAck + 1, not committed. */
   readonly result: "committed" | "duplicate" | "gap";
   readonly eventAck: number;
@@ -346,6 +347,11 @@ export class RunnerHub {
       reply: supervisorControl(this.head(label, body.gen), "hello.ok", {
         proto: supervisorProto, epoch: this.deps.epoch, eventAck: row.eventAck, ...(trackAsking ? { trackAsking } : {}),
         ...(body.features?.includes(LANE_ACTIVITY_FEATURE) ? { trackActivity: true } : {}),
+        ...(body.features?.includes(LANE_QUESTION_CLOSED_FEATURE) ? { questionClosed: true } : {}),
+        ...(body.features?.includes(LANE_QUESTION_TIMEOUT_FEATURE) ? { questionTimedOut: true } : {}),
+        ...(body.features?.includes(LANE_SESSION_FEATURE) ? { laneSession: true } : {}),
+        ...(body.features?.includes(LANE_MODEL_STOP_FEATURE) ? { modelStop: true } : {}),
+        ...(body.features?.includes(TOODO_CONTEXT_FEATURE) ? { toodoContext: true } : {}),
       }),
     };
   }
@@ -533,6 +539,19 @@ export const runnerCheckouts = (stateDir: string, label: string): readonly Works
   return reported ? [...reported.declared, ...reported.detected] : [];
 };
 
+/**
+ * Whether a `lane.start` of lane `key` was recorded as sent to any runner and is not settled yet (`runner_attempts`).
+ * Read-only without a live hub; throws when the hub database does not exist, since that proves nothing.
+ */
+export const laneStartAttempted = (stateDir: string, key: string): boolean => {
+  const db = new Database(join(stateDir, HUB_FILE), { readonly: true });
+  try {
+    return db.query("SELECT 1 FROM runner_attempts WHERE type = 'lane.start' AND key = ?").get(key) !== null;
+  } finally {
+    db.close();
+  }
+};
+
 /** Reads runner status rows from `<stateDir>/runners.sqlite` without a live hub (read-only; [] when absent). */
 export const readRunnerRows = (stateDir: string): RunnerRow[] => {
   const path = join(stateDir, HUB_FILE);
@@ -545,25 +564,6 @@ export const readRunnerRows = (stateDir: string): RunnerRow[] => {
     return (db.query(`SELECT ${select} FROM runners ORDER BY label`).all() as DbRow[]).map(toRow);
   } catch {
     return [];
-  } finally {
-    db.close();
-  }
-};
-
-/**
- * The `lane.start` commands sent to runner `label` at or after `since` that have no result yet (`runner_attempts`),
- * by key (the cmdId when a row has no key), oldest first. Read-only without a live hub; [] when the file or table is
- * absent.
- */
-export const inFlightStarts = (stateDir: string, label: string, since: number): string[] => {
-  const path = join(stateDir, HUB_FILE);
-  if (!existsSync(path)) return [];
-  const db = new Database(path, { readonly: true });
-  try {
-    if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'runner_attempts'").get() === null) return [];
-    const rows = db.query("SELECT cmdId, key FROM runner_attempts WHERE type = 'lane.start' AND label = ? AND at >= ? ORDER BY at, cmdId")
-      .all(label, since) as { cmdId: string; key: string | null }[];
-    return rows.map((r) => r.key ?? r.cmdId);
   } finally {
     db.close();
   }

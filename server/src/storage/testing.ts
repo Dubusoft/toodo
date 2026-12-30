@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite";
 
 import { createDatabase as createDatabaseAt, initializeSchema } from "./database.ts";
+import type { ReviewSnapshot, ReviewSnapshotInfo } from "./reviews.ts";
 
 /** Creates a database file at `path` with no data of its own, as a new server would. */
 export function createDatabase(path: string): void {
@@ -16,6 +17,28 @@ export function openMemoryDatabase(): Database {
   initializeSchema(db, 0);
   db.run("PRAGMA foreign_keys = ON");
   return db;
+}
+
+/** A saved review as an earlier version stored it, without its id and the time it was saved. */
+export type StoredReviewSnapshot = Omit<ReviewSnapshot, "info"> & {
+  info: Omit<ReviewSnapshotInfo, "id" | "createdAt">;
+};
+
+/** Stores a saved review as an earlier version did at `at`, and returns what describes it. */
+export function insertReviewSnapshot(db: Database, snapshot: StoredReviewSnapshot, at: number): ReviewSnapshotInfo {
+  const { info, entries, workspaces, markdown, csv } = snapshot;
+  const { lastInsertRowid } = db.run(
+    `INSERT INTO review_snapshots (title, period, from_day, to_day, time_zone, workspace_id, label, start_at, end_at,
+         created_at, entry_count, entries, workspaces, markdown, csv)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS TEXT))`,
+    [
+      info.title, info.period, info.from, info.to, info.timeZone, info.workspaceId, info.label, info.startAt, info.endAt,
+      at, info.entryCount, entries, workspaces, markdown,
+      // As bytes: `bun:sqlite` drops the leading byte order mark of a string it binds, and older servers saved it.
+      new TextEncoder().encode(csv),
+    ],
+  );
+  return { ...info, id: Number(lastInsertRowid), createdAt: at };
 }
 
 export function insertWorkspace(db: Database, name: string): number {

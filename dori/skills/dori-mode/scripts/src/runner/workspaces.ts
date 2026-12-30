@@ -19,10 +19,10 @@ import { repoFromRemoteUrl } from "../git-remote.ts";
  * - `browser`: whether the host can drive a browser with BrowserSkill (policy.ts effectiveBrowser).
  */
 
-export const SCAN_DEPTH = 3;
+const SCAN_DEPTH = 3;
 /** Directories read per scan at most, so a wide root cannot stall a hello. */
-export const SCAN_MAX_DIRS = 2000;
-export const DETECTED_MAX = 200;
+const SCAN_MAX_DIRS = 2000;
+const DETECTED_MAX = 200;
 
 /** Folders macOS guards with TCC: reading them from a launchd-run runner blocks on a permission prompt. */
 const DARWIN_PROTECTED = new Set(["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]);
@@ -30,7 +30,7 @@ const SKIP = new Set(["node_modules"]);
 
 export const repoFromRemote = repoFromRemoteUrl;
 
-export const originUrl = (gitConfig: string): string | undefined => {
+const originUrl = (gitConfig: string): string | undefined => {
   let inOrigin = false;
   for (const raw of gitConfig.split("\n")) {
     const line = raw.trim();
@@ -57,7 +57,7 @@ export const realScanFs: ScanFs = {
  * Checkouts under `roots` (breadth-first, symlinks not followed, dot folders skipped), first path per repo. Nothing at or
  * under `excluded` (the worktree root, itself an allowed root) is read, so lane worktrees do not use up SCAN_MAX_DIRS.
  */
-export const scanCheckouts = (roots: readonly string[], fs: ScanFs = realScanFs, os: string = process.platform, excluded?: string): WorkspaceEntry[] => {
+const scanCheckouts = (roots: readonly string[], fs: ScanFs = realScanFs, os: string = process.platform, excluded?: string): WorkspaceEntry[] => {
   const found = new Map<string, WorkspaceEntry>();
   const queue: { path: string; depth: number }[] = roots.map((path) => ({ path, depth: 0 }));
   let read = 0;
@@ -82,7 +82,7 @@ export const scanCheckouts = (roots: readonly string[], fs: ScanFs = realScanFs,
 };
 
 /** A second checkout of one origin repo under reposRoot: `kept` is declared, `skipped` is not. */
-export type DuplicateRepo = { readonly repo: string; readonly kept: string; readonly skipped: string };
+type DuplicateRepo = { readonly repo: string; readonly kept: string; readonly skipped: string };
 
 /**
  * The checkouts directly under `reposRoot` (a `.git` directory; a linked worktree's `.git` file does not count), dot

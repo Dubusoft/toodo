@@ -6,11 +6,12 @@ import { encodedPowerShell, machineKind, sshArgv, type GuardMachine, type KindRe
 import { RUN_TIMEOUT_CODE, type Ran, type Runner } from "../run.ts";
 import { hcRuntime } from "../runtime/hc.ts";
 import { HC_PANE_PREFIX } from "../runtime/types.ts";
-import { HC_RUNNER_TERMINAL, hcDetail, RUNNER_LAUNCHD_LABEL } from "./install.ts";
+import { HC_RUNNER_TERMINAL, hcDetail } from "./install.ts";
 import { readRunnerEndpoints } from "./endpoints.ts";
 import { HUB_FILE, readRunnerRows } from "./hub.ts";
 import { readRunnerMachines } from "./machines.ts";
-import { RUNNER_UNIT, WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
+import { WIN_RUNNER_FUNCTIONS } from "./service.ts";
+import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 import { stepper, type Progress } from "./steps.ts";
 
 /**
@@ -27,13 +28,13 @@ import { stepper, type Progress } from "./steps.ts";
  * best-effort (its terminals keep running on the host).
  */
 
-export const REMOVE_TIMEOUT_MS = 60_000;
+const REMOVE_TIMEOUT_MS = 60_000;
 
-export type RemoveFailure = "RUNNER_REMOVE_UNREACHABLE" | "RUNNER_REMOVE_UNSUPPORTED" | "RUNNER_REMOVE_FAILED";
+type RemoveFailure = "RUNNER_REMOVE_UNREACHABLE" | "RUNNER_REMOVE_UNSUPPORTED" | "RUNNER_REMOVE_FAILED";
 /** `linkKept`: the toodo.dev service that did not sign the runner's link out; the machine stays on that account page. */
-export type RemoveResult = { readonly ok: true; readonly linkKept?: string } | { readonly ok: false; readonly code: RemoveFailure; readonly detail: string };
+type RemoveResult = { readonly ok: true; readonly linkKept?: string } | { readonly ok: false; readonly code: RemoveFailure; readonly detail: string };
 
-export type RemoveDeps = {
+type RemoveDeps = {
   readonly run: Runner;
   /** How the machine runs commands; defaults to `machineKind`. */
   readonly kind?: (run: Runner, machine: GuardMachine) => Promise<KindResult>;
@@ -42,7 +43,7 @@ export type RemoveDeps = {
 };
 
 /** `hcMachine`: this host's hc knows `label` as a machine. */
-export type RemoveRequest = { readonly machine: GuardMachine; readonly label: string; readonly transport?: "ssh" | "hc"; readonly hcMachine?: boolean };
+type RemoveRequest = { readonly machine: GuardMachine; readonly label: string; readonly transport?: "ssh" | "hc"; readonly hcMachine?: boolean };
 
 /** The first line the script prints over hc, which tells its own exit code from hc's. */
 const HC_REMOVE_START = "DORI_REMOVE_START";
@@ -83,17 +84,16 @@ export const removeScript = (): string => [
   "",
 ].join("\n");
 
-const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
-
 /** The Windows uninstall, as templates/uninstall.ps1 -Purge does it. */
 export const windowsRemoveScript = (): string => [
   "$ErrorActionPreference = 'Continue'",
-  `if (Get-ScheduledTask ${TASK} -ErrorAction SilentlyContinue) {`,
-  `  Stop-ScheduledTask ${TASK} -ErrorAction SilentlyContinue`,
-  `  Unregister-ScheduledTask ${TASK} -Confirm:$false`,
-  "}",
-  WIN_KILL_RUNNER,
   RUNNER_DIR_PS1,
+  WIN_RUNNER_FUNCTIONS,
+  "try {",
+  "  Stop-DoriRunner",
+  "  Invoke-DoriTask '/Query' -Try",
+  "  if ($LASTEXITCODE -eq 0) { Invoke-DoriTask '/Delete', '/F' }",
+  "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
   "$L = Join-Path $R 'relay\\link.json'",
   "if (Test-Path -LiteralPath $L) {",
   "  $K = Get-Content -Raw -LiteralPath $L | ConvertFrom-Json",
@@ -121,7 +121,7 @@ const removeResult = (r: Ran): RemoveResult => {
 };
 
 /** How `dori runner remove` proceeds: uninstall over ssh or hc, clean up local state only, or fail as unknown. */
-export type RemovePlan =
+type RemovePlan =
   | { readonly kind: "remote"; readonly machine: GuardMachine; readonly transport: "ssh" | "hc" }
   | { readonly kind: "local" }
   | { readonly kind: "unknown" };

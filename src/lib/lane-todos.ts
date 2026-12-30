@@ -15,7 +15,9 @@
 //
 // An emptied list says "Todo list cleared." or "Todo list is empty." instead.
 
-import type { LaneConversationEntry } from "@/lib/lane-conversation";
+// The web app reads the list from the entries, and a lane's runner (`dori/`) from the outputs it leaves out of them.
+
+import type { LaneConversationEntry } from "./lane-conversation.ts";
 
 /** Where a to-do stands: not started, under way, done, or dropped (omo's `abandoned`). */
 export type LaneTodoStatus = "pending" | "in_progress" | "completed" | "dropped";
@@ -27,10 +29,10 @@ export type LaneTodo = { readonly content: string; readonly status: LaneTodoStat
 export type LaneTodoPhase = { readonly name: string; readonly tasks: readonly LaneTodo[] };
 
 /** A phase's line: two spaces, then its name and a colon. */
-const PHASE_LINE = /^ {2}(\S.*):$/;
+const PHASE_LINE = /^ {2}(?<name>\S.*):$/;
 
 /** A to-do's line: four spaces, then a box, checked once the to-do is done, and its text. */
-const TODO_LINE = /^ {4}- \[([X ])\] (.*)$/;
+const TODO_LINE = /^ {4}- \[(?<box>[X ])\] (?<text>.*)$/;
 
 /** The marks after an open to-do's text that say it is under way or dropped; one without either is pending. */
 const OPEN_MARKS: readonly (readonly [mark: string, status: LaneTodoStatus])[] = [
@@ -60,18 +62,19 @@ export function parseTodoOutput(output: string): readonly LaneTodoPhase[] | null
   const lines = output.split(/\r?\n/);
   // The last such line, as the lines before the list may hold anything.
   let start = lines.length;
-  while (start > 0 && !lines[start - 1].startsWith("Active phase ")) start--;
+  while (start > 0 && !lines[start - 1]?.startsWith("Active phase ")) start--;
   if (start === 0) start = Math.max(0, lines.findIndex((line) => PHASE_LINE.test(line)));
   const phases: { readonly name: string; readonly tasks: LaneTodo[] }[] = [];
   for (const line of lines.slice(start)) {
-    const phase = PHASE_LINE.exec(line);
-    if (phase !== null) {
-      phases.push({ name: phase[1], tasks: [] });
+    const { name } = PHASE_LINE.exec(line)?.groups ?? {};
+    if (name !== undefined) {
+      phases.push({ name, tasks: [] });
       continue;
     }
-    const todo = TODO_LINE.exec(line);
-    if (todo === null || phases.length === 0) break;
-    phases[phases.length - 1].tasks.push(todoOf(todo[1], todo[2]));
+    const { box, text } = TODO_LINE.exec(line)?.groups ?? {};
+    const phase = phases.at(-1);
+    if (box === undefined || text === undefined || phase === undefined) break;
+    phase.tasks.push(todoOf(box, text));
   }
   if (phases.length > 0) return phases;
   return EMPTY_LIST.some((text) => output.includes(text)) ? [] : null;
@@ -84,8 +87,7 @@ export function parseTodoOutput(output: string): readonly LaneTodoPhase[] | null
  * (LANE_CONVERSATION_OUTPUT_MAX), where the list is.
  */
 export function laneTodos(entries: readonly LaneConversationEntry[]): readonly LaneTodoPhase[] | null {
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
+  for (const entry of [...entries].reverse()) {
     if (entry.kind !== "tool" || entry.name !== "todo" || entry.output === null) continue;
     if (entry.truncated === true || entry.failed === true) continue;
     const phases = parseTodoOutput(entry.output);

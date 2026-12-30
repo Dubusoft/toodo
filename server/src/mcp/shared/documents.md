@@ -1,0 +1,1 @@
+put_task_document takes task_id, name, source (such as lane:login) and body (up to 256 KiB). A task keeps up to 20 documents. The same name and source replace the body only if it changed. Read get_task's documents by id with get_task_document; pass nextOffset as offset until null, restarting if document.revision changes.

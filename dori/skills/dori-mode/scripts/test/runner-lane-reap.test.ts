@@ -8,14 +8,28 @@ type FakeProc = { ppid: number; cmd: string; onTerm: "exit" | "ignore" };
 /**
  * A host whose process table is `procs`: `ps` lists it, `kill -TERM` ends a process that exits on TERM, `kill -KILL`
  * ends any. Every kill is recorded as `<sig> <pid>`; `hc` calls are answered by a scripted hc whose pane hc:t1 has
- * shell pid 100.
+ * shell pid 100. A `windows` host has no `ps` or `kill`: Windows PowerShell lists Win32_Process in CRLF lines, and
+ * `taskkill` (with `/F` as KILL) signals, recorded the same way.
  */
-const host = (procs: Record<number, FakeProc>) => {
+const host = (procs: Record<number, FakeProc>, windows = false) => {
   const table = new Map(Object.entries(procs).map(([pid, p]) => [Number(pid), p]));
   const kills: string[] = [];
   const world = newHcWorld();
   world.panes = [{ pane_id: "hc:t1", shellPid: 100 }];
   const run: Runner = async (argv) => {
+    if (windows && (argv[0] === "ps" || argv[0] === "kill")) return { code: 127, out: "", err: `Executable not found in $PATH: "${argv[0]}"` } as Ran;
+    if (argv[0] === "powershell.exe" && argv.at(-1)?.startsWith("Get-CimInstance Win32_Process")) {
+      const out = [...table].map(([pid, p]) => `${pid} ${p.ppid} ${p.cmd}\r\n`).join("");
+      return { code: 0, out, err: "" } as Ran;
+    }
+    if (argv[0] === "taskkill") {
+      const [sig, pid] = [argv.includes("/F") ? "KILL" : "TERM", Number(argv[argv.indexOf("/PID") + 1])];
+      kills.push(`${sig} ${pid}`);
+      const p = table.get(pid);
+      if (!p) return { code: 128, out: "", err: "not found" } as Ran;
+      if (sig === "KILL" || p.onTerm === "exit") table.delete(pid);
+      return { code: 0, out: "", err: "" } as Ran;
+    }
     if (argv[0] === "ps") {
       const out = [...table].map(([pid, p]) => `${pid} ${p.ppid} ${p.cmd}`).join("\n");
       return { code: 0, out, err: "" } as Ran;
@@ -97,6 +111,16 @@ test("reapLaneTree signals nothing for an empty tree or a tree that already exit
   expect(await reapLaneTree(h.run, h.clock, tree)).toBe(0);
   expect(h.kills).toEqual([]);
   expect(h.clock.at).toBe(0);
+});
+
+test("on Windows the tree comes from Win32_Process and taskkill stops it, forced only after the grace", async () => {
+  const h = host(twoLanes("ignore"), true);
+  const tree = await laneTree(h.run, "hc:t1", "win32");
+  expect(tree.map((p) => `${p.pid} ${p.cmd}`).sort()).toEqual(["200 omo --model m1", `300 ${SUPERVISOR}`, `301 ${HOST}`]);
+  h.tuiExits(200);
+  expect(await reapLaneTree(h.run, h.clock, tree, 2_000, "win32")).toBe(2);
+  expect(h.kills).toEqual(["TERM 300", "TERM 301", "KILL 300", "KILL 301"]);
+  expect([...h.table.keys()].sort()).toEqual([100, 900, 910]);
 });
 
 test("laneTree is empty when the pane reports no shell", async () => {

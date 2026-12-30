@@ -32,7 +32,9 @@ const parked = (hold: TurnEvidence["hold"] = "goal-blocked"): TurnEvidence => ({
 const idle = () => { world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }]; };
 const resumes = () => world.ops.filter((o) => o.op === "resume").map((o) => o.key);
 
-for (const [name, answered] of [["its close text was relayed", relayed], ["its direct answer was acked", answer("acked")]] as const) {
+for (const [name, answered] of [
+  ["its close text was relayed", relayed], ["its direct answer was acked", answer("acked")],
+] as const) {
   test(`a lane idle on a goal parked for its ask gets /goal resume once ${name}`, async () => {
     await deps(T0).registry.write(lane);
     idle();
@@ -93,6 +95,19 @@ test("a lane that parked again on a new ask is not resumed until that one is ans
   expect(await resumeAnsweredGoals(deps(T0 + 40 * MIN))).toEqual([]);
   decisions(relayed, decision({ id: "d2", openedAt: T0 + 35 * MIN, state: "closed", closedAt: T0 + 50 * MIN, relay: { state: "relayed", lane: "ask-lane", at: T0 + 50 * MIN } }));
   expect(await resumeAnsweredGoals(deps(T0 + 51 * MIN))).toEqual(["GOAL_RESUMED ask-lane d1,d2 answered: its parked goal is active again"]);
+});
+
+test("an unanswered timed-out ask holds a newer one's resume only until the lane went ahead without it", async () => {
+  await deps(T0).registry.write(lane);
+  idle();
+  world.turn = parked();
+  const old = decision({ id: "d2", timedOutInLane: T0 + 5 * MIN });
+  decisions(relayed, old);
+  expect(await resumeAnsweredGoals(deps(T0 + 40 * MIN))).toEqual([]);
+  decisions(relayed, { ...old, wentAheadAt: T0 + 9 * MIN });
+  expect(await resumeAnsweredGoals(deps(T0 + 41 * MIN)))
+    .toEqual(["GOAL_RESUMED ask-lane d1 answered: its parked goal is active again"]);
+  expect(readDecisions(state.dir).decisions[1]?.goalResume).toBeUndefined();
 });
 
 test("an unconfirmed /goal resume is reported once for the lead", async () => {

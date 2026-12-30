@@ -2,8 +2,9 @@
 // subscription of a browser, or the push gateway registration of the iOS or Android app
 // (`native_push_devices`). A device has one or the other: saving one deletes the other and
 // carries its settings over, as a device that moved from the web app to the app (or back)
-// keeps what it chose. Functions that act at a time take it (`at`, Unix seconds) from the
-// caller.
+// keeps what it chose. A gateway handle the server gives up is queued in `native_push_removals`
+// until the gateway has deleted it. Functions that act at a time take it (`at`, Unix seconds)
+// from the caller.
 
 import type { Database } from "bun:sqlite";
 
@@ -118,13 +119,14 @@ function found(db: Database, device: DeviceId): PushSubscription {
 }
 
 const NATIVE_COLUMNS =
-  "device_id, platform, handle, public_key, created_at, last_failure, last_failure_at, completion, messages, important, started, finished";
+  "device_id, platform, handle, public_key, clears, created_at, last_failure, last_failure_at, completion, messages, important, started, finished";
 
 interface NativeRow extends TargetRow {
   device_id: number;
   platform: string;
   handle: string;
   public_key: Uint8Array;
+  clears: number;
   created_at: number;
 }
 
@@ -141,6 +143,7 @@ function nativeDevice(row: NativeRow): NativePushDevice {
     platform: row.platform,
     handle: row.handle,
     publicKey: Uint8Array.from(row.public_key),
+    clears: row.clears !== 0,
     settings: settingsOf(row),
     createdAt: row.created_at,
     lastFailure: lastFailureOf(row),
@@ -188,7 +191,7 @@ export function savePushSubscription(
            last_failure = NULL, last_failure_at = NULL`,
       [device, created.endpoint.url, created.keys.p256dh, created.keys.auth, at, ...settingsValues(settings)],
     );
-    db.run("DELETE FROM native_push_devices WHERE device_id = ?1", [device]);
+    deleteNativePushDevice(db, device, at);
     return found(db, device);
   })();
 }
@@ -197,18 +200,22 @@ export function pushSubscription(db: Database, device: DeviceId): PushSubscripti
   return find(db, device);
 }
 
-/** What the app registers with: its platform, the gateway's handle of its token, and its key. */
+/** What the app registers with: its platform, the gateway's handle of its token, its key, and whether it
+ * handles the signal that clears a notification. */
 export interface NewNativePushDevice {
   platform: NativePlatform;
   handle: string;
   publicKey: Uint8Array;
+  clears: boolean;
 }
 
 /**
  * Registers the device's app at `at`, replacing its earlier registration but keeping its
  * settings, and deletes its Web Push subscription, whose settings a first registration takes
  * over. A handle another device had (the same app signed in again as a new device) moves to
- * this one.
+ * this one. A different handle the device had is queued for removal, and a queued removal of
+ * the new one is cancelled: the gateway gives a token the same handle again, so that removal
+ * would delete this registration.
  */
 export function saveNativePushDevice(
   db: Database,
@@ -223,15 +230,26 @@ export function saveNativePushDevice(
     checkActive(db, device);
     db.run("DELETE FROM native_push_devices WHERE handle = ?1 AND device_id <> ?2", [created.handle, device]);
     const settings = find(db, device)?.settings ?? DEFAULT_PUSH_SETTINGS;
+    const previous = findNative(db, device)?.handle;
+    if (previous !== undefined && previous !== created.handle) queueNativeRemoval(db, previous, at);
+    finishNativeRemoval(db, created.handle);
     db.run(
-      `INSERT INTO native_push_devices (device_id, platform, handle, public_key, created_at,
+      `INSERT INTO native_push_devices (device_id, platform, handle, public_key, clears, created_at,
            completion, messages, important, started, finished)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
        ON CONFLICT (device_id) DO UPDATE SET platform = excluded.platform,
            handle = excluded.handle, public_key = excluded.public_key,
-           created_at = excluded.created_at,
+           clears = excluded.clears, created_at = excluded.created_at,
            last_failure = NULL, last_failure_at = NULL`,
-      [device, created.platform, created.handle, created.publicKey, at, ...settingsValues(settings)],
+      [
+        device,
+        created.platform,
+        created.handle,
+        created.publicKey,
+        created.clears ? 1 : 0,
+        at,
+        ...settingsValues(settings),
+      ],
     );
     db.run("DELETE FROM push_subscriptions WHERE device_id = ?1", [device]);
     const saved = findNative(db, device);
@@ -263,9 +281,35 @@ export function activePushTargets(db: Database, at: number): PushTarget[] {
   return [...activePushSubscriptions(db, at), ...natives].sort((a, b) => a.device - b.device);
 }
 
-/** Forgets the device's app registration; `false` when it had none. */
-export function deleteNativePushDevice(db: Database, device: DeviceId): boolean {
-  return db.run("DELETE FROM native_push_devices WHERE device_id = ?1", [device]).changes > 0;
+/** Queues `handle` to be deleted at the gateway; one already queued keeps its time. */
+function queueNativeRemoval(db: Database, handle: string, at: number): void {
+  db.run("INSERT OR IGNORE INTO native_push_removals (handle, queued_at) VALUES (?1, ?2)", [handle, at]);
+}
+
+/** Forgets the device's app registration and queues its handle for removal at `at`; `false`
+ * when it had none. */
+export function deleteNativePushDevice(db: Database, device: DeviceId, at: number): boolean {
+  return db.transaction(() => {
+    const row = db
+      .query<{ handle: string }, [number]>("DELETE FROM native_push_devices WHERE device_id = ?1 RETURNING handle")
+      .get(device);
+    if (row === null) return false;
+    queueNativeRemoval(db, row.handle, at);
+    return true;
+  })();
+}
+
+/** The handles still to delete at the gateway, the longest queued first. */
+export function queuedNativeRemovals(db: Database): string[] {
+  return db
+    .query<{ handle: string }, []>("SELECT handle FROM native_push_removals ORDER BY queued_at, handle")
+    .all()
+    .map((row) => row.handle);
+}
+
+/** Takes `handle` off the removal queue: the gateway deleted it, or it is registered again. */
+export function finishNativeRemoval(db: Database, handle: string): void {
+  db.run("DELETE FROM native_push_removals WHERE handle = ?1", [handle]);
 }
 
 /** Drops the app registration at `handle`, which the gateway reported gone. */

@@ -1,4 +1,4 @@
-// The checks Settings > Dori runs before it installs a runner over ssh (machine-admin.ts): that the target
+// The checks Settings > Agent runs before it installs a runner over ssh (machine-admin.ts): that the target
 // and label are well formed, that the label is not another machine's, that the target resolves to a private address the
 // supervisor can dial, that ssh reaches it and which system it runs, and that what `dori runner install` needs there is
 // present: bun on the ssh PATH (Linux; macOS downloads it, Windows gets a pinned build). hc and omo are not checked: the
@@ -22,7 +22,7 @@ export const PRECHECK_PROBE = [
   "",
 ].join("\n");
 
-export type PrecheckDeps = {
+type PrecheckDeps = {
   readonly run: Runner;
   readonly stateDir: string;
   readonly guardMachines: Readonly<Record<string, string>>;

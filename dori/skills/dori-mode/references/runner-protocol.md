@@ -39,8 +39,8 @@ Control frames, used in this release:
   `lane.activity {key, doing, text?, step?, at}` (negotiated below),
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
-  `toodo.read {rid, key, op, id?, query?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
-- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?, githubOps?, githubApp?}`,
+  `toodo.read {rid, key, op, id?, query?, offset?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
+- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?}`,
   `hello.reject {code, detail}`, `rotate.ok`, `ack {eventAck}`, `cmd.status {cmdId}`, and the queries `q.panes`,
   `q.screen`, `q.process`, `q.stat`, `q.lane.inspect`, `q.machine.observe` (protocol 3), and `secret.value` and
   `secret.run.result {rid, ok, code?, detail?, sealed?: {n, c}}` (protocol 6), and `toodo.read.result` shaped like them
@@ -53,21 +53,19 @@ fencing rules in [Fencing](#fencing).
 
 A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
 It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
+A runner announcing `lane-model-stop-v1` reports the failed model call a lane's session stopped on with `lane.progress`
+(`modelStop: {cause, provider?, accounts?}`, `cause` `none` once a call works again), only to a supervisor whose `hello.ok` said
+`modelStop`.
 Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
-
-A runner advertising `github-op-v1` gets `githubOps: true` in `hello.ok` from a supervisor that serves `github.op`,
-and with it `githubApp: true` when that supervisor has GitHub App access (App mode). A remote runner records the mode
-at each `hello.ok` (`DORI_GITHUB_APP`, read by the launch lines it builds next), so the first lane launched after a
-restart gets App-mode launch lines before any `secret.value` says `githubApp`: `githubOps` without `githubApp` clears
-it, and a `hello.ok` with neither (an older supervisor) leaves it as it was. Each grant still records it as well.
 
 A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
 `trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.
 Every two seconds it samples each owned working lane's conversation watch and sends only changed lines
 (also the current line on reconnect). `doing` is the chat activity kind, `at` the observation time in epoch
 milliseconds. `text` is the newest non-empty assistant line or a descriptive tool title, never thinking content
-or command arguments. `step` is the active to-do. Both are checked for technical text and secrets before being
-shortened to 160 characters. The last item survives turn end. The supervisor keeps only the current owner's
+or command arguments. A title shows from the moment it is whole while the model still writes the call's other
+arguments, and goes when the call ends. `step` is the active to-do. Both are checked for technical text and secrets
+before being shortened to 160 characters. The last reply line survives turn end. The supervisor keeps only the current owner's
 line in memory, dropping it when the lane leaves working status.
 
 Runner events are defined for `lane.started`, `lane.state`, `lane.report`, `lane.asking`, `lane.progress`,
@@ -97,7 +95,7 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.adopt {key, pane, cwd?, mode, model}` | new command: take an existing pane as lane `key` |
 | `lane.pause` | `step` (`goal`, `stop` or `both`, default `both`) |
 | `lane.recover` | `session` (resume that agent session when relaunching) |
-| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` since protocol 16 |
+| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` (protocol 16) is ignored |
 | `lane.answer {key, question?, option?, text?}` | new command, only to a runner that announces `lane-prompt-answer-v1`: answer the prompt lane `key`'s screen shows with exactly one of `option` (0-based) or `text` (its own answer), only while the prompt there has the key `question` (ask-user.ts `questionKey`; absent: whatever prompt shows) |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
 | `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns). After a successful `worktree-add` the runner names the repo's omo memory in the new worktree: unless the repository tracks `.omo/omo.jsonc` (or the file is already there), it lists `/.omo/omo.jsonc` and `/.omo/omo.jsonc.bak.*` in the repository's shared `info/exclude` and writes `.omo/omo.jsonc` with `memory.agent` = `<owner>-<repo>` of `origin`, lowercased, adding `OMO_MEMORY_NAME <name> <path>` to `out`. No origin URL writes nothing; a repository whose `.gitignore` re-includes the file (`!.omo/omo.jsonc`, which beats `info/exclude`) gets no file either, since it would leave the worktree dirty; that and any other failure add `OMO_MEMORY_NAME_FAILED <path>: <why>` to `err` and the op still succeeds. The file is ignored, so the worktree stays clean for the closed-lane cleanup |
@@ -105,14 +103,16 @@ Protocol 3 adds, all optional on existing frames:
 Protocol 7 adds the command `lane.attach {key, tree}` (`dori attach`): the runner validates `tree` like a `lane.start`
 input tree, writes it into the running lane's existing `briefs/<key>.files` directory under the next free `a<NNNN>`
 group (in place, so a sandbox that bound that directory at start sees it; the combined directory keeps the launch caps),
-and answers `{dir}`, that group's path. A lane without a file run (adopted, or started before lane files) refuses it
+and answers `{dir}`, that group's path. With `owner` the owner attached the files in the lane's conversation, and each
+command keeps the caps alone. `lane.send`, `lane.answer` and `lane.attach` carry `owner` only to a runner that announced
+`lane-owner-input-v1`: a web-manual lane takes the owner's own words and choices with it and refuses every other input. A lane without a file run (adopted, or started before lane files) refuses it
 with `LANE_ATTACH_UNMANAGED`.
 
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
-`lane.close` `{closed: pane|none, gone}`, `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
-`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery; `rpcOnly` forbids even those exceptions), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
-`lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual; `failed`: the pane refused the keys, or the prompt still shows after them),
+`lane.close` `{closed: pane|none, gone}` (with `keepOutput`, sent only to a runner that announced `lane-keep-output-v1`, the lane's output directory stays), `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
+`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, to the session the lane has open now, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries; a key omo took for another session of the lane is replaced by one of this session. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual and the answer not its owner's; `failed`: the pane refused the keys, or the prompt still shows after them),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
 
@@ -131,8 +131,10 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.process` | `{qid, pane}` | `{info?, error?}`: hc's process info |
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
-| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, needsSignIn, signedIn, canAdd, blocked}`, `signedIn` its accounts `{name, displayName, email, plan, state, environment, endsAt?}` (`endsAt`: when the sign-in ends for good, where the host can tell), `canAdd` whether `tool.job` `add` can add another, absent while its accounts are not known; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
+| `q.lane.sessions` | `{qid, key}` | `{sessions}`: the omo sessions lane `key` had open, each `{session, at}`, oldest first (`~/.cache/dori/lane-dag/<key>.json.sessions`, `src/lane-sessions.ts`), from a runner that announces `lane-sessions-v1` |
+| `q.lane.outputs` | `{qid, key, path?}` | `{list}`: the files of lane `key`'s output folder (`files`: `path`, `bytes`, `unsafe` for a link or a file not the lane's own; `more` when there are more than listed), or with `path` that `{file}` (`path`, `bytes`, `sha256`, `base64`), from a runner that announces `lane-outputs-v1` |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
 A `q.result` must fit one frame (1 MiB). `ok: false` carries the reason in `detail`.
@@ -231,7 +233,7 @@ one body chunk, and the receiver splits chunks back into lines. The session is e
 handshake, frame MACs, the one-connection rule, the 10 s handshake bound and the redial backoff above apply inside
 it unchanged. Enrollment (`serve --enroll --relay ...`) runs over the same link.
 
-A runner added by a pasted command (Settings > Dori) of a server signed in to toodo.dev needs none of
+A runner added by a pasted command (Settings > Agent) of a server signed in to toodo.dev needs none of
 these steps. The server gets a one-time link code for its own account (`POST /api/v1/relay/link-code`), the installer's
 first pass prints `RUNNER_RELAY_HOST <hostId>` with the enrollment request, the supervisor records `relay:<hostId>` after
 the private endpoint when it accepts the enrollment, and the second pass runs `runner relay-link --link-code-stdin` with
@@ -249,12 +251,14 @@ refused. `dori runner install` writes a starter file when the worker has none: `
 `agentCommand` (the profile every runner launch names) and `allowedRoots` is the worker's `$HOME` plus its temp
 directory (`/tmp` on Linux, `/private/tmp` on macOS). An existing file is never rewritten. A `lane.start` the runner
 refuses or fails leaves the lane without an agent and raises `RUNNER_LAUNCH_FAILED <key> runner=<label> <detail>`
-(urgent); the supervisor's own recovery never relaunches a runner-owned lane, which only its runner recovers
-(`lane.recover`).
+(urgent; a missing agent profile is left to the autopilot execution that waits on the start, which reports it); the supervisor's own recovery never relaunches a runner-owned lane, which only its runner recovers
+(`lane.recover`). A `lane.recover` that fails raises `RUNNER_RECOVER_FAILED` (urgent), except for
+`RUNNER_LANE_UNKNOWN` on a lane recovery starts again itself: only a failure of that start is told, as urgent
+`LANE_RECOVERY_ERROR <key> start-failed: ...`.
 
 Edits apply without restarting the runner. It watches `runner-config.json` (the local runner also watches the
 `config.json` its derived policy and guard defaults come from), debounced by 0.5 s, with a stat check every 30 s for
-filesystems that miss watch events. A file that loads and validates replaces the live policy in place: the next command,
+filesystems that miss watch events and one reload as the watch begins for an edit made while it was starting. A file that loads and validates replaces the live policy in place: the next command,
 query and guard tick use it, and running lanes are left alone. `RUNNER_CONFIG_RELOADED <keys>` is logged and sent as a
 `runner.config` event (`state` `reloaded`), which the supervisor journals for the lead as digest
 `RUNNER_CONFIG_RELOADED runner=<label> <keys>`. When the reported workspaces change, the runner reconnects at once so
@@ -290,10 +294,11 @@ write and delete in its own directory; update the wrapper (`dori runner update`)
 
 A sandboxed lane reads (all but hidden paths), writes, and connects to sockets and the network freely, but deleting a
 file or directory and renaming one away from its directory are refused outside its deletable set: the cwd and its git
-common dir, the worktree root, each repo's `.git` (hooks stay read-only), `briefs/<key>.out`, the lane TMPDIR, `/tmp`,
+common dir, the worktree root, each repo's `.git` (hooks included), `briefs/<key>.out`, the lane TMPDIR, `/tmp`,
 `~/.omo`, `~/.cache`, the package caches, the Toodo root's work dirs, `LANE_SANDBOX_RW`, and the agent and build tool
 state the wrappers' `DELETABLE_HOME` names under `$HOME`. Truncating a file in place is a write and stays allowed. The
-write refusals that keep a lane inside the sandbox, and the hidden set, are unchanged. On Linux bubblewrap keeps its
+sandbox also refuses writes to Toodo's own state, keys and wrapper and hides them
+([secrets.md](secrets.md#lane-sandbox)). On Linux bubblewrap keeps its
 mounts and a Landlock rule applied inside the sandbox, before the agent starts, refuses the deletes; without Landlock
 (an older kernel, or no `bun`) the lane starts without that rule, the wrapper warns on stderr and `--explain` says the
 guard is off. `--explain` marks a read-write path where deletes are refused `w`. On macOS Seatbelt refuses
@@ -349,7 +354,8 @@ The former `defaultCwd` key is retired. A runner-config.json that still holds it
 and each load logs one `RUNNER_CONFIG_KEY_IGNORED defaultCwd: ...` line; `dori runner setup` removes it.
 
 A refusal is `RUNNER_CMD_REJECTED <rule>` with one of these rules: a schema rule from frame validation (such as
-`unknown-field` or `unknown-type`), `agent-profile`, `cwd-missing` (the path does not resolve), `cwd-outside-roots`
+`unknown-field` or `unknown-type`), `agent-profile` (`agents` lacks the profile: the launch fails with
+`AGENT_PROFILE_MISSING <key>: ...`, which names the profile and the `agents.<name>` key to add; it is no sandbox refusal), `cwd-missing` (the path does not resolve), `cwd-outside-roots`
 (compared by path segment after resolving symlinks on both sides, so `/data/repos-evil` is not under `/data/repos`),
 `sandbox-required`, `sandbox-unavailable` (the `sandboxCheck` failed; it arrives inside a `RUNNER_CMD_FAILED` detail), `command-not-argv` (a `job.run` command that is not an array of strings), `jobs-denied`,
 `grant-unknown` (a `grants` name the table lacks), `grant-unsandboxed` (grants on a start with `sandbox: false`), `grant-path` (a granted path refused at start, see [Path grants](#path-grants)) or `write-target` (a `lane.start` whose cwd or effective worktree root, both bound read-write for the lane, is or holds `/data`, `~/work`, `~/.toodo` or a legacy `~/.dori`, as written or resolved).
@@ -423,7 +429,7 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
 | --- | --- | --- |
 | `wait.check` | `{cmdId, waitId, signal, cwd}` | `{met, error?}` |
 | `job.run` | `{cmdId, opKey, name, command: string[], cwd, timeoutSec, heavy}` | `{exitCode, timedOut, output, err}` |
-| `tool.job` | `{cmdId, job, tool: hc\|omo, kind: install\|login, provider?, auth?: oauth\|api_key}` | `{command}` |
+| `tool.job` | `{cmdId, job, tool: hc\|omo, kind: install\|login\|account-remove, provider?, auth?: oauth\|api_key, account?, add?}` | `{command}` |
 | `tool.answer` | `{cmdId, job, value}` | `{}` |
 | `tool.cancel` | `{cmdId, job}` | `{}` |
 | `runner.upgrade` | `{cmdId, sha256, offset, total, data}` | `{received, installed}` |
@@ -436,9 +442,13 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   verified|failed, exitCode, output}` per run (journal only). `output` is capped at 64 KiB and `err` at 4 KiB, cut on
   a UTF-8 character boundary. `heavy: true` is not supported on a runner and fails before anything runs. The
   supervisor allows 30 s past `timeoutSec`; a failed or malformed answer is `RUNNER_JOB_REFUSED runner=<label>`.
+  A scheduled job's `cmdId` is `job.run:schedule:<name>:<slot>:<attempt>`, so a restarted supervisor can ask for the
+  answer of a run it had sent.
 - `tool.job` installs or updates hc or omo (`install`), or signs in omo provider `provider` (an omo provider id) the way
-  `auth` names (`login`, tool `omo`; refused unless omo there lists it and it is not `blocked`), on the runner's host for
-  Settings > Dori, the same way the supervisor does on its own host (`src/tool-jobs.ts`: hc's installer
+  `auth` names (`login`, tool `omo`; refused unless omo there lists it and it is not `blocked`; with `account`, that account alone
+  again; with `add: true`, one more account, the others left as they are, refused beside `account` and where `canAdd` is
+  not true), or removes `account` of it (`account-remove`; both refuse an account the environment sets), on the runner's host for
+  Settings > Agent, the same way the supervisor does on its own host (`src/tool-jobs.ts`: hc's installer
   or `hc update`, omo's installer or `omo update`; `src/provider-login.ts`: `omo --mode rpc` driven through its headless
   sign-in route, or `verify_api_key` and `login_api_key`), `~/.local/bin` on the PATH. It answers once the job has
   started; the supervisor names the job and reads its state with `q.tool.job` while it runs: `log` is its output so far
@@ -449,7 +459,8 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   last ten), so a restarted runner answers `no tool job` and the supervisor ends it failed. On Windows the installers
   are install.ps1 under Windows PowerShell; a Windows runner that reports no `windowsToolJobs` refuses it. One older than it refuses it `RUNNER_CMD_REJECTED unknown-type`, and reports no `toolJobs` (or, before the provider
   list, no `accounts`; a runner that signed in only Claude and Codex reported `logins`) in `q.machine.observe`, so no
-  protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`. `tool.cancel` stops
+  protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`, names an account only to one that reports
+  `signedIn`, and sends `add` only to one that reports `canAdd`. `tool.cancel` stops
   a running job.
 - `runner.upgrade` takes one part of a new bundle (`data`: base64 of the `total`-byte bundle from `offset`) into
   `~/.toodo/runner/bin/dori.js.<sha256>.part`: offset 0 starts it afresh, any other offset must continue the staged bytes
@@ -544,6 +555,7 @@ Everything lives under `~/.toodo/runner`:
 | `health` | `{pid, gen, monotonicMs, wallAt}`, rewritten every 15 s |
 | `bin/dori.js` | the runner bundle, on workers installed by `dori runner install` |
 | `sock/control` | the unix socket the supervisor listens on and the runner connects to |
+| `git/call-<pid>-*` | the private git directory of one git call on a lane's checkout or an omo memory repository, removed when the call ends |
 
 The hub's table is `<stateDir>/runners.sqlite` on the supervisor side.
 
@@ -552,7 +564,16 @@ bun, any mode without group or other write, such as a release's 0755 bun), owned
 anywhere. `dori runner serve` checks this with lstat before opening anything; on the first bad entry it prints
 `RUNNER_DIR_UNSAFE <path> <reason>` and a `To fix: <command>` line to stderr and exits 1 (11 under `--enroll-only`, so
 an installer reports an unsafe directory rather than a refused enrollment). It repairs no permissions except a lane's own roots: it tightens `briefs/<key>.out` and `lanes/<key>` back to 0700 at start instead of refusing. The supervisor creates `~/.toodo/runner` and `sock/` as 0700
-when they're missing, and the socket itself is 0600.
+when they're missing, and the socket itself is 0600. The check does not look inside `git/call-<pid>-*`, and removes one
+whose process is gone.
+
+A lane can write its repository's config, attributes and hooks, and the runner's git runs outside the lane's sandbox. A
+git call that can run a filter or reach a remote (status, worktree add and remove, checkout, fetch, ls-remote, push)
+therefore uses a private git directory under `git/` that borrows the checkout's index and objects and never loads its
+config (`src/runner/clean-git.ts`). Filters from the host's global or system config, such as Git LFS, apply. A filter
+only the repository's config defines does not: its files are checked out and compared as raw bytes, so install such a
+filter globally on the machine. The supervisor's receipt sweep commits to omo memory repositories, which a lane can
+also write, the same way: its status, log, add, commit and rollback all use a private git directory.
 
 There's no peer credential check on the socket. Bun's unix sockets don't expose the peer's uid (no `SO_PEERCRED`).
 The 0700 `sock/` directory keeps other users out, and the signed handshake keeps another process of the same user
@@ -590,7 +611,7 @@ only then revokes the runner and drops it from both state files.
 - The enrollment code and the supervisor fingerprint are shell variables in the script. They reach
   `runner serve --enroll-only` through a pipe from the `printf` builtin, so they appear in no process's argv on either
   machine. A worker that already has `~/.toodo/runner/keys/supervisor.pub` skips enrollment: a reinstall or an upgrade
-  keeps its keys. A pasted install (Settings > Dori) enrolls every time, so a computer removed in the
+  keeps its keys. A pasted install (Settings > Agent) enrolls every time, so a computer removed in the
   web app, whose key the supervisor revoked and whose endpoints it dropped, gets both back when it is added again.
 - On macOS the install boots the agent out of its domain, waits up to 30 s for launchd to let go of a runner that is
   still stopping, and then bootstraps it, retried 5 times; the last failure is printed as
@@ -697,9 +718,12 @@ Shims in `bin\`, all finding Bun through `bun.txt` next to them:
 | cmd.exe | `dori.cmd` |
 | Git Bash / MSYS | `dori` (sh, turns off MSYS path conversion) |
 
-The supervisor drives the task with PowerShell: restart stops the task, kills the trees and starts it; stop disables
-the task first. Stopping the task ends only the headless conhost, so every stop (restart, stop, install, remove,
-`uninstall.ps1`) kills the wrapper by its recorded pid before the runner tree, so it can't bring Bun back.
+The supervisor drives the task with PowerShell and `schtasks.exe`, since Windows refuses CIM (the ScheduledTasks
+cmdlets) and `taskkill` to a standard user signed in over ssh: restart stops the runner and starts the task; stop disables
+the task first. Ending the task ends only the headless conhost, so every stop (restart, stop, install, remove,
+`uninstall.ps1`) then ends the recorded wrapper, so it can't bring Bun back, the shell it started and the runner whose
+pid is in `health`. A process that has not ended after 10 s fails the step: an install then replaces nothing and exits 1,
+so an old runner never stays behind an update that reports success.
 `uninstall.ps1` removes the task and the install, and `-Purge` removes the whole runner dir.
 
 On Windows the runner:
@@ -722,7 +746,7 @@ supervisor takes of its own host, judged against `runner-config.json`'s `guard` 
 - `guard.sample {level, reasons, sampledAt, load1, memFreePct, diskFreeGb, swapFreeGb, swapTotalGb, os}` goes out once
   a minute and on every level change (`ok`, `alert`, `critical`); `guard.alert {reasons}` on entering alert or
   critical. The supervisor saves each sample's readings on the runner's row in `runners.sqlite` (`machine`), which
-  `dori status` shows as that machine's CPU load, free memory, disk and swap.
+  `dori status --json` holds as that machine's CPU load, free memory, disk and swap (its text only at alert or critical).
 - Under critical memory the runner kills by itself. It targets only processes whose command line matches a
   `heavyKill` pattern and that belong to a lane on the host (`DORI_LANE_KEY` in their own or an ancestor's
   environment). The runner and its ancestors are never targets. Each gets SIGTERM, then SIGKILL after 5 seconds. The
@@ -784,7 +808,7 @@ a day.
 | browser profiles | `.<id>.bun-chrome` directly in a temp root | removed when untouched for 2 hours |
 | omo sessions | `~/.omo/agent/sessions/<cwd>/*.jsonl` | untouched 14 days: moved with their `-artifacts` dir to `~/.omo/agent/sessions-archive/<cwd>/` |
 | empty artifact dirs | empty `*-artifacts` session dirs, empty dirs under `~/.toodo/runner/evidence` | removed after a day |
-| memory agents | `~/.omo/memory/agents/<slug>-<hash>` | removed when untouched for 30 days |
+| memory agents | `~/.omo/memory/agents/<slug>-<hash>` | removed when the last commit in its `repo` is 30 days old |
 | worktree records | every workspace repo the runner reports | `git worktree prune` |
 | closed lanes' `node_modules` | `<worktree>/node_modules` of each worktree (cwd and recorded worktrees) of a lane the registry records as closed | removed once the lane's last activity (its close, the worktree's `HEAD`, index and `HEAD` log) is 3 days old and nothing in the worktree, its `.git` or its `node_modules` changed for 6 hours; `report` by default |
 | closed lanes' build output | in the same worktrees and their direct subdirectories: `android/build`, `android/<module>/build` and `android/.gradle` (closedAndroidBuild), `.expo` (closedExpo), `ios/Pods` (closedPods), a `target` holding cargo's `CACHEDIR.TAG` (closedCargoTarget) | removed once the lane's last activity is 7 days old (14 for `.expo`; for `target` also its newest file), with the same keeps as `node_modules`, never when git tracks anything in it (`tracked`), and not that day while Gradle, Metro/Expo, Xcode/xcodebuild/Simulator/pod or cargo/rustc/rust-analyzer runs on the host (`skip:toolRunning`); `report` by default |
@@ -795,14 +819,22 @@ a day.
 | bun cache (`bunCache`) | the dir `bun pm cache` prints | `bun pm cache rm` (it empties the cache), at most every 30 days; `report` by default |
 | npm cache (`npmCache`) | `<npm config get cache>/_cacache` | `npm cache verify`; `report` by default |
 | pnpm store (`pnpmStore`) | the dir `pnpm store path` prints | `pnpm store prune`, after the `node_modules` target so it frees what nothing links to any more; `report` by default |
+| repo memories' content (`memoryNotes`) | the memory each repo's lanes share (`memory.agent`, else the name the runner gives its worktrees) | once a week, an omo session takes out the agreements and notes that contradict, repeat or no longer hold (below) |
 
-Age is the newest of mtime, ctime and atime, as systemd-tmpfiles counts it. The sweep never removes: an open lane's
-sandbox dir, cwd, session dir or memory agent; the lead's memory agent; any git checkout (a directory holding `.git`);
+Age is the newest of mtime, ctime and atime, as systemd-tmpfiles counts it. A memory agent's age is its newest commit on
+any branch instead, because git maintenance touches the files of unused ones too. Without a repo or a commit its newest
+file change (mtime or ctime) outside the git dir counts, and one git cannot read is kept (`unreadable`).
+
+The sweep never removes: an open lane's sandbox dir, cwd, session dir or memory agent; the lead's memory agent; a repo's
+memory agent (one named by `memory.agent`, or that of the path of a repo the runner reports); the memory agent of a
+directory a process runs in; any git checkout (a directory holding `.git`);
 `~/.toodo/secrets`, the legacy `~/.dori/secrets` and `~/.secrets`; anything a process holds open or runs in (Linux `/proc`, macOS `lsof`; Windows
 refuses to delete an open file); sockets, FIFOs, symlinks, lock files and other users' files; temp entries of live
 sessions (`tmux-*`, `senpi-*`, `.X11-unix`, `*.sock`, `*.lock` and the rest of `TEMP_EXCLUDES`); and any root
-that is the home dir, above it, or a secret store. When the in-use listing fails, that day's sweep skips the deleting
-targets and reports `inUse=failed`.
+that is the home dir, above it, or a secret store. A process or an open lane that runs in the home dir or above it (`/`)
+keeps only that directory itself, not what is below it. The same holds for a process that runs in a system temp dir
+(`/tmp`, `$TMPDIR`, `/var/tmp`, `%TEMP%`) or above it; an open lane that runs in one keeps everything below it. When the
+in-use listing fails, that day's sweep skips the deleting targets and reports `inUse=failed`.
 
 The closed lanes' `node_modules` target only looks at worktrees of lanes the registry records as closed; a worktree the
 registry does not know (a lane being opened may not be registered yet) is never touched. It also keeps a worktree that
@@ -830,27 +862,53 @@ count with their size, bun's cache with its whole size, npm's and pnpm's with 0 
 once they run). When a tool target runs its command, the report records the time under `lastRuns.<target>`; the next
 sweep reads it from `cleanup.json`, and `bunCache` is skipped (`notDue`) until 30 days after its last run.
 
+`memoryNotes` (`src/runner/cleanup-memory.ts`) keeps what the lanes' memories say in order; the memory itself always stays.
+A memory is due when its last upkeep is a week old and something was committed to it since, so an unused one costs nothing.
+The runner then starts one `omo -p` session on the machine's default model, with only the read, search and memory tools
+and a copy of the repo's newest fetched branch (`origin/dev`, `main` or `master`) to check the memory against. The session
+gets every note except those changed in the last 3 days. Its rules:
+
+- Agreements: of two that contradict, the one the code or `AGENTS.md` supports stays, else the newer; repeats, rules for
+  one worker, task or lane, and rules about things the code no longer has go. omo lets only a person remove a rule they
+  wrote or one with a broken count (`/agreements drop <id>`), so the session names those in its summary instead.
+- Notes: wrong lines are corrected; a note goes only when all of it is outdated, repeated or an interim record of finished
+  work. When unsure, it stays.
+
+Every change goes through omo's memory tool: it takes the lock other sessions write under, is refused when another session
+changed the note after it was read, and is one commit whose subject starts with `Memory upkeep: ` and says why. To undo
+one, `git revert <commit>` in `~/.omo/memory/agents/<name>/repo`; `git log --grep '^Memory upkeep: '` lists them. The
+lead's memory is never a candidate. `cleanup.json` keeps each memory's last upkeep under `memoryNotes.<name>`: `at`,
+`head`, `commits`, `model`, `tokens` (what the session used) and `summary` (what it changed, and the rules only a person
+can remove). A failed session is an error in the report: one that never answered runs again with the
+next day's sweep, one cut short (30 minutes at most) after its week.
+
+New clutter is kept out at its source by the `dori-lane` omo profile, which every runner adds to `~/.omo/omo.jsonc` when it
+starts (`src/runner/omo-profile.ts`) and every lane runs under (`OMO_PROFILE`, unless the host already sets one): it turns
+omo's fact extraction off, which read the instructions lanes give their workers as the owner's words and turned them into
+agreements. What a lane saves itself with the memory tool, and omo's reflection, stay on. The lead does not run under it.
+
 Each target runs in one of three modes: `on` removes (sessions are moved), `report` only counts what it would remove
 and changes nothing (a dry run; `git worktree prune --dry-run --verbose` for the worktree records), `off` skips it.
 Every target defaults to `on` except `closedNodeModules`, the build-output targets, `metroCache` and the developer-cache targets, which start at `report`; a target added later starts at
-`report` until its reports have been read. The runner's
+`report` until its reports have been read, unless a report cannot show what it would do (`memoryNotes`: it only counts the
+memories that are due). The runner's
 environment sets them, read at each sweep (on a macOS worker, in the agent plist's `EnvironmentVariables`, which a
 reinstall or upgrade keeps):
 
 | Variable | Effect |
 |---|---|
 | `DORI_CLEANUP_DRY_RUN=1` | every target that is not `off` runs in `report` (empty, `0`, `false`, `no` and `off` leave it unset) |
-| `DORI_CLEANUP_TARGETS=temp=off,memoryAgents=report` | `<target>=<on\|report\|off>` entries, split by commas or spaces; targets `sandbox`, `omoTmp`, `bunChrome`, `temp`, `varTmp`, `sessionsArchived`, `emptyArtifactDirs`, `memoryAgents`, `worktreePrune`, `closedNodeModules`, `closedAndroidBuild`, `closedExpo`, `closedPods`, `closedCargoTarget`, `metroCache`, `xcodeDerivedData`, `xcodeDeviceSupport`, `simulatorsUnavailable`, `bunCache`, `npmCache`, `pnpmStore` |
+| `DORI_CLEANUP_TARGETS=temp=off,memoryAgents=report` | `<target>=<on\|report\|off>` entries, split by commas or spaces; targets `sandbox`, `omoTmp`, `bunChrome`, `temp`, `varTmp`, `sessionsArchived`, `emptyArtifactDirs`, `memoryAgents`, `worktreePrune`, `closedNodeModules`, `closedAndroidBuild`, `closedExpo`, `closedPods`, `closedCargoTarget`, `metroCache`, `xcodeDerivedData`, `xcodeDeviceSupport`, `simulatorsUnavailable`, `bunCache`, `npmCache`, `pnpmStore`, `memoryNotes` |
 
 An entry that is not understood is ignored and logged as a `RUNNER_CLEANUP_ERROR`.
 
 Each sweep logs one line and rewrites the status file with the full report:
 
 ```text
-RUNNER_CLEANUP at=<iso> [dryRun=1] sandbox=<n> omoTmp=<n> bunChrome=<n> temp=<n> varTmp=<n> sessionsArchived=<n> emptyArtifactDirs=<n> memoryAgents=<n> closedNodeModules=<n> closedAndroidBuild=<n> closedExpo=<n> closedPods=<n> closedCargoTarget=<n> metroCache=<n> worktreePrune=<ok>/<repos> freedBytes=<n> [wouldFreeBytes=<n>] kept=<n> inUse=ok errors=<n> [skipped=<target>.<reason>:<n>,...] ms=<n>
+RUNNER_CLEANUP at=<iso> [dryRun=1] sandbox=<n> omoTmp=<n> bunChrome=<n> temp=<n> varTmp=<n> sessionsArchived=<n> emptyArtifactDirs=<n> memoryAgents=<n> closedNodeModules=<n> closedAndroidBuild=<n> closedExpo=<n> closedPods=<n> closedCargoTarget=<n> metroCache=<n> memoryNotes=<n> worktreePrune=<ok>/<repos> freedBytes=<n> [wouldFreeBytes=<n>] kept=<n> inUse=ok errors=<n> [skipped=<target>.<reason>:<n>,...] ms=<n>
 ```
 
-A target's value is the number removed in `on`, `report:<candidates>/<bytes>B` in `report` (`worktreePrune=report:<records>`),
+A target's value is the number removed in `on` (`memoryNotes`: the changes committed), `report:<candidates>/<bytes>B` in `report` (`worktreePrune=report:<records>`),
 `off`, `skip:inUseFailed` when the in-use listing failed, (closed-lane targets) `skip:noRegistry` / `skip:registryFailed`,
 (build output and Metro) `skip:procsFailed` when the process listing (Linux `/proc/*/cmdline`, macOS `ps`; none on Windows)
 failed and `skip:toolRunning` when a process of the target's tool runs, or (developer caches) `skip:platform` / `skip:busy` /
@@ -858,7 +916,7 @@ failed and `skip:toolRunning` when a process of the target's tool runs, or (deve
 counts the entries left and why: `shielded` (an open lane's, in use, or a secret store), `checkout`, `lock`, `otherUser`,
 `excluded` (a live-session temp name), `archived` (already in the archive), `unsafeRoot`, `recent` (a closed lane's worktree
 active within 3 days or changed within 6 hours, build output within its age, or an Xcode folder changed within its age),
-`reopened` (the lane is open again) and `tracked` (build output git tracks). In `cleanup.json` each
+`reopened` (the lane is open again), `tracked` (build output git tracks) and `unreadable` (a memory agent git cannot read). In `cleanup.json` each
 target carries `mode`, `removed`, `bytes`, `candidates`, `candidateBytes`, `kept`, `errors`, `skipped` and, when it did
 not run, `skip`; the report has `dryRun` and `worktreePrune.{mode,ok,failed,candidates}`. Bytes of a removed browser
 profile or memory agent are its files' total size.
@@ -922,10 +980,8 @@ must handle its absence. On disk, new hub columns are added with `ALTER TABLE` a
 
 The current protocol is 16, so a supervisor accepts runners at 16 and 15 (`checkProto`). Any other runner is refused at
 hello with `RUNNER_PROTO_MISMATCH`: one at 14 or below as too old (`dori runner update` upgrades it), one at 17 or
-above as newer than the supervisor. Protocol 16 adds `rpcOnly` to `lane.send`: the text goes over omo's thread RPC or
-not at all, never typed into the pane (a working lane's freshness nudge). A protocol 15 runner would drop the field and
-type the text, so the supervisor never sends it one (`RUNNER_OUTDATED` from the call, see `NUDGE_RPC_PROTO`) and its
-working lanes get no nudge until it is upgraded. Protocol 15 added the `reply` report kind and the optional `replyTo` and `token` of
+above as newer than the supervisor. Protocol 16 added `rpcOnly` to `lane.send` for the removed freshness
+nudge: the supervisor no longer sends it, and a runner still accepts and ignores it. Protocol 15 added the `reply` report kind and the optional `replyTo` and `token` of
 `lane.report` (a lane's linked answer to an owner question), the hello's optional `features`, and `conversation` on
 `lane.start` and `lane.recover`. A runner announces `lane-answer-v1` in `features`; the supervisor reads it from the live
 connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its
@@ -949,20 +1005,72 @@ after a record that may change it, never from the screen, and
 `lane-conversation-thinking-time-v1` when it accepts `thinkingTime` and then gives each assistant message that thought
 a `thinking` entry before its text and tool calls with how long its thinking blocks took (`ms`, their summed
 `endedAt - startedAt`), and a streaming read, while the omo session thinks now (between the `thinking_start` and
-`thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`); what it thought never leaves
-the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus`,
-`toolProgress`, and `sessionStatus` on a streaming one, and the hub strips each field for a live connection that did not announce its
-feature, as an older runner's schema refuses it. A runner announces `lane-conversation-older-v1` when it accepts
+`thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`), and
+`lane-conversation-thinking-text-v1` when it accepts `thinkingText` and then gives a read that also asked
+`thinkingTime` what the assistant thought: the `text` of each `thinking` entry, its thinking blocks' text joined up to
+`LANE_CONVERSATION_TEXT_MAX` characters (`truncated` when cut), and a live watched read what the message being worked
+on has thought so far (`thinkingText`); a model that gives no text has none. The supervisor asks `toolTitle`,
+`entryTime`, `thinkingTime`, and `thinkingText` on every read and `toolStatus`, `toolProgress`, `sessionStatus`, and
+`liveThought` on a streaming one, and the hub strips each field for a live connection that did not announce its feature,
+as an older runner's schema refuses it. A runner announces `lane-conversation-older-v1` when it accepts
 `olderPages` and then gives a window the byte offset in the session's JSONL file where its oldest message starts while
 older entries exist there (`older`), and accepts `before` (never with `after`) and then answers at once, from that file
 alone, the page of entries before that offset with the next page's `older`; such a runner also answers a session too
 long for omo's live read (`message_too_large`) from the file. The supervisor asks `olderPages` of such a connection on
 every read and refuses to send `before` to any other, as an older runner would answer the newest window instead.
+While a runner watches the session, a window is what the session's rows say ended since the subscription
+(`message_end`, and `tool_execution_end` for the result of a call whose parallel calls still run), joined to the
+session file's lines before it by each message's own time and call ids, so an entry shows before omo wrote it and keeps
+its id once it did. The runner reads only the lines the file gained since the last read, and asks omo for the session's
+history (`get_messages`) only while the file gives no window. A runner announces `lane-tool-output-v1` when it accepts
+`outputOnDemand` and then leaves the outputs of finished tool calls out of the entries, which say instead whether there
+is one (`result`: `text` or `empty`), whether it is an error (`failed`), and where in the file the call's message starts
+(`line`), and gives the to-do list the outputs show apart (`todos`); such a runner answers
+`q.lane.tool-output {key, entry, line}` with one call's output (`output`, `null` while it has none, `truncated` when
+cut), a closed lane's and an older page's too, or refuses with `RUNNER_LANE_TOOL_OUTPUT_NOT_FOUND`. The supervisor asks
+`outputOnDemand` when the app did, of such a connection only, and refuses the query to any other, whose entries hold
+the outputs. A runner announces `lane-conversation-fork-v1` when it accepts `forkSource` and then says of a closed
+lane's newest window which session a new lane can fork there and the tokens of context it ended with (`fork`:
+`session`, `tokens` where its file says), and nothing for a session in `sessions-archive`, where omo finds none. The
+supervisor asks before it continues a closed lane for the owner (`scripts/src/lane-continue.ts`). A runner announces
+`lane-sessions-v1` when it answers `q.lane.sessions {key}` with the omo sessions the lane had open and since when
+(`sessions`: `session`, `at`, oldest first, `session` empty once the lane ended), as the bridge extension in the lane's
+own omo process listed them (`scripts/src/lane-sessions.ts`), and accepts `session` on `q.lane.conversation`, one of
+those, to read its file. The supervisor records a closed lane from them (`scripts/src/session-record.ts`) and sends
+neither to any other connection; such a lane, or one without a list, is recorded from its newest session alone.
+A runner announces `lane-conversation-session-v1` when it accepts `sessionId` and then names the omo session the answer
+was read from (`session`). It is the one the lane has open now, also after its terminal switched sessions, and the app
+starts over with the new session's entries when it changes. The supervisor asks on every read of such a connection only.
+A runner announces `lane-conversation-all-sessions-v1` when it accepts `allSessions` and then leads the older pages on
+through every session the lane had open, by the list of `q.lane.sessions`. An answer holds entries of one stretch of
+that list, and of them only what the session gained while the lane had it open; it names the stretch (`visit`, from 0)
+and the one `older` lies in (`olderVisit`), which the supervisor sends back as `visit` with `before`. The first stretch
+reaches back to its session's start, and a lane without a list answers as without `allSessions`. Such a runner also
+takes `session` on `q.lane.tool-output`, for a call of an earlier session. The supervisor asks when the app did, of such
+a connection only. A closed lane's newest session is the last one on its list that omo saved; only a lane without a list
+is read from the newest session file of its folder.
+The query `q.lane.outputs {key, path}` grows the same way: a runner announces `lane-outputs-v1` when it lists the files
+of lane `key`'s output folder and reads them one at a time. Unlike `q.lane.files` it needs no record of the lane, so it
+answers for a closed lane whose folder was kept, and a file that is too large (256 KB) or unsafe holds up no other. Files
+and folders whose name starts with a dot are neither listed nor read. The supervisor attaches a closed lane's result
+files through it (`scripts/src/session-record-files.ts`).
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or
 is no folder path (`RUNNER_LANE_DIR_INVALID`). The supervisor refuses to send it to a live connection that did not
 announce it (`RUNNER_UNAVAILABLE outdated`), and the listing is then `unsupported`.
+The query `q.lane.commands {key}` grows the same way: a runner announces `lane-commands-v1` when it lists the commands
+lane `key`'s omo offers now (`commands`: `name`, `description`) for the web app's `/` menu, as the bridge extension in
+the lane's own omo process gives them (`scripts/src/lane-commands.ts`), refusing with `RUNNER_LANE_NO_BRIDGE` for a lane
+whose agent has no such bridge. The same feature lets `lane.send` take `command`: a text that names one of the commands
+runs as it, and the result's `command` says what became of it (`outcome`: `started`, `ran`, `terminal`, `busy` or
+`running`; `output`); any other text is sent as a message. omo runs none of its own commands for an extension, so the
+bridge does what `/compact`, `/model`, `/thinking` and `/rename` do through omo's extension API and lists them first; a
+`name` with a space (`model <provider>/<id>`) is a choice to offer after its command. `/compact` would end the turn under
+way, so it runs only while the agent rests and is `busy` otherwise. The others of omo's own commands are `terminal`. A
+command that takes longer than a send waits is `running`, and the query `q.lane.command-run {key, messageId}`, sent only
+after that answer, tells what became of it (`run`) without running it again; the app asks by sending its text again. The supervisor sets it for the owner's own texts, drops it for a live connection that
+did not announce the feature, and refuses to send that connection the query (the list is then `unsupported`).
 The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the
 supervisor refuses to send it to a live connection that did not (`RUNNER_UNAVAILABLE outdated` from the call), since an
 older runner would refuse it `RUNNER_CMD_REJECTED unknown-type`; the owner's answer from the web app is then
@@ -1058,25 +1166,50 @@ The urgent runner events are `LANE_RUNNER_LOST`, `LANE_ORPHAN`, `RUNNER_LAUNCH_F
 
 ## Command durability
 
-The runner commits a command's intent before the effect and its result after it. A runner that stops between the two
-never runs the command again on restart. It settles it from what hc shows:
+The runner commits a command's intent before the effect and its result after it. For `lane.start`, `lane.recover`
+and replayable `lane.send` it keeps the frame with the intent until the result is recorded. Before typing the
+launch line it saves the new lane record with a `launching` marker and any previous generation.
+Before hello, a restarted runner keeps a running
+agent, or closes an empty terminal and rolls back only once it is gone. If hc cannot confirm absence the record
+stays. An unowned empty terminal named for a pending launch is also closed.
 
-- **`lane.start`:** a pane whose process carries `DORI_LANE_KEY=<key>` makes it `verified`, with the `lane.start`
-  result naming that pane and tab and an `unconfirmed` startup, so the launch still waiting on it records the lane. No
-  such pane makes it `failed`, and hc not answering leaves it `ambiguous`. The supervisor takes a `verified`
+- **`lane.start`:** a pane attributed to the lane makes it `verified`, with the `lane.start` result naming that
+  pane and tab and an `unconfirmed` startup. The runner republishes `lane.started` from its record before the result.
+  Unknown observation or an absent lane still recorded is `ambiguous`. Proven absence without a record retries
+  the stored frame if eligible, otherwise it is `failed`. The supervisor takes a `verified`
   `lane.start` whose result it cannot read (an older runner sent none) as ambiguous, never failed: the launch keeps
   the lane reserved for the runner's answer instead of forgetting an agent that runs.
+- **`lane.recover`:** retry if eligible, otherwise `ambiguous`. Recovery leaves a live or starting lane alone.
+- **`lane.send`:** retry only RPC text, once the activity pass resolves the lane's session and the lane still
+  requires RPC. The omo key hashes the lane key and message id (the operation id with its `op:` prefix but
+  without the attempt number, or the whole command id for other sends). A retry uses the same key even if omo
+  already took the text. Typed sends stay `ambiguous`. A send with an `answer` is retried once the sampled session
+  shows an open call asking exactly its questions, which proves the first try did not get in. With no such call for
+  30 seconds, the time the new watch gets to read omo's open calls, the call counts as closed. The answer is then
+  `ambiguous`: it may have closed the call as a comment or through keys on screen, neither deduplicated against
+  steered text. A dismissal (`cancelled`) is retried even then, as its only text goes under the omo key.
+- **`job.run`:** never retried by the runner. It records the command's process as it starts, answers `ambiguous` once
+  that process is gone, and `failed` if it still runs past its timeout (a command can outlive its runner on macOS). A
+  command that fails while the runner stops is left at intent, since the stop may have killed it. The supervisor runs
+  a scheduled job with `--rerun-interrupted on` once more on that `ambiguous`, under a new `cmdId`.
 - **Other commands:** they are `ambiguous`.
 
-Each outcome goes out as `cmd.result` (`RUNNER_CMD_RECOVERED` in the runner's log).
+Retries require a stored frame less than ten minutes from the original intent, so repeated crashes cannot loop
+forever. They run in the background under the original `cmdId` and `cmdSeq`, with normal policy and epoch checks.
+`cmd.status` reports `intent` until the dispatcher finishes. Each outcome goes out as `cmd.result`.
 
 A command whose `cmdId` already has a final record is not checked or run again: the runner answers it once more with
 that record's `cmd.result` (state, detail and stored `result`, with the record's `cmdSeq`) and logs
 `RUNNER_CMD_REPLAYED`, so a supervisor that resends an operation gets its answer. A `cmdId` still at `intent` (its
 effect is running, or a restart will settle it as above) is left alone.
 
-After its own restart the supervisor reads an attempted command back with `cmd.status`. A runner with no record of
-it (`unknown`, for example after its state was lost) is not sent the same command again. The supervisor asks
+For lane messages a timeout or a relay loss after sending leaves the operation `attempted` and the message queued.
+After two minutes the supervisor resends the same `cmdId` within the command retention window. A missing record
+then runs the command, a pending one waits for the original result, and only a definite refusal permits a new
+attempt. A runner's own `unconfirmed` or `ambiguous` verdict is not a missing reply.
+
+For launches after its own restart the supervisor reads an attempted command back with `cmd.status`. A runner
+with no record of it (`unknown`, for example after its state was lost) is not sent the same command again. It asks
 `lane.observe` instead:
 
 - the lane present makes the command `verified`;
@@ -1121,12 +1254,13 @@ for the bundle). In a lane that CLI takes only `report`, `claim-done` and `heavy
 other command exits 2 with `DORI_CLI_UNSUPPORTED_ON_RUNNER <cmd>`. A report goes over `~/.toodo/runner/sock/lane.d/lane`
 with the lane's token. The socket has a directory of its own so the Linux lane sandbox can bind the directory rather
 than the socket file: a restarted runner binds a new socket at the same path, and a lane started before the restart
-reaches it. The runner refuses a token that is not that key's own (`RUNNER_LANE_AUTH_FAILED`) and puts an
-accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.toodo/heavy/slot.N`, the same slots
+reaches it. A call the runner did not answer is sent again for up to 10 minutes, a report under the same `requestId`, so
+the outbox stores it once; a `secret-run` that may have run is not. The runner refuses a token that is not that key's
+own (`RUNNER_LANE_AUTH_FAILED`) and puts an accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.toodo/heavy/slot.N`, the same slots
 the supervisor's scheduled heavy jobs use, so there's one heavy count per machine.
 
 **Secrets.** The lane socket also takes `secret`: `{"kind": "secret", "key": "<key>", "token": "<token>"}`,
-sent by the lane's `dori secret env` (the launch line's, which exports only the `LAUNCH_ENV_SECRETS` values, `GH_TOKEN` and `GITHUB_TOKEN`; any other call prints only the names). It carries no names and means every store value; the token is checked
+sent by the lane's `dori secret env` (the launch line's, which exports no stored value; any other call prints only the names). It carries no names and means every store value; the token is checked
 first. A grant replies `{"ok": true, "values": {"NPM_TOKEN": "...", ...}}`;
 a refusal replies `{"ok": false, "code": "RUNNER_SECRET_DENIED", "detail": "..."}` (or `RUNNER_SECRET_FAILED`). The
 local runner answers from its own store. A remote runner asks the supervisor over the link (below). The lane reply is never journaled,
@@ -1160,17 +1294,24 @@ command's output. Past 1 MiB the file moves to `secret-audit.jsonl.1`, replacing
 
 ### Toodo reads over the link
 
-Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query> | guidelines` (lane socket
-verb `toodo {key, token, op, id?, query?}`). Toodo's token lives only on the supervisor host, so the local runner
-reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, query?}`; the supervisor checks the link
+Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query> | context [<id>] | document <id> [<offset>]`
+(lane socket verb `toodo {key, token, op, id?, query?, offset?}`). Toodo's token lives only on the supervisor host, so the local runner
+reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, query?, offset?}`; the supervisor checks the link
 and lane ownership (not `allowUnsandboxed`: no secret is handed out) and answers `toodo.read.result`, shaped like
-`secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get`, `search` and
-`guidelines` exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `list_task_relations`,
-`list_guidelines`), so no lane request can reach a Toodo write. The scope is the lane's recorded task (its registry
-`task`, else `parentTask`): that task, the tasks it depends on or is related to, the tasks of its workspace and that workspace's
-guidelines. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
+`secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get`, `search`,
+`context` and `document` exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `search_tasks`,
+`list_task_relations`, `get_task_context`, `get_task_document`), so no lane
+request can reach a Toodo write; the supervisor answers any other `op` with `TOODO_LANE_BAD_REQUEST`. The scope is the
+lane's recorded task (its registry `task`, else `parentTask`): that task, the tasks it depends on or is related to and
+the tasks of its workspace, and the documents of all these. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
 The text goes through `redactSecrets` and is cut at 256 KiB. A runner whose supervisor is below protocol 10 answers
 `RUNNER_SECRET_OUTDATED`.
+
+`context` and `document`, and `offset` with them, came later: a runner that has them announces `toodo-context-v1` in its
+`hello`, and a supervisor that takes them answers `hello.ok` with `toodoContext: true`. To any other supervisor the
+runner does not send them, since it would refuse the unknown field and close the link: the lane gets
+`RUNNER_SECRET_OUTDATED`, which names `dori toodo get` as the read that works. A lane CLI newer than its running runner
+says `RUNNER_OUTDATED` with the same advice.
 
 **Ownership.** The supervisor takes a lane event only from the runner that `Lane.runner` names, over that runner's
 authenticated connection. Anything else (another runner's lane, a lane no runner owns, a key the registry does not
@@ -1205,7 +1346,7 @@ The lanes keep running. A step that fails is reported, and the later steps still
 
 ## Lanes on other machines
 
-- **Other machine**: `dori launch --machine <label-or-id>` (or `dori adopt --machine`) puts a lane on a machine with an enrolled runner; launch writes its brief to that machine's temp directory through the pane's shell (POSIX or PowerShell; `cmd.exe` is refused), keeps the remote directory as `remoteCwd`, and runs `command` Done signals locally in `leadCwd`. A remote lane reports through its machine's runner with `~/.toodo/runner/bin/dori report`, so its done claim (`LANE_DONE_CLAIMED`, the same 5-minute window and live re-check), blocker and question (`LANE_REPORT`) arrive as for a local lane. You can still check its signals and `dori close` it yourself.
+- **Other machine**: `dori launch --machine <label-or-id>` (or `dori adopt --machine`) puts a lane on a machine with an enrolled runner; launch writes its brief to that machine's temp directory through the pane's shell (POSIX or PowerShell; `cmd.exe` is refused), keeps the remote directory as `remoteCwd`, and runs `command` Done signals locally in `leadCwd`. A remote lane reports through its machine's runner with `~/.toodo/runner/bin/dori report`, so its done claim (`LANE_DONE_CLAIMED`, the same 5-minute window and live re-check), blocker and question (`LANE_REPORT`) arrive as for a local lane. The supervisor closes it as for a local lane; you cancel it only on the owner's word with `dori close <key> --cancelled --reason TEXT`.
 Remote worktree checks are explicitly skipped, not run locally.
 - **Windows runner**: `dori runner install` also works on Windows 10 1809+/Server 2019+ x64 over OpenSSH. It's a logon task, so the worker needs a logged-on user (auto-logon if it's always on). Windows has no lane sandbox: lanes there run unsandboxed by design, each launch says `SANDBOX_SKIPPED` (with a sandbox notice), and `dori doctor` and `dori status` show it. Lanes there report with `%USERPROFILE%\.toodo\runner\bin\dori.ps1` from PowerShell (`dori.cmd` in cmd.exe, `bin/dori` in Git Bash). `cmd.exe` panes can't host lanes, PowerShell 5.1 refuses argv with double quotes, stop is a hard kill, and ARM64, WSL and UNC paths aren't supported. A Windows machine without a runner isn't guarded.
 Lanes there run in hc terminals under Windows PowerShell; the runner installs hc (x64) and starts its core itself. See `references/runner-protocol.md`.

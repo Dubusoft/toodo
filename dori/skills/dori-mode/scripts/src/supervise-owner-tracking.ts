@@ -19,8 +19,8 @@ export type SupervisorHooks = {
 };
 
 /** A failed owner announcement is retried this often, at most OUTBOX_ATTEMPTS times. */
-export const OUTBOX_RETRY_MS = 60_000;
-export const OUTBOX_ATTEMPTS = 60;
+const OUTBOX_RETRY_MS = 60_000;
+const OUTBOX_ATTEMPTS = 60;
 
 export class AnnouncementOutbox {
   private pending: Promise<void> = Promise.resolve();

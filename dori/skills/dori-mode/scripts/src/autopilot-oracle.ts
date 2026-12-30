@@ -16,10 +16,10 @@ import type { ToodoTask } from "./autopilot.ts";
  * does not count.
  */
 
-export const ORACLE_FIELDS = ["implementation", "inputs", "comparison"] as const;
-export type OracleField = (typeof ORACLE_FIELDS)[number];
+const ORACLE_FIELDS = ["implementation", "inputs", "comparison"] as const;
+type OracleField = (typeof ORACLE_FIELDS)[number];
 
-export type OracleCheck = { readonly applies: boolean; readonly reason: string; readonly missing: readonly OracleField[] };
+type OracleCheck = { readonly applies: boolean; readonly reason: string; readonly missing: readonly OracleField[] };
 
 /** Wording that asks to regenerate or reproduce an existing output, or to work on production data. */
 const ORACLE_ASK = /재생성|다시 생성|다시 만들|산출물[^\n]{0,20}재현|결과(?:물)?(?:을|를)? 재현|재현[^\n]{0,10}(?:산출물|결과물|출력)|운영 데이터|운영 DB|실데이터|실제 데이터|production data|prod data|live data|regenerat\w*|reproduce (?:the |an |existing )?(?:output|result|artifact)s?/i;

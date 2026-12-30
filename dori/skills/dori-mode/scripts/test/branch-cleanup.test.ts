@@ -1,3 +1,4 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,10 +11,11 @@ import { run as realRun, type Runner } from "../src/run.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { laneOps, type LaneOps } from "../src/lane-ops.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { laneGitEffect } from "../src/runner/lane-git.ts";
 import type { AnySupervisorControl, SupervisorCommandBodies } from "../src/runner/protocol.ts";
 import { answerQuery } from "../src/runner/queries.ts";
-import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
+import { fakePull, depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 
@@ -27,8 +29,7 @@ let world: World;
 let repo: string;
 let wt: string;
 let mergedHead: string;
-/** What `gh pr list --state merged --head <branch>` answers: the PRs merged from a worktree's branch. */
-let mergedFromBranch: object[];
+let mergedFromBranch: ReturnType<typeof fakePull>[];
 
 const git = async (...args: string[]): Promise<string> => {
   const r = await realRun(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
@@ -47,34 +48,28 @@ const localTip = async (): Promise<string | undefined> => {
 };
 const remoteTip = async (): Promise<string> => (await git("-C", repo, "ls-remote", "origin", "refs/heads/feat-x")).split(/\s+/)[0] ?? "";
 
-/** git runs for real; gh answers that acme/app#7 merged feat-x at `mergedHead` into main; hc is faked. */
 const runner = (): Runner => {
   const fake = depsFor(world, fakeClock(T0), state.dir).run;
   return async (argv, opts) => {
     if (argv[0] === "git" || argv[0] === "bash") { world.calls.push([...argv]); return realRun(argv, opts); }
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "list") {
-      world.calls.push([...argv]);
-      return { code: 0, err: "", out: JSON.stringify(mergedFromBranch) };
-    }
-    if (argv[0] === "gh" && argv[1] === "pr") {
-      world.calls.push([...argv]);
-      return { code: 0, err: "", out: JSON.stringify({ state: "MERGED", mergeCommit: { oid: "f".repeat(40) }, headRefName: "feat-x", headRefOid: mergedHead, baseRefName: "main", isCrossRepository: false }) };
-    }
     return fake(argv, opts);
   };
 };
 /**
  * The lane facade over the runner's own code on this host: `q.lane.inspect`/`q.stat` answered by runner/queries.ts and
  * `lane.git` by runner/lane-git.ts, both running `run`, so git facts and cleanup are real; every other operation is
- * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`.
+ * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`. The runner directory is the test state's own.
  */
 const runnerGitOps = (run: Runner, base: LaneOps, w: World): LaneOps => {
+  const home = state.dir;
+  const runnerDir = defaultRunnerDir(home);
+  mkdirSync(runnerDir, { recursive: true });
   const call: RunnerCall = {
     query: async (_label, type, body) =>
-      (await answerQuery({ run, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
+      (await answerQuery({ run, home, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
     call: async (_label, type, body, opts) => {
       if (type !== "lane.git") throw new Error(`unexpected runner command ${type}`);
-      const r = await laneGitEffect(run, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
+      const r = await laneGitEffect({ run, dir: join(runnerDir, RUNNER_PATHS.git) }, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
       return { cmdId: opts?.cmdId ?? "-", state: "verified", detail: r.detail, result: r.result } as never;
     },
     connected: () => true,
@@ -85,13 +80,21 @@ const runnerGitOps = (run: Runner, base: LaneOps, w: World): LaneOps => {
     git: async (lane, op, opts) => { w.ops.push({ op: "git", key: lane.key, args: { ...op, ...(opts ? { opts } : {}) } }); return real.git(lane, op, opts); },
   };
 };
-/** Lane git (facts, worktree removal, branch deletes) runs through runnerGitOps over `run`; gh and the World fakes stay as they are. */
 const deps = (patch: Parameters<typeof depsFor>[3] = {}, run: Runner = runner()) => {
   const base = depsFor(world, fakeClock(T0), state.dir, { leadCwd: repo, worktreeRoot: state.dir, ...patch });
-  return { ...base, run, exists: undefined, ops: runnerGitOps(run, base.ops, world) };
+  const github = fakeGitHubApi({
+    pull: async (_repo, number) => ({ ok: true, value: fakePull({ number, state: "MERGED", mergeCommit: { oid: "f".repeat(40) },
+      headRefName: "feat-x", headRefOid: mergedHead, baseRefName: "main" }) }),
+    pullsByHead: async (repo, head, state, opts) => {
+      world.githubReads.push(`${repo} ${head} ${state} ${opts?.base}`);
+      return { ok: true, value: mergedFromBranch };
+    },
+  });
+  return { ...base, github, run, exists: undefined, ops: runnerGitOps(run, base.ops, world) };
 };
 const lane = (): Lane => ({ key: "demo-lane", title: "demo", thread: "none", pane: "w:p1", brief: "/b.md", done: "merged acme/app#7", cwd: wt, worktrees: [wt], openedAt: new Date(T0).toISOString() });
-const updateRefs = () => world.calls.filter((c) => c.includes("update-ref"));
+/** The local branch deletes; a remote delete also drops its remote-tracking ref, which is not one. */
+const updateRefs = () => world.calls.filter((c) => c.includes("update-ref") && c.includes("refs/heads/feat-x"));
 /** The close's cleanup lines, read from the registry receipt (the CLOSED line no longer carries it). */
 const receipt = async (key = "demo-lane"): Promise<string[]> => ((await deps().registry.read(key))?.receipt as { cleanup: string[] }).cleanup;
 /** The close (it queues the worktree and the branch), then one watcher pass (it removes and deletes): a lane's two cleanup stages. */
@@ -175,7 +178,7 @@ test("a queued worktree that is dirty or holds a commit no remote has stays, and
 });
 
 /** One watcher pass that skips the archive (the supervisor's passes between two archive walks). */
-const quickPass = (pending: ReturnType<typeof newPendingCleanup>) => watchTick(deps(), undefined, false, () => true, pending);
+const quickPass = (pending: ReturnType<typeof newPendingCleanup>) => watchTick(deps(), undefined, false, async () => true, pending);
 
 test("a lane closed between passes has its queued worktree and branch cleaned by the next pass that skips the archive", async () => {
   const pending = newPendingCleanup();
@@ -201,7 +204,7 @@ test("queued cleanup still to do survives a supervisor restart: its first archiv
   // Restart: the watcher's memory is gone; the queue in the receipt is not.
   const after = newPendingCleanup();
   expect(await quickPass(after)).toEqual([]);
-  expect(await watchTick(deps(), undefined, true, () => true, after)).toEqual([]);
+  expect(await watchTick(deps(), undefined, true, async () => true, after)).toEqual([]);
   expect([...after.keys]).toEqual(["demo-lane"]);
   expect(existsSync(wt)).toBe(true);
   rmSync(join(wt, "scratch"));
@@ -313,7 +316,7 @@ test("a sweep interrupted after the worktree went still deletes the branch on th
   expect((await closeLane(deps(), lane(), "manual")).closed).toBe(true);
   const live = runner();
   const crashing: Runner = async (argv, opts) => {
-    if (argv.includes("ls-remote")) throw new Error("killed");
+    if (argv.includes("rev-parse") && argv.at(-1) === "refs/heads/feat-x") throw new Error("killed");
     return live(argv, opts);
   };
   expect(await watchTick(deps({}, crashing))).toEqual(["LANE_WATCH_WARN demo-lane LANE_OP_FAILED runner=local killed"]);
@@ -335,7 +338,7 @@ test("a queued worktree removed by hand before the sweep still has its branch de
 
 /** A lane launched in its worktree (cwd), named apart from its branch, whose Done line names no PR (the usual launch). */
 const branchLane = (): Lane => ({ ...lane(), key: "plain-lane", done: 'command ["bash","-c","echo OK"] stdout~"OK"', worktrees: undefined });
-const mergedPr = (sha: string) => ({ number: 9, headRefName: "feat-x", headRefOid: sha, baseRefName: "dev", isCrossRepository: false });
+const mergedPr = (sha: string) => fakePull({ state: "MERGED", number: 9, headRefName: "feat-x", headRefOid: sha, baseRefName: "dev", isCrossRepository: false });
 
 test("a lane whose worktree branch has a PR merged into dev loses its worktree, local and remote branch with no merged Done signal", async () => {
   mergedFromBranch = [mergedPr(mergedHead)];
@@ -356,7 +359,8 @@ test("a lane whose worktree branch has a PR merged into dev loses its worktree, 
     `WORKTREE_CLEANED plain-lane ${wt}`,
     `BRANCH_CLEANED plain-lane remote branch origin/feat-x deleted (acme/app#9 merged head ${mergedHead.slice(0, 10)}); branch feat-x deleted (acme/app#9 merged head ${mergedHead.slice(0, 10)})`,
   ]);
-  expect(world.calls.find((c) => c[0] === "gh" && c[2] === "list")).toEqual(["gh", "pr", "list", "--repo", "acme/app", "--state", "merged", "--base", "dev", "--head", "feat-x", "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository", "--limit", "20"]);
+  expect(world.githubReads).toEqual(["acme/app feat-x closed dev"]);
+  expect(world.calls.some(([cmd]) => cmd === "gh")).toBe(false);
 });
 
 test("a lane whose worktree branch has no merged PR keeps its worktree and both branches", async () => {
@@ -473,7 +477,8 @@ for (const [name, hold] of [
 }
 
 test("a done-claimed lane with no merged PR waits out its claim window", async () => {
-  await deps().registry.write(claimed());
+  // With no Done signal and no PR, nothing confirms the claim before its window ends.
+  await deps().registry.write({ ...claimed(), done: "" });
   expect(await watchTick(deps())).toEqual([]);
   expect(statusOf((await deps().registry.read("plain-lane")) ?? lane())).toBe("done-claimed");
   expect(existsSync(wt)).toBe(true);

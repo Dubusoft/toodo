@@ -20,9 +20,9 @@ export interface Transport {
   readonly open: boolean;
 }
 
-export const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_BASE_MS = 1_000;
 export const RECONNECT_MAX_MS = 60_000;
-export const RECONNECT_JITTER = 0.2;
+const RECONNECT_JITTER = 0.2;
 
 /**
  * Reconnect delay before attempt `attempt` (0-based): 1s doubled per attempt, capped at 60s, then +-20% jitter from

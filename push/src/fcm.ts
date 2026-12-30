@@ -4,7 +4,7 @@ import { describe, type Fetch, globalFetch, jsonOf, pemToDer, type Provider, sig
 import type { Device } from "./store.ts";
 
 /** The fields of a Firebase service account JSON the gateway uses. */
-export type ServiceAccount = {
+type ServiceAccount = {
   readonly projectId: string;
   readonly clientEmail: string;
   /** PKCS#8 PEM of the account's RSA key. */
@@ -32,7 +32,7 @@ export function serviceAccountOf(json: string | undefined): ServiceAccount | und
  * The FCM HTTP v1 `messages:send` body: a data-only message carrying the sealed envelope as `e`, which the app's
  * `FirebaseMessagingService` decrypts and posts itself.
  */
-export function fcmBody(device: Device, message: PushMessage): { readonly message: Record<string, unknown> } {
+function fcmBody(device: Device, message: PushMessage): { readonly message: Record<string, unknown> } {
   const android: Record<string, string> = { priority: message.urgency === "high" ? "HIGH" : "NORMAL", ttl: `${message.ttl}s` };
   if (message.collapse !== undefined) android["collapse_key"] = message.collapse;
   return { message: { token: device.token, data: { e: message.envelope }, android } };

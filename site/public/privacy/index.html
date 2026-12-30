@@ -16,29 +16,37 @@
     <header class="access-header"><a class="brand" href="/">Toodo</a></header>
     <main>
       <h1 class="h2">Privacy</h1>
-      <p class="lede">toodo.dev runs Toodo accounts for remote access. This page says what it keeps and why. Toodo itself runs on your own machine, and your tasks never pass through toodo.dev except as end-to-end encrypted traffic the relay carries between your browser and your machine.</p>
+      <p class="lede">toodo.dev runs Toodo accounts, remote access, the GitHub connection, and phone notifications. This page says what these services keep, why, and for how long. Toodo itself runs on your own machine, and your tasks are stored there. Remote access and phone notifications carry them through our servers only in encrypted form, which those servers cannot read.</p>
 
       <h2>What we keep</h2>
       <ul>
-        <li><b>Your sign-in.</b> When you sign in with Google or Apple, we keep the account identifier the provider gives us, the email address it has verified, and your name if it sends one. Apple can give us a private relay address instead of your email. We never receive or keep a password.</li>
-        <li><b>Your session.</b> A cookie keeps your browser signed in for up to 30 days of inactivity. We keep only a digest of it, and signing out deletes it.</li>
-        <li><b>Your machines.</b> A name for your account made from your email address, whether remote access is on, the names of the machines you approved, and a digest of each machine's token.</li>
-        <li><b>Abuse limits.</b> Your IP address counts sign-in attempts and other requests for up to an hour, so that one address cannot flood the service.</li>
+        <li><b>Your sign-in.</b> When you sign in with Google or Apple, we keep the account identifier the provider gives us, the email address it has verified, and your name if it sends one. Apple can give us a private relay address instead of your email. For Apple, we also keep a token that lets us end the connection at Apple. We keep all of this until you disconnect the sign-in method or delete your account. We never receive or keep a password.</li>
+        <li><b>Your sign-up.</b> When you create an account, we keep the time and the country and network operator the request came from, to tell bots from real accounts. We keep them until you delete your account.</li>
+        <li><b>Your session.</b> A cookie keeps your browser signed in for up to 30 days of inactivity. We keep only a digest of it. Signing out deletes it, and an expired one is deleted the next time someone signs in.</li>
+        <li><b>Your machines.</b> A name for your account made from your email address, whether remote access is on, a record of when and why it was turned on, turned off, or suspended, and the names and identifiers of the machines you approved, with a digest of each machine's token. We keep a machine until you remove it, and the rest as long as your account.</li>
+        <li><b>Connection requests.</b> When a machine asks to connect, we keep its name, even if you do not approve it. A request expires after 10 minutes and is deleted when a later request comes in. Other one-time codes, for signing in, adding a machine, or opening one, work for an hour at most and are deleted when they are used or when a later code is made.</li>
+        <li><b>GitHub connection.</b> If you connect the Toodo GitHub App, we keep the GitHub account it is installed on, its installation number, and when you connected it, until you disconnect it, uninstall the App, or delete your account. GitHub sends us events from your repositories. We keep only a summary for your Toodo to collect: the repository, number, branch, commit, kind and state of the event, and the GitHub username of the person who acted, never titles, text, or comments. We delete a summary once your Toodo has handled it, or after about 3 days.</li>
+        <li><b>Phone notifications.</b> If you turn on notifications in the iPhone or Android app, we keep the device token Apple or Google gives the app, the platform, an identifier of your Toodo server, and when the token was registered and last used. We do not keep the notifications, which are encrypted for your device. We delete the token when you turn notifications off in the app, when you remove the phone from your Toodo server, or when Apple or Google tells us it no longer works. It has no other time limit: if your Toodo server is erased first or runs an older version, the token can stay, so turn notifications off in the app before that.</li>
+        <li><b>Abuse limits.</b> We count sign-in attempts and connection requests by IP address, so that one address cannot flood the service, and some requests by account. A count more than an hour old is deleted when the next counted request comes in, so it can stay longer than an hour. The relay uses your IP address to limit connections and passes it to your machine, but does not store it.</li>
+        <li><b>Logs.</b> Our servers write errors and the identifiers of connecting machines to Cloudflare's logs, which Cloudflare keeps for a limited time under its own policy.</li>
       </ul>
+      <p>The phone app also sends its version, your system's version, and a device identifier when it checks for updates. We do not store them.</p>
 
       <h2>How we use it</h2>
-      <p>Only to sign you in, connect your browser to your machine through the relay, and keep the service safe. We do not sell it, show you ads, or share it with anyone beyond the services below.</p>
+      <p>Only to sign you in, connect your browser and phone to your machine through the relay, connect your Toodo to GitHub, deliver notifications, and keep the service safe. We do not sell it, show you ads, or share it with anyone beyond the services below.</p>
 
       <h2>Services we rely on</h2>
       <ul>
-        <li><b>Google and Apple</b> confirm who you are when you sign in with them, under their own privacy policies.</li>
-        <li><b>Cloudflare</b> hosts toodo.dev, its database, and the relay that carries your end-to-end encrypted sessions to your machine; the relay cannot read them.</li>
+        <li><b>Google and Apple</b> confirm who you are when you sign in with them, and deliver notifications to the phone apps, under their own privacy policies.</li>
+        <li><b>GitHub</b> sends us the events of the repositories you connect and gives your Toodo access to them, under its own privacy policy.</li>
+        <li><b>Cloudflare</b> hosts toodo.dev and its database, app.toodo.dev, the notification service, and the relay that carries your end-to-end encrypted sessions to your machine; the relay cannot read them.</li>
       </ul>
 
       <h2>Your choices</h2>
-      <p>You can disconnect a sign-in method while another one remains, remove a machine, or sign out at any time from your account page. To delete your account and everything above, use Delete account at <a href="https://toodo.dev/account/#delete">toodo.dev/account/#delete</a>, which the Toodo app's Settings &gt; Account section also links to: it deletes your sign-in methods, sessions, and handle at once, and signs out every linked machine. The Toodo data on your own machines stays there. If you cannot sign in anymore, write to <a href="mailto:contact@dubusoft.com">contact@dubusoft.com</a> from the email address of your sign-in instead.</p>
+      <p>You can disconnect a sign-in method while another one remains, remove a machine, disconnect GitHub, or sign out at any time from your account page. To delete your account, use Delete account at <a href="https://toodo.dev/account/#delete">toodo.dev/account/#delete</a>, which the Toodo app's Settings &gt; Account section also links to. Your sign-in methods, sign-up details, sessions, linked machines, and GitHub connection are removed at once. Your account's name, made from the email address, and the record of remote access changes and the deletion stay for 90 days to handle abuse reports, and no one else can take the name for the first 30. Then both are deleted automatically; if another account has taken the name by then, the name stays with that account. A name you gave up in an earlier version of Toodo, and its record, are not deleted automatically; write to us to have them deleted.</p>
+      <p>Deleting your account does not delete notification tokens, which are not linked to it, or uninstall the GitHub App, which you can do on GitHub. Connection requests, abuse counts, and logs are deleted as described above. The Toodo data on your own machines stays there. If you cannot sign in anymore, write to <a href="mailto:contact@dubusoft.com">contact@dubusoft.com</a> from the email address of your sign-in instead.</p>
 
-      <p class="access-legal">Toodo is made by <a href="https://dubusoft.com">Dubusoft</a>. Last updated December 3, 2026.</p>
+      <p class="access-legal">Toodo is made by <a href="https://dubusoft.com">Dubusoft</a>. Last updated December 29, 2026.</p>
     </main>
   </div>
 </body>

@@ -19,7 +19,7 @@ export const READY = "ready";
 
 /** Events kept for clients that reconnect, and queued for streams that read slower than
  * events arrive; a stream that falls further behind gets a `resync`. */
-export const REPLAY = 256;
+const REPLAY = 256;
 
 /** How often an idle stream gets a comment, so proxies and browsers keep it open (axum's
  * default keep-alive). */

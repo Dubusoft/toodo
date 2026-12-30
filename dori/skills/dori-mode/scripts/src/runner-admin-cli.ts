@@ -47,20 +47,15 @@ const runnerSetupNow = async (
  * updated checkout. A worker whose last install was over hc (machines.ts installedTransport; before transports were
  * recorded, one this host's hc knows by its label) is installed over hc, into its kept hc terminal; a worker with no ssh machine (added by a pasted command, or linked over the relay) gets it over its own
  * runner link (upgrade.ts upgradeOverLink) once it is connected; every other one over ssh, as its service unit. A
- * runner that already reports this source's version (a checkout's SHA or a release's version) is skipped. Before each
- * install, autopilot launches are held (until the rollout ends, or UPGRADE_HOLD_MS after that runner's hold) and taking
- * the launch lock once waits out a launch already past its last check; then the install waits until no lane.start sent
- * to that runner is in flight, since a restart that lands on one orphans its lane. Then every
+ * runner that already reports this source's version (a checkout's SHA or a release's version) is skipped. Then every
  * runner, upgraded or not (the local one and each worker the hub knows over ssh), gets runner setup in "new" mode (asks
  * only keys never shown before): a worker without runner-config.json, a missing required key or a failed check is
  * reported. A worker without an ssh machine keeps its runner-config.json on its own host and is skipped with a line.
  * Returns 1 when any runner failed to upgrade or its policy check found a gap (the others still ran), else 0.
  */
 const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): Promise<number> => {
-  const { inFlightStarts, readRunnerRows } = await import("./runner/hub.ts");
-  const { checkRunnerPolicies, staleRunnerLabels, UPGRADE_HOLD_MS, upgradeOverLink, upgradeRunners, waitForStarts } = await import("./runner/upgrade.ts");
-  const { autopilotLaunchLockPath, holdAutopilot, releaseAutopilotHold } = await import("./autopilot-cli.ts");
-  const { acquireStateLock } = await import("./state-lock.ts");
+  const { readRunnerRows } = await import("./runner/hub.ts");
+  const { checkRunnerPolicies, staleRunnerLabels, upgradeOverLink, upgradeRunners } = await import("./runner/upgrade.ts");
   const { sourceVersion } = await import("./runner/version.ts");
   const { buildBundle, installRunner } = await import("./runner/install.ts");
   const { installedTransport } = await import("./runner/machines.ts");
@@ -79,7 +74,7 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
   // Right after the supervisor restart a worker is still reconnecting to the new hub.
   const linked = async (label: string): Promise<boolean> => {
     for (const until = realClock.now() + 120_000; ; await realClock.sleep(2_000)) {
-      if (await relay.refresh(label).catch(() => false)) return true;
+      if (await relay.connected(label).catch(() => false)) return true;
       if (realClock.now() >= until) return false;
     }
   };
@@ -90,21 +85,12 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
       return await upgradeOverLink(bundle, (part) => ops.runnerUpgrade(label, part));
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);
-      return { ok: false, detail: detail.includes("unknown-type") ? `${detail}; this runner predates upgrades over its link: run its Add a computer command (Settings > Dori) on that computer once` : detail };
+      return { ok: false, detail: detail.includes("unknown-type") ? `${detail}; this runner predates upgrades over its link: run its Add a computer command (Settings > Agent) on that computer once` : detail };
     }
   };
   try {
     const result = await upgradeRunners({
       labels: staleRunnerLabels(rows, LOCAL_RUNNER, await sourceVersion(run, import.meta.dir)),
-      hold: async (label) => {
-        holdAutopilot(cfg.stateDir, `runner upgrade of ${label}`, realClock.now() + UPGRADE_HOLD_MS, realClock.now());
-        // The executor holds this lock through a whole launch, so a launch past its last hold check has finished here.
-        (await acquireStateLock(autopilotLaunchLockPath(cfg.stateDir)))();
-      },
-      drain: (label) => waitForStarts(label, {
-        pending: (since) => inFlightStarts(cfg.stateDir, label, since), now: realClock.now, sleep: realClock.sleep, log: console.log,
-      }),
-      release: () => releaseAutopilotHold(cfg.stateDir),
       install: async (label) => {
         const machine = machines.find((m) => m.label === label);
         if (!machine) return overLink(label);
@@ -147,7 +133,7 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
   }
 };
 
-export type RunnerAdminDeps = { readonly die: (message: string, code?: number) => never };
+type RunnerAdminDeps = { readonly die: (message: string, code?: number) => never };
 
 /**
  * `dori runner <sub>` on the supervisor host (every sub-command but serve and probe), read from process.argv. Each

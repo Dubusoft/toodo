@@ -1,4 +1,4 @@
-// Enrolling a computer the host has no ssh access to, from Settings > Dori (machine-admin.ts). The web
+// Enrolling a computer the host has no ssh access to, from Settings > Agent (machine-admin.ts). The web
 // app asks for a one-time code (SupervisorAuth.issueCode: 10 minutes, bound to the label) and shows a one-line command
 // that carries the code and the supervisor key's fingerprint in the new computer's environment. That command downloads
 // the bootstrap script (templates/runner-enroll.sh or .ps1) from the Toodo server's `/runner-enroll/` routes, which the
@@ -30,7 +30,7 @@ import { LABEL_PATTERN } from "./protocol.ts";
 import { isPrivateListen } from "./ws-transport.ts";
 
 /** The tag the download token hashes in front of the label and the code; the bootstrap scripts hash the same text. */
-export const ENROLL_DOWNLOAD_TAG = "dori-runner-enroll-download-1";
+const ENROLL_DOWNLOAD_TAG = "dori-runner-enroll-download-1";
 
 const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
 export const BOOTSTRAP_TEMPLATES: Record<EnrollShell, string> = {
@@ -50,7 +50,7 @@ export const bootstrapScript = (shell: EnrollShell): string =>
 export class EnrollRefused extends Error {}
 
 /** The private host:port the supervisor dials for `address` (an IP on the LAN or Tailscale), or why it cannot. */
-export const enrollListen = (address: string): string => {
+const enrollListen = (address: string): string => {
   const host = address.trim();
   const listen = `${host.includes(":") ? `[${host}]` : host}:${RUNNER_PORT}`;
   if (!isPrivateListen(listen)) {
@@ -69,9 +69,9 @@ type Pending = {
 };
 
 /** The supervisor's endpoint for a runner uplinked under `hostId` to `relay`: `relay:<hostId>`, with `@<relay>` unless the default. */
-export const relayEndpoint = (hostId: string, relay: string): string => `relay:${hostId}${relay === DEFAULT_RELAY ? "" : `@${relay}`}`;
+const relayEndpoint = (hostId: string, relay: string): string => `relay:${hostId}${relay === DEFAULT_RELAY ? "" : `@${relay}`}`;
 
-export type PasteEnrollDeps = {
+type PasteEnrollDeps = {
   readonly auth: () => SupervisorAuth;
   /** The runner bundle (install.ts buildBundle), built once and shared. */
   readonly bundle: () => Promise<string>;

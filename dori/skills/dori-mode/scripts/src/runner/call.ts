@@ -1,7 +1,10 @@
 import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
-import { LANE_DAG_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
+import {
+  LANE_DAG_PROTO, LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
+  STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO,
+} from "./protocol.ts";
 import { LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
@@ -20,7 +23,12 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * query), or a `q.lane.dag` for a runner older than LANE_DAG_PROTO (which would drop it unanswered), or a
  * `q.lane.conversation` for a connection that did not announce LANE_CONVERSATION_FEATURE (or, with `before`,
  * LANE_CONVERSATION_OLDER_FEATURE, which would answer the newest window instead), a `q.lane.dir` for one that
- * did not announce LANE_DIR_FEATURE, or a `lane.answer` for one
+ * did not announce LANE_DIR_FEATURE, a `q.lane.commands` for one that did not announce LANE_COMMANDS_FEATURE, a
+ * `q.lane.tool-output` for one that did not announce LANE_TOOL_OUTPUT_FEATURE,
+ * a `q.lane.sessions` or a conversation's `session` for one that did not announce LANE_SESSIONS_FEATURE, a
+ * conversation's `visit` or a tool output's `session` for one that did not announce
+ * LANE_CONVERSATION_ALL_SESSIONS_FEATURE, a `q.lane.outputs` for one that did not announce LANE_OUTPUTS_FEATURE, or
+ * a `lane.answer` for one
  * that did not announce LANE_PROMPT_ANSWER_FEATURE (which would refuse it unknown-type). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
  */
@@ -47,7 +55,8 @@ export type RunnerCall = {
     label: string, type: T, body: Omit<SupervisorCommandBodies[T], "cmdId">, opts?: CallOptions,
   ): Promise<CallResult<CommandResults[T]>>;
   query<T extends QueryType>(label: string, type: T, body: Omit<QueryBodies[T], "qid">, opts?: { readonly timeoutMs?: number }): Promise<QueryResults[T]>;
-  connected(label: string): boolean;
+  /** Whether the label has an admitted connection now; a call from another process asks the supervisor. */
+  connected(label: string): boolean | Promise<boolean>;
   /**
    * Whether the label's live connection announced LANE_ANSWER_FEATURE now (a launch decides a conversation lane on it);
    * absent on a call with no view of live connections, which never launches one.
@@ -69,6 +78,16 @@ export type RunnerCall = {
    */
   laneConversationOlderSupported?(label: string): boolean | Promise<boolean>;
   /**
+   * Whether the label's live connection announced LANE_CONVERSATION_FORK_FEATURE now (`q.lane.conversation` carries
+   * `forkSource` only then); absent on a call with no view of live connections, which never asks.
+   */
+  laneConversationForkSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_TOOL_OUTPUT_FEATURE now (`q.lane.tool-output` is sent, and
+   * `q.lane.conversation` carries `outputOnDemand`, only then); absent on a call with no view of live connections.
+   */
+  laneToolOutputSupported?(label: string): boolean | Promise<boolean>;
+  /**
    * Whether the label's live connection announced LANE_PROMPT_ANSWER_FEATURE now (`lane.answer` is sent only then);
    * absent on a call with no view of live connections.
    */
@@ -78,6 +97,16 @@ export type RunnerCall = {
    * call with no view of live connections, which never lists a lane's folders.
    */
   laneDirSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_COMMANDS_FEATURE now (`q.lane.commands` is sent only then);
+   * absent on a call with no view of live connections, which never lists a lane's commands.
+   */
+  laneCommandsSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_SESSION_FORK_FEATURE now (a `lane.start` carries a closed lane's
+   * session only then); absent on a call with no view of live connections, which never continues one.
+   */
+  laneSessionForkSupported?(label: string): boolean | Promise<boolean>;
 };
 
 export const CALL_TIMEOUT_MS = 30_000;
@@ -133,14 +162,18 @@ export type AttemptLog = {
 };
 
 /** The commands whose loss a restart has to read back: a `lane.start` with no answer leaves a lane with no pane. */
-export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
+const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
 
 export type RunnerCallsDeps = {
   readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept,
     "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported"
     | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "laneConversationEntryTimeSupported"
     | "laneConversationThinkingTimeSupported" | "laneConversationStatusSupported" | "laneConversationLiveThoughtSupported"
-    | "laneConversationOlderSupported" | "lanePromptAnswerSupported" | "laneDirSupported">>;
+    | "laneConversationThinkingTextSupported" | "laneConversationOlderSupported" | "lanePromptAnswerSupported"
+    | "laneQuestionResponseSupported" | "laneQuestionDismissSupported" | "laneDirSupported" | "laneToolOutputSupported" | "laneCommandsSupported"
+    | "laneSessionForkSupported" | "laneConversationForkSupported" | "laneKeepOutputSupported"
+    | "laneOwnerInputSupported" | "laneSessionsSupported" | "laneConversationSessionSupported"
+    | "laneConversationAllSessionsSupported" | "laneOutputsSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -232,9 +265,24 @@ export class RunnerCalls implements RunnerCall {
     return this.deps.accept.laneConversationLiveThoughtSupported?.(label) ?? false;
   }
 
+  /** Whether the label's live connection announced `lane-conversation-thinking-text-v1` (`RunnerAccept`'s check). */
+  laneConversationThinkingTextSupported(label: string): boolean {
+    return this.deps.accept.laneConversationThinkingTextSupported?.(label) ?? false;
+  }
+
   /** Whether the label's live connection announced `lane-conversation-older-v1` (`RunnerAccept`'s check). */
   laneConversationOlderSupported(label: string): boolean {
     return this.deps.accept.laneConversationOlderSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-conversation-fork-v1` (`RunnerAccept`'s check). */
+  laneConversationForkSupported(label: string): boolean {
+    return this.deps.accept.laneConversationForkSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-tool-output-v1` (`RunnerAccept`'s check). */
+  laneToolOutputSupported(label: string): boolean {
+    return this.deps.accept.laneToolOutputSupported?.(label) ?? false;
   }
 
   /** Whether the label's live connection announced `lane-prompt-answer-v1` (`RunnerAccept`'s check). */
@@ -245,6 +293,16 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-dir-v1` (`RunnerAccept`'s check). */
   laneDirSupported(label: string): boolean {
     return this.deps.accept.laneDirSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-commands-v1` (`RunnerAccept`'s check). */
+  laneCommandsSupported(label: string): boolean {
+    return this.deps.accept.laneCommandsSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-session-fork-v1` (`RunnerAccept`'s check). */
+  laneSessionForkSupported(label: string): boolean {
+    return this.deps.accept.laneSessionForkSupported?.(label) ?? false;
   }
 
   private gate(label: string, type: DurableCommandType | QueryType): void {
@@ -269,9 +327,30 @@ export class RunnerCalls implements RunnerCall {
     this.gate(label, type);
     // Never downgrade: an older runner would drop the mark and start an automated lane.
     if (type === "lane.start" && (body as Omit<SupervisorCommandBodies["lane.start"], "cmdId">).webManual === true) this.gateWebManual(label, "a web-manual lane.start");
-    // Never downgrade either: an older runner would drop `rpcOnly` and type the text into a working lane's pane.
-    if (type === "lane.send" && (body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">).rpcOnly === true && (this.deps.proto(label) ?? 0) < NUDGE_RPC_PROTO) {
-      throw new RunnerUnavailable(label, "outdated", `an rpc-only lane.send needs proto ${NUDGE_RPC_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
+    // An older runner refuses a lane.send with `answer`; without it the runner steers the text, the fallback anyway.
+    const send = body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">;
+    // A dismissal is dropped for a runner that cannot dismiss: its steered text then settles the question.
+    const takes = send.answer?.cancelled === true ? this.deps.accept.laneQuestionDismissSupported : this.deps.accept.laneQuestionResponseSupported;
+    if (type === "lane.send" && send.answer !== undefined && !(takes?.(label) ?? false)) {
+      const feature = send.answer.cancelled === true ? LANE_QUESTION_DISMISS_FEATURE : LANE_QUESTION_RESPONSE_FEATURE;
+      this.deps.log(`RUNNER_ANSWER_DROPPED runner=${label} lane=${send.key ?? "-"} feature=${feature}: the runner did not announce it; the text is steered instead`);
+      const { answer: _dropped, ...rest } = send;
+      body = rest as unknown as typeof body;
+    }
+    if (type === "lane.send" && send.command && !this.laneCommandsSupported(label)) {
+      const { command: _dropped, ...rest } = body as typeof send;
+      body = rest as unknown as typeof body;
+    }
+    const close = body as Omit<SupervisorCommandBodies["lane.close"], "cmdId">;
+    // Closing matters more than the output directory, which an older runner deletes at every close.
+    if (type === "lane.close" && close.keepOutput && !(this.deps.accept.laneKeepOutputSupported?.(label) ?? false)) {
+      this.deps.log(`RUNNER_KEEP_OUTPUT_DROPPED runner=${label} lane=${close.key} feature=${LANE_KEEP_OUTPUT_FEATURE}: the runner did not announce it, so it deletes the lane's output directory`);
+      const { keepOutput: _dropped, ...rest } = close;
+      body = rest as unknown as typeof body;
+    }
+    // Never dropped: without the field the runner would refuse the owner as it refuses automated input.
+    if ((type === "lane.send" || type === "lane.answer" || type === "lane.attach") && (body as { readonly owner?: boolean }).owner && !(this.deps.accept.laneOwnerInputSupported?.(label) ?? false)) {
+      throw new RunnerUnavailable(label, "outdated", `the owner's input to a web-manual lane needs a runner that announces ${LANE_OWNER_INPUT_FEATURE}; update the runner, or type in the lane's terminal`);
     }
     if (type === "lane.answer" && !this.lanePromptAnswerSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "lane.answer needs a runner that announces lane-prompt-answer-v1");
@@ -318,13 +397,31 @@ export class RunnerCalls implements RunnerCall {
     if (type === "q.lane.conversation" && "before" in body && !this.laneConversationOlderSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "a q.lane.conversation page needs a runner that announces lane-conversation-older-v1");
     }
+    if (type === "q.lane.tool-output" && !this.laneToolOutputSupported(label)) {
+      throw new RunnerUnavailable(label, "outdated", "q.lane.tool-output needs a runner that announces lane-tool-output-v1");
+    }
+    if ((type === "q.lane.sessions" || (type === "q.lane.conversation" && "session" in body))
+      && !(this.deps.accept.laneSessionsSupported?.(label) ?? false)) {
+      throw new RunnerUnavailable(label, "outdated", "a lane's sessions need a runner that announces lane-sessions-v1");
+    }
+    if (type === "q.lane.outputs" && !(this.deps.accept.laneOutputsSupported?.(label) ?? false)) {
+      throw new RunnerUnavailable(label, "outdated", "q.lane.outputs needs a runner that announces lane-outputs-v1");
+    }
+    const allSessions = this.deps.accept.laneConversationAllSessionsSupported?.(label) ?? false;
+    if (!allSessions && ((type === "q.lane.conversation" && "visit" in body) || (type === "q.lane.tool-output" && "session" in body))) {
+      throw new RunnerUnavailable(label, "outdated", "a lane's earlier sessions need a runner that announces lane-conversation-all-sessions-v1");
+    }
     if (type === "q.lane.dir" && !this.laneDirSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "q.lane.dir needs a runner that announces lane-dir-v1");
     }
+    if (type === "q.lane.commands" && !this.laneCommandsSupported(label)) {
+      throw new RunnerUnavailable(label, "outdated", "q.lane.commands needs a runner that announces lane-commands-v1");
+    }
     // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
     // answer; an older runner reads at once without it. The asks for tool statuses, titles and progress and for entry
-    // and thinking times, for the session's status line, for the time the message being written thought and for older
-    // pages go only to a connection that announced them, as an older runner's schema refuses the fields.
+    // and thinking times, for the session's status line, for the time the message being written thought, for what the
+    // assistant thought, for older pages, for outputs on demand and for whether the session can be forked go only to a
+    // connection that announced them, as an older runner's schema refuses the fields.
     let held = false;
     let sending: object = body;
     if (type === "q.lane.conversation" && "after" in body) {
@@ -362,8 +459,30 @@ export class RunnerCalls implements RunnerCall {
       const { liveThought: _liveThought, ...rest } = sending;
       sending = rest;
     }
+    if (type === "q.lane.conversation" && "thinkingText" in sending
+      && !this.laneConversationThinkingTextSupported(label)) {
+      const { thinkingText: _thinkingText, ...rest } = sending;
+      sending = rest;
+    }
     if (type === "q.lane.conversation" && "olderPages" in sending && !this.laneConversationOlderSupported(label)) {
       const { olderPages: _olderPages, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "outputOnDemand" in sending && !this.laneToolOutputSupported(label)) {
+      const { outputOnDemand: _outputOnDemand, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "forkSource" in sending && !this.laneConversationForkSupported(label)) {
+      const { forkSource: _forkSource, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "sessionId" in sending
+      && !(this.deps.accept.laneConversationSessionSupported?.(label) ?? false)) {
+      const { sessionId: _sessionId, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "allSessions" in sending && !allSessions) {
+      const { allSessions: _allSessions, ...rest } = sending;
       sending = rest;
     }
     this.n += 1;

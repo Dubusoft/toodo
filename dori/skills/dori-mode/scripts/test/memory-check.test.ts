@@ -1,5 +1,6 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_MEMORY_LIMITS, type MemoryLimits } from "../src/config.ts";
@@ -7,9 +8,9 @@ import type { FlowDeps } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
 import { checkMemory, itemRefs, MEMORY_CHECK_EVERY_MS, MEMORY_CHECK_GROWTH_BYTES, memorySizeTrigger, memorySweep, needsAction, openItems, renderMemoryReport } from "../src/memory-check.ts";
 import type { Lane } from "../src/registry.ts";
-import { type Ran, run, type RunOptions } from "../src/run.ts";
+import { run } from "../src/run.ts";
 import { runSweeps, supervisorSweeps } from "../src/supervise-sweeps.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { fakePull, depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-22T00:00:00.000Z");
 const MIN = 60_000;
@@ -38,14 +39,6 @@ const lane = (key: string, patch: Partial<Lane> = {}): Lane => ({
   openedAt: new Date(T0).toISOString(), ...patch,
 });
 
-/** gh pr view N -R repo: PRs 7 and 9 merged, the rest open. git runs for real, on the fixture repo. */
-const prRunner = (calls: string[][]) => async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
-  if (argv[0] === "git") return run(argv, opts);
-  calls.push([...argv]);
-  if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, out: JSON.stringify({ state: ["7", "9"].includes(argv[3] ?? "") ? "MERGED" : "OPEN" }), err: "" };
-  return { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
-};
-
 const git = async (repo: string, ...args: string[]): Promise<void> => {
   const r = await run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.err}`);
@@ -70,7 +63,13 @@ const setup = async (human = HUMAN, maxKb = 15, limits: Partial<MemoryLimits> = 
   const base = depsFor(newWorld(), fakeClock(T0), join(state.dir, "state"), {
     memoryCheck: { repo: memory }, memoryLimits: { ...DEFAULT_MEMORY_LIMITS, humanMaxKb: maxKb, ...limits },
   });
-  const deps: FlowDeps = { ...base, run: prRunner(calls) };
+  const deps: FlowDeps = { ...base, run: (argv, opts) => {
+    if (argv[0] !== "git") throw new Error(`unexpected ${argv.join(" ")}`);
+    return run(argv, opts);
+  }, github: fakeGitHubApi({ pull: async (repo, number) => {
+    calls.push([repo, String(number)]);
+    return { ok: true, value: fakePull({ number, state: [7, 9].includes(number) ? "MERGED" : "OPEN" }) };
+  } }) };
   await deps.registry.write(lane("dori-ack", { closedAt: new Date(T0).toISOString(), status: "closed" }));
   await deps.registry.write(lane("live-lane"));
   mkdirSync(join(deps.config.stateDir, "lanes-closed"), { recursive: true });
@@ -114,30 +113,30 @@ test("the report names stale Open items by closed lane and merged PR, reads only
   expect(text).toContain(`SYSTEM ~${Math.floor(Buffer.byteLength(HUMAN) / 4)} tokens`);
   expect(text).toContain("STALE #1");
   expect(text.split("\n").at(-1)).toStartWith("MEMORY_CHECK action needed");
-  expect(calls.every((c) => c[0] === "gh" && c[1] === "pr" && c[2] === "view")).toBe(true);
+  expect(calls).toEqual([["acme/app", "7"], ["acme/app", "9"]]);
   expect({ text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs, files: readdirSync(memory, { recursive: true }) }).toEqual(before);
 });
 
 const AGREEMENTS = `---
 description: Agreements
 ---
-- \`dori reported\` no longer has --final/--thread
-- Post the last report with dori reported <key> --final --thread <id>(the close button).
-- Report with dori reported <key> --append TEXT --owner none --next none
+- \`dori resolved\` no longer has --final/--thread
+- Settle the last event with dori resolved <id> --final --thread <id>(the close button).
+- Settle an event with dori resolved <id> --note TEXT
 `;
 
 test("system/*.md lines naming flags dori no longer takes are STALE_FLAG, said once, not again when the line moves", async () => {
   const { deps, memory } = await setup("## Open\n");
   await commit(memory, { "system/agreements.md": AGREEMENTS });
   const report = await checkMemory(deps, "/home/test");
-  expect(report.staleFlags).toEqual([{ file: "system/agreements.md", line: 5, command: "reported", flags: ["final", "thread"] }]);
+  expect(report.staleFlags).toEqual([{ file: "system/agreements.md", line: 5, command: "resolved", flags: ["final", "thread"] }]);
   expect(needsAction(report)).toBe(true);
-  expect(renderMemoryReport(report)).toContain("STALE_FLAG system/agreements.md:5 dori reported --final --thread: not a flag of dori reported (see dori reported --help); fix or delete the line");
+  expect(renderMemoryReport(report)).toContain("STALE_FLAG system/agreements.md:5 dori resolved --final --thread: not a flag of dori resolved (see dori resolved --help); fix or delete the line");
   const daily = (n: number): Promise<string[]> => memorySweep({ ...deps, clock: fakeClock(T0 + n * MEMORY_CHECK_EVERY_MS) }, "/home/test");
   const first = await daily(0);
   expect(first).toHaveLength(1);
-  expect(first[0]).toContain("1 memory line(s) name flags dori no longer takes: system/agreements.md:5 dori reported --final --thread");
-  writeFileSync(join(memory, "system", "agreements.md"), AGREEMENTS.replace("- Post", "- a new line above\n- Post"));
+  expect(first[0]).toContain("1 memory line(s) name flags dori no longer takes: system/agreements.md:5 dori resolved --final --thread");
+  writeFileSync(join(memory, "system", "agreements.md"), AGREEMENTS.replace("- Settle the last", "- a new line above\n- Settle the last"));
   expect(await daily(1)).toEqual([]);
   writeFileSync(join(memory, "system", "agreements.md"), `${AGREEMENTS}- dori close <key> --forse\n`);
   expect((await daily(2))[0]).toContain("system/agreements.md:7 dori close --forse");
@@ -245,6 +244,25 @@ test("a memory repo git cannot read leaves system memory UNCHECKED, not zero", a
   expect(report.unchecked).toHaveLength(1);
   expect(report.unchecked[0]).toStartWith("system memory: git ls-tree HEAD in ");
   expect(renderMemoryReport(report)).toContain("SYSTEM unknown (see UNCHECKED)");
+});
+
+test("system memory sizing does not run a planted promisor remote", async () => {
+  const { deps, memory } = await setup("## Open\n");
+  const marker = join(state.dir, "upload-pack-ran");
+  const uploadPack = join(state.dir, "upload-pack");
+  const blob = (await run(["git", "-C", memory, "rev-parse", "HEAD:system/human.md"])).out.trim();
+  rmSync(join(memory, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+  await git(memory, "config", "core.repositoryformatversion", "1");
+  await git(memory, "config", "extensions.partialclone", "o");
+  await git(memory, "config", "remote.o.promisor", "true");
+  await git(memory, "config", "remote.o.url", state.dir);
+  writeFileSync(uploadPack, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o700 });
+  await git(memory, "config", "remote.o.uploadpack", uploadPack);
+  await git(memory, "ls-tree", "-r", "-l", "HEAD");
+  expect(existsSync(marker)).toBe(true);
+  rmSync(marker);
+  await checkMemory(deps, "/home/test");
+  expect(existsSync(marker)).toBe(false);
 });
 
 test("the daily check names system memory over omo's advisory once, then again only after 1 KB more", async () => {
@@ -376,4 +394,13 @@ test("the supervisor's sweeps include the memory sweep, so its line reaches the 
   expect(sweeps.map(([name]) => name)).toContain("memory");
   await runSweeps(sweeps, async (line) => { queue.push(line); }, deps.clock.now, new Map(), () => {});
   expect(queue.filter((line) => line.startsWith("MEMORY_CHECK "))).toHaveLength(1);
+});
+
+test("when gh is missing each distinct PR is unchecked and closed lanes are still checked", async () => {
+  const { deps, calls } = await setup(HUMAN.replace("PR #9", "acme/app#7 and PR #9"));
+  const github = fakeGitHubApi({ pull: async () => ({ ok: false, code: 1, error: "gh is not ready: install gh" }) });
+  const report = await checkMemory({ ...deps, github }, "/home/test");
+  expect(report.unchecked).toEqual([7, 9].map((n) => `PR acme/app#${n}: gh is not ready: install gh`));
+  expect(report.stale.map((s) => s.refs)).toEqual([["closed lane dori-ack", "closed lane hsj-dead"]]);
+  expect(calls).toEqual([]);
 });

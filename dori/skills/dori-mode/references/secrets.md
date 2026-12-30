@@ -1,6 +1,6 @@
 # Secrets
 
-The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. Only `GH_TOKEN` and `GITHUB_TOKEN` enter a lane's environment when it starts (none in GitHub App mode, see GitHub access in lanes below); every other value reaches a lane process only through `dori secret exec`. Nobody is asked.
+The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. Every value reaches a lane process only through `dori secret exec`. Nobody is asked. git and gh need no stored value (see [GitHub in lanes](#github-in-lanes)).
 
 ## Storage
 
@@ -31,19 +31,21 @@ There's no `get` or `show`, and no host command prints a value.
 
 ## How lanes get values
 
-A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports only the names in `LAUNCH_ENV_SECRETS`, `GH_TOKEN` and `GITHUB_TOKEN`, because `git push` over HTTPS reads them from the environment; in GitHub App mode it exports neither. It also sets `DORI_SECRET_NAMES` to the names it actually exported. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
+A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports no value, only `DORI_SECRET_NAMES=''`. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
+
+In that output a value of 4 or more characters shows as `***` where it is printed as stored. A longer one (16 or more) is also found with its spacing, line breaks or backslash escapes changed, and by its parts: each long line, each long string of a JSON value and each string under a credential name (`password`, `api_key`), and any 12 characters in a row of a PEM body or of a long base64 or hex string. Short words of a value (`service_account`, a project id) stay readable. Masking doesn't recognize a value a command encodes (base64, hex, URL encoding), so don't print one that way.
 
 `dori secret names` prints every stored name, one per line, and never a value. It exits 0; extra arguments are a usage error (exit 2) and it doesn't contact the lane socket.
 
-`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints one line per launch-env value:
+`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints only the empty names line, since no stored value is exported into a lane:
 
 ```sh
-export GH_TOKEN='...'
+export DORI_SECRET_NAMES=''
 ```
 
 Single quotes in a value are written as `'\''`, so multi-line values survive. On a refusal or failure it prints `<code> <detail>` to stderr, nothing on stdout, and exits 1. The lane still starts, just without values, and the error shows in the pane. It is only for `eval "$(...)"`: with stdout on a terminal it asks the runner nothing, prints `SECRET_ENV_TTY_REFUSED <detail>` to stderr and exits 2, so a hand-typed `dori secret env` never puts values in pane scrollback or logs.
 
-Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. Only the launch-env names among them are in the agent's environment; run anything that needs another one with `dori secret exec -- <command>`. A launch-env secret added after a lane started reaches its environment at its next launch.
+Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. No stored value is in the agent's environment; run anything that needs one with `dori secret exec -- <command>`.
 
 - **Local runner:** reads its own store.
 - **Remote runner** (`dori runner serve --listen`): holds no store. It sends a sealed `secret.get` control frame with an empty names list, and the supervisor answers with every store value in a sealed `secret.value`. The supervisor refuses a link that isn't authenticated, a lane that isn't open or isn't owned by that runner (logged as `RUNNER_FORGED_SECRET runner=<label> key=<key>`, a sign the runner host is compromised), and every lane of a runner with `runners.<label>.allowUnsandboxed`. An older runner that still sends names gets just those names.
@@ -52,16 +54,23 @@ Control frames are never journaled or queued in the outbox, so a request made wh
 
 The PowerShell (Windows) launch path gets no secrets.
 
-## GitHub access in lanes
+## GitHub in lanes
 
-When the supervisor has GitHub App access, no lane gets a GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or the enterprise ones): the supervisor withholds them from every grant. `git push` over HTTPS asks the git credential helper `dori git-credential` for a short-lived, single-repository push token each time, and a lane opens and reads its PR with `dori pr create` and `dori pr status`:
+A lane uses plain `git` and `gh` with the sign-in of the machine it runs on (`gh auth login` and `gh auth setup-git`, or an SSH key GitHub knows for SSH origins):
 
 ```sh
-dori pr status --repo <owner>/<repo> --head <branch>
-git push https://github.com/<owner>/<repo>.git HEAD:refs/heads/<branch>
+git push                           # the lane's own branch only; add --force-with-lease after a rebase
+git fetch
+gh pr create --base <branch> --title "<title>" --body-file <file>
+gh pr view
+gh pr list --head <branch>
 ```
 
-The push names the https URL: an ssh remote doesn't use the helper. Without App access a stored `GH_TOKEN` (`dori secret add GH_TOKEN`) still reaches the lane's environment and `git push` reads it. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
+A missing sign-in shows git's or gh's own error, and the lane reports it as blocked. A lane never prints a token value: no `gh auth token`, no `--show-token`. `dori doctor` checks both sign-ins on each machine. A stored GitHub token is a secret like any other. Review lanes get no sign-in and no GitHub token.
+
+A lane started before an update answers `dori git`, `dori git-credential` and `dori pr` with `DORI_CLI_REMOVED`, and gets the current sandbox when it is relaunched: a working lane is relaunched on its session after its agent process stops, and a lane in any other status, or one its owner drives in the terminal, reports blocked instead.
+
+A registry token goes in the store as `NPM_TOKEN`, and a lane runs npm with it as `dori secret exec -- npm ...`.
 
 ## Proxy execution
 
@@ -107,11 +116,13 @@ The shape is `secretCommands` without `secrets`: a worker op gets no store value
 
 ## Masking
 
-Stored values are registered with dori's output masking. The supervisor loads all of them at start and reloads when `~/.toodo/secrets` changes (`SECRET_STORE_WATCH_FAILED` if that fails); runners load them at start and add each value they hand out. Values shorter than 8 characters aren't masked. Masking is a safety net: a transformed value (encoded, split) won't match.
+Stored values are registered with dori's output masking. The supervisor loads all of them at start and reloads when `~/.toodo/secrets` changes (`SECRET_STORE_WATCH_FAILED` if that fails); runners load them at start and add each value they hand out. Values shorter than 8 characters aren't masked. A value is found as stored, and a longer one also with its spacing, line breaks or backslash escapes changed, and by its parts: each long line, each JSON string under a credential name, and any 12 characters in a row of a PEM body or of a long base64 or hex string. The other strings of a JSON value (a project id, a public URL) stay readable on their own. Masking is a safety net: an encoded value (base64, hex, URL encoding) won't match.
 
-## Lane sandbox hiding
+## Lane sandbox
 
-A lane reads everything the host user can but secrets. Both lane sandbox scripts hide the Toodo root's `secrets` (and its `env`, `state`, `data` and `backup`, the list `ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`; in its runner dir the runner's `keys`, `relay`, sockets, `state.sqlite`, `outbox.sqlite`, `bodies` and every lane's token but the lane's own, the list `RUNNER_DENY` there; `~/.ssh` private keys, `~/.npmrc` and the shared credential list `CREDENTIAL_DENY` there). The rest of the root (other lanes' briefs and directories included) is read-only for a lane but its work dirs `research` and `heavy`. A lane gets values only through its environment. `lane-sandbox-hide` in the root (`~/.dori/lane-sandbox-hide` before the move) lists extra host paths to hide, one per line, globs allowed. `lane-sandbox --explain` prints the exact table.
+The lane sandbox is a minimal safety net, not confinement. It refuses only what cannot be undone (deleting files outside the work areas, overwriting Toodo's own state and keys) and the ways around that (the hc and Docker sockets, the runner's control socket, on Linux the session bus and systemd user manager); everything else stays open. When it gets in the way of work, open it in the sandbox scripts (`scripts/templates/lane-sandbox.sh` and `lane-sandbox-macos.sh`) instead of adding a `dori` or `toodo` command that wraps or relays git, gh or a shell.
+
+Both scripts hide the Toodo root's `secrets`, `env`, `state`, `data` and `backup` (the list `ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`), in its runner dir the runner's `keys`, `relay`, sockets, databases, `bodies` and every lane's token but the lane's own (`RUNNER_DENY` there), and the old server data (`LEGACY_SERVER_DENY`). The rest of the root is read-only for a lane but its work dirs `research` and `heavy`. The machine's other sign-ins and credential stores are readable. A lane gets stored secrets only through `dori secret exec`. `lane-sandbox-hide` in the root (`~/.dori/lane-sandbox-hide` before the move) lists extra host paths to hide, one per line, globs allowed. `lane-sandbox --explain` prints the exact table.
 
 ## Error codes
 

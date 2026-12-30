@@ -26,32 +26,26 @@ An agent gets two texts from Toodo:
   any role.
 - `read_toodo_skill` returns the skill (`server/src/mcp/toodo-skill.md`).
 
-Both texts tell the agent to read the guidelines of a task's workspace before working on
-it: rules the owner sets, which the agent follows, and memories, durable lessons recorded
-for the workspace. When it starts, the agent also reads the global guidelines, which apply
-to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` and
-`get_task` include the effective list in `guidelines` (the global ones, with
-`workspaceId: null`, and the workspace's own) without pruned memories, and
-`get_guidelines` with `workspace_id` lists them all. An agent records a new lesson with
-`add_guideline` (kind `memory`, the default) and keeps memories current with
-`update_guideline` and `remove_guideline`; it leaves rules to the user. When it finishes a
-task, it rates each memory that bore on the work with `update_guideline` `effect`
-(`helped`, `no_effect`, or `harmful`); a memory rated `no_effect` or `harmful` is pruned,
-no longer handed out with tasks, until it is rewritten and rated again, or removed. It
-can't add, change, or remove a global guideline: the owner edits those in Settings > AI
-guidelines.
-
-Rules both texts state, such as the task description format, how completion criteria are
-checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
+Rules both texts state, such as what each field of a task holds
+([`fields.md`](../server/src/mcp/shared/fields.md), the only definition), how completion
+criteria are checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
 marks where one goes with `{{name}}`, and the server fills it in from `shared/<name>.md`
 when it builds the texts. Change such a rule in its fragment file only; a test checks
-that every fragment appears in both texts and that no placeholder is left.
+that each text holds the fragments it shares and that no placeholder is left. A client may cut
+off the end of long `initialize` instructions, so keep them short.
 
 ## Planning a DAG
 
 1. Find earlier work before you plan: `search_tasks` with two or three distinctive
-   words, then `get_task` on the matches to read what was decided, including decision
-   notes and `completionNote` for research that wasn't adopted.
+   words, in the language the tasks are written in. It returns 10 matches unless you pass
+   `limit`. Each shows its `lane:` and `pr:` refs and an `excerpt` of its conclusion (or of
+   the text that matched), without the title repeated. `match` shows where the other words
+   are (`from`: a decision, a note, the description, a criterion). When a document has words
+   that the task's own text lacks, `document` shows the passage with its `id` for
+   `get_task_document`. To find only what was concluded or decided, pass
+   `"fields": ["conclusion", "decisions"]`; for reports, `["documents"]`. Call
+   `get_task_context` on the ones that matter to read what was concluded and decided, and
+   `get_task` when you need a task's whole history and refs.
 
    ```json
    { "query": "push notifications" }
@@ -78,9 +72,8 @@ that every fragment appears in both texts and that no placeholder is left.
    make a cycle is rejected. Create independent tasks when the work can run in parallel.
    `create_plan` creates several tasks and their dependencies in one call.
 
-3. Write every description so that a worker can start from it alone: `## Purpose` and
-   `## Background` in the description, what has to hold in `criteria` (`manual`, or
-   `url` with a target Toodo fetches on completion).
+3. Write every task so that a worker can start from it alone, with what has to hold in
+   `criteria`.
 
 ## Recording the Work
 
@@ -105,21 +98,26 @@ that every fragment appears in both texts and that no placeholder is left.
    { "id": 42, "reason": "Picked up by the search lane", "refs": ["lane:search", "branch:feat/push-blockers"] }
    ```
 
-   The reply carries `guidelines`, the global rules and memories and those of the task's
-   workspace. Read
-   them before the first edit and follow every rule.
-
 3. A worker finds its task again with `current_task` and one of those refs, e.g.
    `{"ref": "lane:search"}`, or with `get_task` when it knows the id.
 
-4. While working, record what later readers need: `add_progress_note` with kind
-   `progress` for a milestone and kind `decision` for a choice and its reason,
-   `report_blocker` when someone has to step in, and `pause_task` with a reason when the
-   work stops. `resume_task` continues it. `wait_task` pauses it until a time, after
-   which it returns on its own; `end_wait` returns it sooner. These tools reply with a
+4. While working, record what later readers need (what goes where is in
+   [`fields.md`](../server/src/mcp/shared/fields.md)): `add_progress_note` with kind `progress` or
+   `decision`, `report_blocker`, and `pause_task` with a reason when the work stops.
+   `resume_task` continues it. `wait_task` pauses it until a time, after which it returns on its own; `end_wait` returns it sooner. These tools reply with a
    receipt, the task's `id`, `status`, and `ready` with what the call added (such as
-   `noteId` or `criterionId`), and the whole task with `"verbose": true`; see
+   `note` with its `id`, or `criterionId`), and the whole task with `"verbose": true`; see
    [Agent MCP Tools](server.md#agent-mcp-tools).
+
+   A new decision that replaces an earlier one names it in `supersedes`, and
+   `decided_by` says who took it (`owner` or `agent`). `close_note` resolves a blocker, or
+   withdraws a decision, with an optional note. An executor that may send a note twice gives
+   it an `effect_key`, so the repeat returns the stored note:
+
+   ```json
+   { "task_id": 42, "kind": "decision", "note": "Send through the gateway: no keys on the server.",
+     "decided_by": "owner", "supersedes": 31, "effect_key": "run-7:3" }
+   ```
 
 5. When the work awaits review, move the task with `update_task`:
 
@@ -132,11 +130,29 @@ that every fragment appears in both texts and that no placeholder is left.
 - `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` (50 when
   omitted) keeps the overview short; `more: true` says the limit left tasks out, and by
   ID you page back with `before_id`.
-- `get_task` shows a task's notes, refs, criteria, and status history. A blocker note
-  means the worker needs someone; answer it or tell the user.
+- `get_task_context` reads what to know of a task in one reply of at most 8,000 characters
+  of JSON; `limit` sets 2,000 to 24,000. It holds the description, the criteria (unmet
+  first), the conclusion, the decisions in force, the open blockers, the conclusions and
+  decisions of its prerequisites, the last three progress notes, the start of its newest
+  five documents, and five related tasks. Each text and list has a maximum. When the reply
+  would still be too long, progress, documents, and related tasks are shortened first, then
+  prerequisites, then the description, then the rest. `cut` says what was left out, how
+  much, and where to read it.
+
+  ```json
+  { "id": 42, "limit": 4000 }
+  ```
+
+- `get_task` shows a task's notes, refs, criteria, and status history. An open
+  blocker note (`closedAt` is `null`) means the worker needs someone; answer it or tell the
+  user.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as
   Markdown or CSV, the same report the app's Recap exports, e.g. `{"period": "week"}`
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.
+- `save_review_summary` keeps an agent's summary of a period, and `get_review_summary` reads
+  it: read `review_report` with `"format": "brief"` first, and name the tasks each line and
+  topic rests on. For a month or longer, that report gives the summaries saved of its weeks
+  and only the titles of the other tasks (see [architecture.md](architecture.md#review-summaries)).
 - A worker that finds a missing prerequisite creates the prerequisite tasks and adds
   them to its own task with `add_dependency`, which pauses it. Once they're done, the
   paused task is ready again and `resume_task` continues it.
@@ -149,17 +165,31 @@ shared fragments the agents read:
 [`completion.md`](../server/src/mcp/shared/completion.md),
 [`review-timing.md`](../server/src/mcp/shared/review-timing.md),
 [`other-tasks.md`](../server/src/mcp/shared/other-tasks.md), and
-[`merge-policy.md`](../server/src/mcp/shared/merge-policy.md). In short:
+[`notes.md`](../server/src/mcp/shared/notes.md). In short:
 
 - Shipped work: check each `manual` criterion with `check_criterion` and evidence, then
-  call `complete_task` with a note and refs. Toodo fetches the `url` criteria and
+  call `complete_task` with the completion note and refs. Toodo fetches the `url` criteria and
   rejects the call with whatever isn't met.
 
   ```json
   { "id": 42, "note": "Push sent on every new blocker note.", "refs": ["pr:17"] }
   ```
 
-- Files the work produced (a report, screenshots): upload each with
+- For a long text, call `put_task_document` with `task_id`, `name`, optional `source`
+  (defaults to `""`) and `body` (up to 256 KiB of UTF-8). Each task keeps up to 20
+  documents. Reusing a name and source replaces the body and raises `revision` only
+  when the text changes. Use distinct sources for different lanes' reports.
+
+  ```json
+  { "task_id": 42, "name": "report", "source": "lane:login", "body": "Sign-in checks passed." }
+  ```
+
+  `get_task` lists `documents` without bodies. Call `get_task_document` with a document's
+  `id`, optional `offset` (default 0) and `limit` (default and cap 16,000 Unicode code
+  points). Append `text` and pass `nextOffset` as `offset` until null. Restart if
+  `document.revision` changes. Chat apps may read documents and need `toodo.write` to store them.
+
+- Files the work produced (such as screenshots): upload each with
   `POST /mcp/attachments?name=<file name>`, then attach the returned ids to the task; the
   app shows them in the task's details and `get_task` lists them.
 
@@ -168,7 +198,7 @@ shared fragments the agents read:
   ```
 
 - Work that didn't ship (research not adopted, a duplicate, work no longer needed):
-  `conclude_task` with the reason. Its dependents stay blocked.
+  `conclude_task` with the reason. It counts as done, so its dependents are released.
 
   ```json
   { "id": 44, "note": "Duplicate of #42." }
@@ -180,43 +210,6 @@ shared fragments the agents read:
   { "id": 43, "note": "Shipped in #42.", "outcome": "shipped_with", "shipped_with": 42 }
   ```
 
-## Sticky Notes
-
-The owner posts sticky notes on the app's board: a piece of work in a few words, for a
-workspace or none. The lead turns each into tasks. The sticky note tools are for local
-agents only; chat apps connected over OAuth neither see nor call them.
-
-1. `take_sticky_notes` returns the notes posted since the last take, oldest first, and
-   marks them taken: the board shows them as delivered. A note just posted, or one the
-   owner is editing, waits on the board until the owner is done. `peek_sticky_notes`
-   returns the same notes without marking them. The owner may still remove a note you have (closed as
-   `removed by owner`) or edit it (closed as `replaced by sticky note #<id>`, the edit
-   arriving as that new note); `close_sticky_note` then refuses it, so drop it and work on
-   the new note.
-2. For a clear note, look for duplicates with `search_tasks`, create the tasks with
-   `refs: ["sticky:<id>"]` and the note's `autopilot` value (every note shows it, on by
-   default), then close the note with the tasks it became:
-
-   ```json
-   { "id": 7, "task_ids": [53, 54] }
-   ```
-
-3. For an unclear note, ask the owner on the board with `ask_sticky_note`; no chat thread
-   is opened. The note is `asking` until the owner answers; create no task before the answer.
-
-   ```json
-   { "id": 8, "question": "Which page: sign-in or sign-up?" }
-   ```
-
-   The owner answers on the board, and the note comes back to `take_sticky_notes` with
-   `question`, `answer`, and `answeredAt`. A note asked about in a chat thread before keeps
-   it: `get_sticky_note` `{"thread_id": N}` finds it, and closing the note closes that thread.
-4. A note with nothing to do, such as a duplicate, is dismissed: `close_sticky_note`
-   without `task_ids` and with a `note` saying why.
-
-`list_sticky_notes` lists the open notes, or with `open: false` the closed ones, and
-`get_sticky_note` reads one with its question, answer, tasks, and any old thread.
-
 ## Rules for Orchestrators
 
 - Add a prerequisite to an `in_progress` task last, with all prerequisites in one
@@ -227,9 +220,8 @@ agents only; chat apps connected over OAuth neither see nor call them.
   deleted task is archived: it stays in reviews, and only the user restores or purges it in the app.
 - Move a task filed in the wrong workspace with `move_task`, e.g.
   `{"id": 42, "workspace_id": 3}`. Only its workspace changes: its history, notes,
-  criteria, refs, and links stay, and it follows the new workspace's guidelines. Refs
-  such as `branch:` keep naming what they named; update them if the work moves too. An
-  archived workspace is rejected.
+  criteria, refs, and links stay. Refs such as `branch:` keep naming what they named;
+  update them if the work moves too. An archived workspace is rejected.
 - Archive a workspace that's no longer used with `archive_workspace`. Its tasks are
   archived with it and stay in reviews.
 - When a call is rejected, read the error: it names the argument or step that succeeds.

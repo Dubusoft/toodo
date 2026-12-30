@@ -21,11 +21,9 @@ import { npmPrefixOf } from "./update.ts";
  * its channel (the `dev` channel for a prerelease, else `latest`)
  * and records a newer one as `@dubusoft/toodo@<version>`, once per version (`tried`), so a failed update waits for the
  * next version instead of failing every check. The supervisor's auto-update sweep (AutoUpdate.tick) starts the update
- * on its next pass, whatever lanes are open: nothing the update restarts stops a lane (the lanes run in hc, apart from
- * the supervisor and the runners; lane CLI calls retry the lane socket through a restart and runner events replay from
- * the runner's outbox), so it does not wait for them. Only a runner restart that lands on a lane.start orphans the
- * lane, so before it installs each worker runner the update holds autopilot launches and waits until no lane.start
- * sent to that runner is in flight (runner/upgrade.ts).
+ * on its next pass, whatever lanes are open: the lanes run in hc terminals apart from the supervisor and the runners
+ * (lane CLI calls retry the lane socket through a restart and runner events replay from the runner's outbox), and a
+ * start a runner restart interrupts is taken over or started again by the restarted runner (runner/durability.ts).
  * The update restarts the supervisor, so it never runs inline: it runs outside the supervisor's service, as the
  * transient user unit dori-auto-update (`systemd-run --user`) on Linux, as the one-shot launchd job of that label on
  * macOS, and as the one-shot scheduled task \toodo\toodo-update on Windows (which deletes itself once it ran), and
@@ -45,7 +43,7 @@ export const AUTO_UPDATE_LOG = "auto-update.log";
 /** The last finished run (LastUpdate), kept until the next one ends. */
 export const AUTO_UPDATE_LAST = "last-update.json";
 /** The most of a run's log the app gets: its tail. */
-export const SERVER_UPDATE_LOG_LIMIT = 32_000;
+const SERVER_UPDATE_LOG_LIMIT = 32_000;
 /** The Windows task the update runs as, beside the logon task \toodo\toodo-server-<user> that `toodo init` stops. */
 export const AUTO_UPDATE_TASK = "\\toodo\\toodo-update";
 /** The script that task runs, in the state directory. */
@@ -59,21 +57,14 @@ export const RELEASE_CHECK_MS = 5 * 60_000;
  */
 export const RELEASE_UPDATE_INTERVAL_MS = 60 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
-export const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TOODO_HOME", "DORI_HOME", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
-/**
- * The GitHub tokens the update's `git fetch` of the private repo authenticates with (through gh's credential helper),
- * when the supervisor has them. They go to systemd-run by name only, so it copies each value from its own environment
- * and no token appears in its argv. The macOS job gets none: a launchd job takes its environment from a file, and the
- * release update it runs there fetches nothing private.
- */
-export const AUTO_UPDATE_TOKEN_ENV = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
+const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TOODO_HOME", "DORI_HOME", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
 const UNIT_RUNNING = new Set(["active", "activating", "deactivating", "reloading"]);
 
-export type AutoUpdateEmit = (line: string, id: string, meta?: EventMeta) => Promise<void>;
+type AutoUpdateEmit = (line: string, id: string, meta?: EventMeta) => Promise<void>;
 /** What started a run: the owner in the app, or the supervisor's sweep. */
-export type UpdateTrigger = "manual" | "auto";
+type UpdateTrigger = "manual" | "auto";
 
-export type AutoUpdateState = {
+type AutoUpdateState = {
   /** Merges (`owner/repo#N`) or release versions (`@dubusoft/toodo@<version>`) not yet covered by a started update. */
   readonly pending?: readonly string[];
   /** The update started for these, still waiting for its result. */
@@ -83,9 +74,9 @@ export type AutoUpdateState = {
   /** When the last release update started; the next one waits until RELEASE_UPDATE_INTERVAL_MS after it. */
   readonly lastRelease?: number;
 };
-export type UpdateResult = { readonly at: number; readonly code: number; readonly lines: readonly string[] };
+type UpdateResult = { readonly at: number; readonly code: number; readonly lines: readonly string[] };
 /** A finished run as last-update.json keeps it: its result, when it started (null when unknown), and what started it. */
-export type LastUpdate = UpdateResult & { readonly startedAt: number | null; readonly trigger: UpdateTrigger };
+type LastUpdate = UpdateResult & { readonly startedAt: number | null; readonly trigger: UpdateTrigger };
 
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
 const isTrigger = (v: unknown): v is UpdateTrigger => v === "manual" || v === "auto";
@@ -124,7 +115,7 @@ export const noteDevMerge = (stateDir: string, ref: string): void => {
 export const writeUpdateResult = (path: string, result: UpdateResult): void => writeJson(path, result);
 
 /** `owner/repo` (lowercased) of a GitHub remote URL, else undefined. */
-export const githubRepoOf = (remote: string): string | undefined =>
+const githubRepoOf = (remote: string): string | undefined =>
   githubRepoFromRemote(remote);
 
 /** dori's own repo: the GitHub origin of the checkout holding `packageDir`; undefined when it has none. */
@@ -195,7 +186,6 @@ const systemdLauncher = (d: AutoUpdateDeps): Launcher => ({
     "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet",
     `--property=StandardOutput=append:${join(d.stateDir, AUTO_UPDATE_LOG)}`, `--property=StandardError=append:${join(d.stateDir, AUTO_UPDATE_LOG)}`,
     ...AUTO_UPDATE_ENV.flatMap((name) => d.env[name] !== undefined ? [`--setenv=${name}=${d.env[name]}`] : []),
-    ...AUTO_UPDATE_TOKEN_ENV.flatMap((name) => d.env[name] ? [`--setenv=${name}`] : []),
     "--", ...argv,
   ], { timeoutMs: 30_000 }),
   starter: "systemd-run",
@@ -206,7 +196,7 @@ const systemdLauncher = (d: AutoUpdateDeps): Launcher => ({
 const xml = (value: string): string => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** The launchd job that runs `argv` once when it is bootstrapped, with the supervisor's environment, logging to `log`. */
-export const renderAutoUpdatePlist = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, log: string): string => [
+const renderAutoUpdatePlist = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, log: string): string => [
   `<?xml version="1.0" encoding="UTF-8"?>`,
   `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
   `<plist version="1.0">`,
@@ -261,7 +251,7 @@ const psq = (value: string): string => `'${value.replace(/'/g, "''")}'`;
  * goes to `log` as written, then the deletion of the task itself. ASCII only: Windows PowerShell 5.1 reads a script
  * without a BOM in the ANSI code page.
  */
-export const renderAutoUpdateScript = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, log: string): string => [
+const renderAutoUpdateScript = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, log: string): string => [
   "$ErrorActionPreference = 'Continue'",
   ...AUTO_UPDATE_ENV.flatMap((name) => env[name] !== undefined ? [`$env:${name} = ${psq(env[name])}`] : []),
   `$Line = ${psq(`${argv.map((a) => `"${a}"`).join(" ")} >> "${log}" 2>&1`)}`,
@@ -272,7 +262,7 @@ export const renderAutoUpdateScript = (argv: readonly string[], env: Readonly<Re
 ].join("\r\n");
 
 /** The Windows task's definition: no trigger (it is started once), run as `@USER@` (the SID, filled in where it is registered) while signed in. */
-export const renderAutoUpdateTaskXml = (script: string, cwd: string): string => [
+const renderAutoUpdateTaskXml = (script: string, cwd: string): string => [
   `<?xml version="1.0" encoding="UTF-16"?>`,
   `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
   `  <RegistrationInfo><Description>Dori: one automatic update of Toodo; ${xml(script)} deletes this task once it ran.</Description><URI>${AUTO_UPDATE_TASK}</URI></RegistrationInfo>`,
@@ -350,7 +340,7 @@ const afterOf = (merges: readonly string[], trigger: UpdateTrigger): string =>
     : merges.length ? merges.join(", ") : "an earlier merge";
 
 /** The line the lead gets for a finished run. */
-export const autoUpdateLine = (result: UpdateResult, merges: readonly string[], hints: Hints, trigger: UpdateTrigger = "auto"): string => {
+const autoUpdateLine = (result: UpdateResult, merges: readonly string[], hints: Hints, trigger: UpdateTrigger = "auto"): string => {
   const after = afterOf(merges, trigger);
   const summary = result.lines.find((l) => l.startsWith("UPDATE_SUMMARY "));
   if (result.code === 0) {

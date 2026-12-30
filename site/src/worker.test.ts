@@ -710,6 +710,134 @@ test("the owner disconnects the server or removes a runner, and no one else can"
   expect((await accountOf(f, cookie)).remote?.machine).toBe("Laptop");
 });
 
+/** Links a machine to the account and has it uplink as `hostId`; returns its token and the unlink that ends it. */
+async function uplinked(f: Fixture, cookie: Record<string, string>, hostId: string) {
+  const auth = await authorize(f, cookie);
+  expect((await f.post("/relay/host", { hostId }, auth)).status).toBe(200);
+  return { auth, unlink: { hostId, tokenHash: await hash(auth.Authorization.slice("Bearer ".length)) } };
+}
+
+const pendingUnlinks = (f: Fixture) => f.db.query("SELECT host_id FROM relay_unlinks ORDER BY host_id").values().flat();
+
+test("removing a runner or forgetting a machine ends that machine's uplink only", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  const id = (await accountOf(f, cookie)).remote?.machines.find(linked => linked.hostId === hostB)?.id;
+  expect((await f.request(`/account/machines/${id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
+  expect(f.relay.unlinks).toEqual([runner.unlink]);
+  // Turning remote access off keeps the machine linked, and its uplink with it.
+  expect((await f.post("/remote/disable", undefined, server.auth)).status).toBe(200);
+  expect(f.relay.unlinks).toEqual([runner.unlink]);
+  expect((await f.post("/remote/forget", undefined, server.auth)).status).toBe(200);
+  expect(f.relay.unlinks).toEqual([runner.unlink, server.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+});
+
+test("deleting an account ends the uplinks of all its machines and of no other account's", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  // A machine that never uplinked has no uplink to end.
+  await authorize(f, cookie);
+  const stranger = await uplinked(f, await f.signUp("stranger"), "ccccccccccccccccccccccccca");
+  expect((await f.request("/account", { method: "DELETE", headers: cookie })).status).toBe(200);
+  expect(f.relay.unlinks.toSorted((a, b) => a.hostId.localeCompare(b.hostId))).toEqual([server.unlink, runner.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+  expect((await f.request("/remote", { headers: stranger.auth })).status).toBe(200);
+});
+
+test("an uplink the relay fails to end holds up neither the reply nor the others, and the Cron ends it", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  f.relay.failing.add(hostA);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await f.request("/account", { method: "DELETE", headers: cookie })).status).toBe(200);
+    expect(f.relay.unlinks).toEqual([runner.unlink]);
+    expect(pendingUnlinks(f)).toEqual([hostA]);
+    await f.scheduled();
+    expect(pendingUnlinks(f)).toEqual([hostA]);
+    expect(log).toHaveBeenCalledTimes(2);
+    const logged = JSON.stringify(log.mock.calls);
+    for (const kept of [hostA, server.unlink.tokenHash]) expect(logged).not.toContain(kept);
+  } finally {
+    log.mockRestore();
+  }
+  f.relay.failing.clear();
+  await f.scheduled();
+  expect(f.relay.unlinks).toEqual([runner.unlink, server.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+});
+
+test("suspending a handle ends the uplinks of its machines only, which uplink again as they are once it is lifted", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  const runner = await uplinked(f, cookie, hostB);
+  const stranger = await uplinked(f, await f.signUp("stranger"), "ccccccccccccccccccccccccca");
+  const machines = (await accountOf(f, cookie)).remote?.machines;
+  const check = async ({ auth, unlink }: typeof server) => (await f.post("/relay/host", { hostId: unlink.hostId }, auth)).status;
+  expect((await f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader)).status).toBe(200);
+  expect(f.relay.unlinks.toSorted((a, b) => a.hostId.localeCompare(b.hostId))).toEqual([server.unlink, runner.unlink]);
+  expect(pendingUnlinks(f)).toEqual([]);
+  expect([await check(server), await check(runner), await check(stranger)]).toEqual([403, 403, 200]);
+  expect((await f.post("/admin/handles/workshop/unsuspend", undefined, adminHeader)).status).toBe(200);
+  expect([await check(server), await check(runner)]).toEqual([200, 200]);
+  expect((await accountOf(f, cookie)).remote?.machines).toEqual(machines ?? []);
+});
+
+test("an uplink the relay fails to end at a suspension is left alone once the suspension is lifted", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const server = await uplinked(f, cookie, hostA);
+  f.relay.failing.add(hostA);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const suspend = async (reason: string) => (await f.post("/admin/handles/workshop/suspend", { reason }, adminHeader)).status;
+    expect(await suspend("Abuse report")).toBe(200);
+    // A second change records the same machine while the first is still pending.
+    expect(await suspend("Confirmed abuse")).toBe(200);
+    expect(pendingUnlinks(f)).toEqual([hostA]);
+    expect((await f.post("/admin/handles/workshop/unsuspend", undefined, adminHeader)).status).toBe(200);
+  } finally {
+    log.mockRestore();
+  }
+  f.relay.failing.clear();
+  await f.scheduled();
+  expect(f.relay.unlinks).toEqual([]);
+  expect((await f.post("/relay/host", { hostId: hostA }, server.auth)).status).toBe(200);
+});
+
+test.each([["unlinked", 401], ["suspended", 403]] as const)("a machine %s during its link check is refused and takes no host id", async (change, status) => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  await uplinked(f, cookie, hostA);
+  const runner = await authorize(f, cookie);
+  // The link check reads its body after the token, so the change lands between the token and the batch.
+  const changed: number[] = [];
+  const checked = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      changed.push((await (change === "unlinked"
+        ? f.post("/remote/forget", undefined, runner)
+        : f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader))).status);
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ hostId: hostA })));
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  const refused = await f.fetch(new Request(`${origin}/api/v1/relay/host`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...runner }, body: checked,
+  }));
+  expect(changed).toEqual([200]);
+  expect(refused.status).toBe(status);
+  expect(f.db.query("SELECT host_id FROM machine_links WHERE host_id IS NOT NULL").values().flat()).toEqual([hostA]);
+  expect(f.db.query("SELECT is_primary FROM machine_links WHERE host_id = ?").values(hostA).flat()).toEqual([1]);
+});
+
 test("a handle links at most 16 machines, and an approval whose token was never collected does not count", async () => {
   using f = fixture();
   const { cookie } = await machine(f);
@@ -896,17 +1024,24 @@ test("a native open naming a host the account does not hold opens the account's 
   expect(await open(`?host=${hostB}&native=1`, await f.signUp("newcomer"))).toBe("toodo://open#error=machine");
 });
 
-test("a sign-in goes on only to a native open link on the service origin, and ignores any other next", async () => {
+test("a sign-in goes on only to a native open link or the GitHub setup URL on the service origin, and ignores any other next", async () => {
   using f = fixture();
   for (const next of [
     "https://evil.example/api/v1/account/open?native=1", "//evil.example/api/v1/account/open?native=1",
     "javascript:alert(1)", "/account/", `/api/v1/account/open?host=${hostA}`, "/api/v1/account/open?native=1&host=x",
     `/api/v1/account/open?native=1&host=${hostA}`, "/api/v1/account/open?native=1#elsewhere",
+    "/api/v1/github/setup?code=abc&installation_id=7&extra=1", "/api/v1/github/setup?code=abc&installation_id=7&setup_action=evil",
+    "/api/v1/github/setup?code=abc&installation_id=0", "/api/v1/github/setup?code=a/b&installation_id=7",
+    "/api/v1/github/setup?code=abc&installation_id=7#elsewhere", "/api/v1/github/setup?installation_id=7",
+    "/api/v1/github/setup?installation_id=7&code=abc", "https://evil.example/api/v1/github/setup?code=abc&installation_id=7",
   ]) {
     expect((await f.signIn({}, { fields: { next } })).location).toBe(accountPage);
   }
   const absolute = `${origin}/api/v1/account/open?native=1`;
   expect((await f.signIn({}, { fields: { next: absolute } })).location).toBe(absolute);
+  for (const next of ["/api/v1/github/setup?code=abc_-9&installation_id=7", "/api/v1/github/setup?code=abc&installation_id=7&setup_action=update"]) {
+    expect((await f.signIn({}, { fields: { next } })).location).toBe(`${origin}${next}`);
+  }
 });
 
 test("an account deletes itself: its sign-ins, sessions, and machines go, and its handle stays quarantined", async () => {
@@ -945,6 +1080,88 @@ test("an account deletes itself: its sign-ins, sessions, and machines go, and it
   }
   f.advance(30 * 86400);
   expect(await handleOf(f, (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {})).toBe(handle);
+});
+
+/** Every row toodo.dev keeps under a handle's name, in full. */
+const rowsOf = (f: Fixture, handle: string) => ({
+  handles: f.db.query("SELECT * FROM handles WHERE handle = ?").all(handle),
+  audit: f.db.query("SELECT * FROM audit_log WHERE handle = ? ORDER BY id").all(handle),
+  requests: f.db.query("SELECT * FROM connect_requests WHERE handle = ? ORDER BY id").all(handle),
+});
+const noRows = { handles: [], audit: [], requests: [] };
+const deleteAccountOf = async (f: Fixture, cookie: Record<string, string>) =>
+  expect((await f.request("/account", { method: "DELETE", headers: cookie })).status).toBe(200);
+
+test("a deleted account's handle and audit log are deleted 90 days after the deletion", async () => {
+  using f = fixture();
+  const { cookie, handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  // A live account whose audit entries are older than the deletion, one of them with the reason a deletion writes.
+  const live = await f.signUp("live");
+  await f.post("/remote/enable", {}, await authorize(f, live));
+  expect((await f.post("/admin/handles/live/suspend", { reason: "Account deleted" }, adminHeader)).status).toBe(200);
+  expect((await f.post("/admin/handles/live/unsuspend", undefined, adminHeader)).status).toBe(200);
+  const kept = rowsOf(f, "live");
+  expect(kept.audit).toHaveLength(3);
+  await deleteAccountOf(f, cookie);
+  const deleted = rowsOf(f, handle);
+  expect([deleted.handles.length, deleted.audit.length, deleted.requests.length]).toEqual([1, 2, 1]);
+  // A machine whose approval landed after the deletion does not keep the handle.
+  f.db.run("INSERT INTO machine_links (handle, name, request_id) VALUES (?, 'late', 'late')", [handle]);
+
+  f.advance(90 * 86400 - 1);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual(deleted);
+
+  f.advance(1);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual(noRows);
+  expect(rowsOf(f, "live")).toEqual(kept);
+});
+
+test("expiring a deleted account keeps the handle and entries of the account that took its name", async () => {
+  using f = fixture();
+  const { cookie, handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  await deleteAccountOf(f, cookie);
+  const old = rowsOf(f, handle);
+  f.advance(30 * 86400);
+  const later = (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {};
+  expect(await handleOf(f, later)).toBe(handle);
+  await f.post("/remote/enable", {}, await authorize(f, later));
+  const current = rowsOf(f, handle);
+  expect(current.audit).toHaveLength(old.audit.length + 1);
+
+  f.advance(60 * 86400);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual({ ...current, audit: current.audit.slice(old.audit.length) });
+});
+
+test("a handle released without an account deletion keeps its rows, also once its next account is deleted", async () => {
+  using f = fixture();
+  const { handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  // A release with no reason, as an older feature wrote it: no request makes one now.
+  await f.store.db.batch([
+    f.store.sql("DELETE FROM machine_links WHERE handle = ?", handle),
+    f.store.sql(`UPDATE handles SET status = 'released', user_id = NULL, enabled = 0, quarantine_until = ?
+      WHERE handle = ?`, f.now(), handle),
+    f.store.audit(handle, "release"),
+  ]);
+  const released = rowsOf(f, handle);
+
+  f.advance(90 * 86400);
+  await f.scheduled();
+  expect(rowsOf(f, handle)).toEqual(released);
+
+  const later = (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {};
+  expect(await handleOf(f, later)).toBe(handle);
+  await f.post("/remote/enable", {}, await authorize(f, later));
+  await deleteAccountOf(f, later);
+  expect(rowsOf(f, handle).audit).toHaveLength(released.audit.length + 2);
+  f.advance(90 * 86400);
+  await f.scheduled();
+  expect(rowsOf(f, handle).audit).toEqual(released.audit);
 });
 
 const refreshTokens = (f: Fixture) => f.db.query("SELECT provider, subject, refresh_token FROM identities ORDER BY subject").all();

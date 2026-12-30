@@ -280,6 +280,7 @@ export function register(services: Services, { label, scope, lifetimeDays, brows
       { label, tokenHash: tokenHash(token), scope, lifetimeDays, ...(browserKey === undefined ? {} : { browserKey }) },
       services.storage.now(),
     );
+    services.nativeRegistrations.flush();
     return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });
   });
 }
@@ -293,6 +294,10 @@ export function pairingGone(): Response {
 }
 
 export function revoke(services: Services, caller: Caller, id: DeviceId): Response {
-  return answer(() => json(200, deviceView(revokeDevice(services.storage.db, id, services.storage.now()), caller)));
+  return answer(() => {
+    const revoked = revokeDevice(services.storage.db, id, services.storage.now());
+    services.nativeRegistrations.flush();
+    return json(200, deviceView(revoked, caller));
+  });
 }
 

@@ -53,6 +53,27 @@ export type TaskReview = {
   readonly at: number;
 };
 
+/** How many tasks changed what `period` completed after `asOf`: `completed` in it since then, and `reopened` since
+ * then, so that it no longer counts them as completed. A task reopened and completed again in the period counts as
+ * completed alone. */
+export function changesSince(period: Period, tasks: readonly Task[], asOf: number): { completed: number; reopened: number } {
+  const completedIn = (timeline: Task["timeline"]) => {
+    const at = milestones(timeline).completedAt;
+    return at !== null && period.contains(at) ? at : null;
+  };
+  let completed = 0;
+  let reopened = 0;
+  for (const { timeline } of tasks) {
+    const at = completedIn(timeline);
+    if (at !== null) {
+      if (at > asOf) completed += 1;
+    } else if (completedIn(timeline.filter((event) => event.at <= asOf)) !== null) {
+      reopened += 1;
+    }
+  }
+  return { completed, reopened };
+}
+
 /** Reviews `tasks` over `period`: every task that reached a milestone in the period, ordered
  * by outcome, then by time, then by task ID. Tasks without status history are left out;
  * their milestones are not guessed. */

@@ -26,7 +26,7 @@ import { BUILT_IN } from "../tunables.ts";
  */
 
 /** `laneThinking` absent: BUILT_IN.laneThinking. */
-export type LocalPolicyConfig = Pick<DoriConfig, "agentCommand" | "laneSandbox" | "leadCwd" | "worktreeRoot"> & { readonly laneThinking?: string };
+type LocalPolicyConfig = Pick<DoriConfig, "agentCommand" | "laneSandbox" | "leadCwd" | "worktreeRoot"> & { readonly laneThinking?: string };
 
 export const localPolicy = (cfg: LocalPolicyConfig, env: { readonly home?: string; readonly tmp?: string } = {}): RunnerPolicy => {
   const template = cfg.agentCommand;
@@ -58,8 +58,8 @@ export const localPolicy = (cfg: LocalPolicyConfig, env: { readonly home?: strin
  * A local file with only placement keys layers them on. Throws on an unreadable or invalid file; `warn` gets one line per
  * retired key the file still holds (policy.ts RETIRED_POLICY_KEYS).
  */
-export const runnerPolicy = (runnerDir: string, remote: boolean, cfg: LocalPolicyConfig, warn?: (line: string) => void): RunnerPolicy => {
-  if (remote) return loadPolicy(runnerDir, warn);
+export const runnerPolicy = (runnerDir: string, remote: boolean, cfg: LocalPolicyConfig, warn?: (line: string) => void, home?: string): RunnerPolicy => {
+  if (remote) return loadPolicy(runnerDir, warn, home);
   return existsSync(join(runnerDir, POLICY_FILE)) ? localRunnerPolicy(runnerDir, cfg, warn ? { warn } : {}) : localPolicy(cfg);
 };
 
@@ -70,7 +70,7 @@ export const runnerPolicy = (runnerDir: string, remote: boolean, cfg: LocalPolic
 export const PLACEMENT_ONLY_KEYS: readonly string[] = ["workspaces", "detectWorkspaces", "reposRoot", "worktreeRoot", "browser"];
 
 /** Keys layered onto the derived local policy like PLACEMENT_ONLY_KEYS: the named path grants. */
-export const LAYERED_KEYS: readonly string[] = ["grants"];
+const LAYERED_KEYS: readonly string[] = ["grants"];
 
 /**
  * The local runner's policy when `<runnerDir>/runner-config.json` exists: a file that sets only PLACEMENT_ONLY_KEYS

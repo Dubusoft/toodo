@@ -3,7 +3,8 @@ import { task as taskShape } from "../../commands/types.ts";
 import { taskId } from "../../domain/model.ts";
 import { stored, workspace } from "../../storage/storage-fixtures.ts";
 import { moveTask } from "./edits.ts";
-import { deleteDoneTasks, deleteTask, reopenTask } from "./lifecycle.ts";
+import { concludeTask, deleteDoneTasks, deleteTask, reopenTask } from "./lifecycle.ts";
+import { taskDetails } from "./queries.ts";
 import * as R from "./requests.ts";
 import { createTaskIn, storageWithWorkspace, toolFailure } from "./tool-fixtures.ts";
 
@@ -97,6 +98,26 @@ test("Deleting done tasks archives only the workspace's done tasks after confirm
   const error = toolFailure(() => deleteDoneTasks(storage, R.deleteDoneTasks({ workspace_id: 99, confirm: true })));
   expect(error.code).toBe("workspaceNotFound");
   expect(error.message).toContain("list_workspaces");
+});
+
+test("Concluding a task as not adopted releases its dependents and names those now ready", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const research = create("Research cache");
+  const open = create("Measure load");
+  const next = create("Ship cache", [research.id]);
+  const both = create("Tune cache", [research.id, open.id]);
+  const conclude = (id: number) => concludeTask(storage, R.concludeTask({ id, note: "Not needed" }));
+
+  const concluded = conclude(research.id);
+  expect(concluded.resolution).toBe("not_adopted");
+  expect("blockedDependents" in concluded).toBe(false);
+  expect(concluded.message).toBe(
+    `task ${research.id} is done as not_adopted, so #${next.id} (planned), #${both.id} (planned) no longer wait on it. #${next.id} (planned) is ready now: start_task (or resume_task for a paused task) can begin it.`,
+  );
+  expect([taskDetails(storage, next.id).ready, taskDetails(storage, both.id).blockedBy.map(({ id }) => id)])
+    .toEqual([true, [open.id]]);
+  expect(conclude(create("Drop idea").id).message).toBe("task 5 is done as not_adopted; no unfinished task depends on it.");
 });
 
 test("Reopening a done task requires confirmation", () => {

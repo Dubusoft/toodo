@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { deliveryConfigError, laneLanguageChange, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
-import { applyConfigPatch, configReloader, watchConfigFiles } from "./config-watch.ts";
+import { assignConfig, deliveryConfigError, laneLanguageChange, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
+import { configReloader, watchConfigFiles } from "./config-watch.ts";
 import { saveLeadPane } from "./managed-panes.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { RunnerGuardBoard } from "./runner/guard.ts";
@@ -18,40 +18,44 @@ import { type FlowDeps } from "./done-flow.ts";
 import { scrubForThread } from "./freshness.ts";
 import { sharedQuotaLookup, sharedQuotaPeek } from "./quota-cache.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
+import { readAwaitingReply } from "./inbox.ts";
 import { statusOf } from "./registry.ts";
 import { doriRepoOf, noteDevMerge } from "./auto-update.ts";
 
 import { run, type Runner, setDefaultRunTimeout } from "./run.ts";
 import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOODO_CHAT_WAKE_EVENTS, TOODO_DEFAULT_ROOM, toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
-import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/toodo-sticky.ts";
-import { autoReportPoster } from "./auto-report.ts";
+import { stalledClaim } from "./stalled-claim.ts";
 import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
-import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
+import { resumeRequestedTasks } from "./resume-requests.ts";
+import { attachLaneOutput, laneFollowUps, laneQuestionCaptures, laneSummary, postInConversation, resumeWaitingLaneTasks, setOutcomeStatus } from "./lane-toodo.ts";
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
+import { withdrawForOwner } from "./owner-withdrawal.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
-import { collectStatus, type StatusDeps } from "./status.ts";
+import { collectStatus } from "./status.ts";
 import { recentClosedReader, STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
 import { leadActivityPass } from "./lead-activity.ts";
+import { markWentAhead, readDecisions } from "./decision-store.ts";
+import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
 import { OmoWatch } from "./runner/omo-watch.ts";
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
-import { GitHubEvents, type OpenPull } from "./github-events.ts";
-import { duePolls, type GitHubSignals } from "./github-signals.ts";
+import { GitHubEvents } from "./github-events.ts";
+import { GitHubSchedule, type GitHubPass, type GitHubSignals } from "./github-signals.ts";
 import { CiFollowUp, defaultCiIo } from "./ci-follow.ts";
 import { ReviewGate } from "./review-gate.ts";
 import { reviewStatusTick } from "./review-status.ts";
 import { mergePauseHolds } from "./merge-pause.ts";
 import { StartupProbe } from "./startup-probe.ts";
 import { EventSources, type SourceEnqueue, SourceSpecs } from "./event-sources.ts";
-import { autopilotLocalStateKey, closedAttempts, ledgerRows, markFollowedUp, unfinishedAttempts, waitedTaskIds } from "./autopilot.ts";
+import { autopilotLocalStateKey, closedAttempts, laneRuns, ledgerRows, markFollowedUp, unfinishedAttempts, waitedTaskIds } from "./autopilot.ts";
 import { judgeCandidates, liveJudgeDeps, RECONCILE_JOB } from "./autopilot-cli.ts";
 import { AUTOPILOT_FOLLOWUP_MS, AUTOPILOT_KICK_EVENTS, AutopilotTick } from "./autopilot-tick.ts";
 import { liveExecutorDeps, reconcileExecutions, runExecutor } from "./autopilot-executor.ts";
-import { pidAlive, releaseSlot, trySlot } from "./heavy-slot.ts";
+import { pidAlive, releaseOwnSlots, releaseSlot, trySlot } from "./heavy-slot.ts";
 import { ToodoEvents } from "./toodo-events.ts";
 import { openOperations, type OperationStore } from "./operations.ts";
 import { routeReports } from "./lane-reports.ts";
@@ -63,7 +67,8 @@ import type { AutoUpdate } from "./auto-update.ts";
 import { watchSecretStore } from "./supervise-secrets.ts";
 import { decisionDeliveryTick, reconcileDecisionsAtStart } from "./decision-delivery.ts";
 import { closeStaleDecisions, type DecisionContext, openLaneDecision, ownerDecisionTick } from "./owner-decisions.ts";
-import { relayLine, retryDecisionRelays } from "./decision-relay.ts";
+import { closeDismissedDecisions, relayLine, retryDecisionRelays } from "./decision-relay.ts";
+import { readSessionRecord } from "./session-record-store.ts";
 
 export { RUNNER_HUB_RETRY_MS } from "./supervise-runners.ts";
 
@@ -107,7 +112,7 @@ export const sdNotify = async (state: string, env: Readonly<Record<string, strin
 /** A background task or the foreground loop showing no progress this long withholds the systemd watchdog. */
 export const WATCHDOG_STALL_MS = 15 * 60_000;
 /** How often the watchdog is considered, independent of the loop (so one long sweep does not trip WatchdogSec). */
-export const WATCHDOG_PET_MS = 60_000;
+const WATCHDOG_PET_MS = 60_000;
 /**
  * A supervisor task whose current pass has run this long is reported by name (TASK_STALLED) while the other
  * tasks keep running; past WATCHDOG_STALL_MS it withholds the watchdog as task:<name>, so systemd restarts the supervisor.
@@ -122,16 +127,16 @@ export const TASK_ALERT_MS = 5 * 60_000;
 export const SUPERVISOR_TASKS = ["inbound", "delivery", "notices", "sweeps", "polling", "reports"] as const;
 export type SupervisorTask = (typeof SUPERVISOR_TASKS)[number];
 /** The seventh task: liveness, lane events, runner admin, journal pruning; it reopens a hub that failed to open. */
-export const RUNNERS_TASK = "runners";
+const RUNNERS_TASK = "runners";
 /** The autopilot tick's task (autopilot-tick.ts); it judges only while the toodo source is enabled. */
-export const AUTOPILOT_TASK = "autopilot";
-export const AUTOPILOT_PASS_MS = 5_000;
+const AUTOPILOT_TASK = "autopilot";
+const AUTOPILOT_PASS_MS = 5_000;
 /** The task that pushes the Toodo app's status panel snapshot (status-panel.ts). */
-export const STATUS_PANEL_TASK = "status-panel";
+const STATUS_PANEL_TASK = "status-panel";
 /** How often the runners task runs; the hub itself answers frames as they arrive. */
-export const RUNNERS_PASS_MS = 5_000;
+const RUNNERS_PASS_MS = 5_000;
 /** How often the polling task delivers queued lane messages (lead steering, CI, rebase), apart from the GitHub poll. */
-export const LANE_MESSAGES_PASS_MS = 30_000;
+const LANE_MESSAGES_PASS_MS = 30_000;
 
 /**
  * Decides when systemd may be told WATCHDOG=1: only while the foreground loop has made progress (a finished pass, or a
@@ -218,14 +223,9 @@ const pause: Pause = (ms, signal) => new Promise<void>((resolve) => {
  * hc lost it) and records it in dori state. A failure here is logged and left to the
  * lead-pane repair retries.
  */
-const ensureLeadPane = async (deps: FlowDeps, supervisor: Supervisor): Promise<FlowDeps> => {
-  try {
-    await supervisor.repairLeadPane();
-    return { ...deps, config: { ...deps.config, leadPane: supervisor.leadPane } };
-  } catch (error) {
-    console.error(`LEAD_PANE_ENSURE_FAILED ${error instanceof Error ? error.message : String(error)}`);
-    return deps;
-  }
+const ensureLeadPane = async (supervisor: Supervisor): Promise<void> => {
+  try { await supervisor.repairLeadPane(); }
+  catch (error) { console.error(`LEAD_PANE_ENSURE_FAILED ${error instanceof Error ? error.message : String(error)}`); }
 };
 
 /**
@@ -233,7 +233,7 @@ const ensureLeadPane = async (deps: FlowDeps, supervisor: Supervisor): Promise<F
  * request runs on to that call's own timeout (up to runTimeoutMs); the stop goes on without it, so systemd's stop and
  * with it a restart never wait on a pass.
  */
-export const STOP_TASKS_GRACE_MS = 3_000;
+const STOP_TASKS_GRACE_MS = 3_000;
 
 /**
  * `dori supervise` exits this long after SIGTERM/SIGINT however far shutdown got: past the task grace and the local
@@ -255,12 +255,10 @@ const settle = async (tasks: Promise<unknown> | undefined): Promise<void> => {
 const checkSuperviseConfig = (deps: FlowDeps): void => {
   const bounds: readonly (readonly [Record<string, unknown>, string, string])[] = [
     [deps.tunables, "cacheTtlMin", "positive"], [deps.tunables, "leadContextCapTokens", "positive"],
-    [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubReconcileSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
+    [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
     [deps.tunables, "digestMaxDelayMin", "positive"], [deps.config, "runTimeoutMs", "zero or positive"],
-    [deps.tunables, "reportTimeoutMin", "positive"],
     [deps.tunables, "resolveTimeoutMin", "positive"], [deps.tunables, "ownerRemindAfterMin", "zero or positive"], [deps.config, "leadStuckRestartMin", "positive"],
     [deps.config, "leadChildWaitMaxMin", "positive"], [deps.tunables, "idleEscalateMin", "positive"],
-    [deps.tunables, "nudgeAfterMin", "positive"], [deps.tunables, "nudgeEveryMin", "positive"],
     [deps.tunables, "waitMaxFailures", "a positive integer"],
   ];
   for (const [source, key, rule] of bounds) {
@@ -276,18 +274,20 @@ const checkSuperviseConfig = (deps: FlowDeps): void => {
  * Every built-in enqueues through the source registry, which records its last event and errors. The schedule sources
  * run too, each run an operation row; a heavy job takes a heavy slot like `dori heavy`, without waiting for one.
  */
-const openEventSources = (deps: FlowDeps, supervisor: Supervisor, ops: OperationStore, remote: RunnerCall, home: string): EventSources => {
+const openEventSources = (deps: FlowDeps, supervisor: Supervisor, ops: OperationStore, remote: RunnerCall, home: string, stop: AbortSignal): EventSources => {
+  // One heavy-slot directory per host, shared with the lanes' `dori heavy`.
+  const heavyDir = heavyDirOf(home || homedir());
+  releaseOwnSlots({ dir: heavyDir, slots: deps.config.heavySlots, pid: process.pid });
   // The host's load only (no pane count): a scheduled heavy job's maxLoad.
   const heavyLoad = async (): Promise<number> => (await sampleHost(deps.run, diskGuardPath(deps.config), async () => -1)).load1;
   return new EventSources({
     stateDir: deps.config.stateDir, enqueue: (id, line, meta) => supervisor.enqueue(id, line, meta), now: deps.clock.now, run: deps.run,
     policy: deps.tunables.eventPolicy, log: (line) => { console.error(line); }, remote,
     schedules: {
-      operations: ops, journaled: (id: string) => supervisor.journaled(id),
+      operations: ops, journaled: (id: string) => supervisor.journaled(id), stop,
       heavy: {
         take: async (label: string) => (await trySlot({
-          // One heavy-slot directory per host, shared with the lanes' `dori heavy`.
-          dir: heavyDirOf(home || homedir()), slots: deps.config.heavySlots, maxLoad: deps.config.heavyMaxLoad, clock: deps.clock,
+          dir: heavyDir, slots: deps.config.heavySlots, maxLoad: deps.config.heavyMaxLoad, clock: deps.clock,
           load: heavyLoad, alive: pidAlive, pid: process.pid,
         }, label)) ?? undefined,
         release: releaseSlot,
@@ -308,12 +308,16 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
     executorOn: () => deps.config.autopilot.executor,
     execute: async (ids) => { const exec = executorDeps(); await reconcileExecutions(exec); return runExecutor(exec, ids); },
     judge: () => judgeCandidates({ ...liveJudgeDeps(deps, ops), contracts: { stateDir: deps.config.stateDir, toodo: () => new ToodoClient(deps.tunables.toodoEvents) } }), enqueue: registry.enqueueFor("toodo"), now: deps.clock.now,
-    localState: async () => autopilotLocalStateKey(ops, new Set((await deps.registry.open()).map((l) => l.key))),
-    resumeLanes: async () => resumeWaitingLaneTasks(await deps.registry.open(), new ToodoClient(deps.tunables.toodoEvents), new ToodoWriter(deps.tunables.toodoWriter)),
+    localState: async () => autopilotLocalStateKey(ops, laneRuns(await deps.registry.open())),
+    resumeLanes: async () => {
+      const reader = new ToodoClient(deps.tunables.toodoEvents);
+      await resumeWaitingLaneTasks(await deps.registry.open(), reader, new ToodoWriter(deps.tunables.toodoWriter));
+      await resumeRequestedTasks(deps, reader, ledgerRows(ops));
+    },
     // Toodo is read only for the tasks of lanes closed past the window; each lane it names is marked so it is named once.
     unfinished: async () => {
       const rows = ledgerRows(ops);
-      const open = new Set((await deps.registry.open()).map((l) => l.key));
+      const open = laneRuns(await deps.registry.open());
       const now = deps.clock.now();
       const ids = closedAttempts(rows, open, now, AUTOPILOT_FOLLOWUP_MS).map((op) => Number(op.lane.slice("toodo:".length)));
       if (!ids.length) return [];
@@ -351,38 +355,24 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
 };
 
 /**
- * The GitHub poll and what reads it. One review gate per supervisor (construction recovers its job store): CI follow-up
+ * GitHub snapshots and their readers. One review gate per supervisor recovers its job store. CI follow-up
  * merges only what it approved, and a merge of dori's own repo into dev queues the automatic update (the auto-update
  * sweep runs it).
- *
- * A repo's full poll is due githubPollSeconds after its last one, or githubReconcileSeconds after it while the GitHub
- * event queue covers the repo (`signals`, fed by the host's Worker; `dori supervise` has none, so every repo keeps the
- * poll cadence). The signals of a pass re-read only the PRs they name, for repos not polled in full in that pass.
  */
-const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnqueue, signals: GitHubSignals | undefined) => {
+const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnqueue) => {
   const github = probe.step("github", () => new GitHubEvents(deps.config.stateDir, deps.clock.now));
   const ownRepo = doriRepo(deps);
   const review = probe.step("review-gate", () => new ReviewGate(deps));
   const follow = probe.step("ci-follow", () => new CiFollowUp(deps, review, {
     ...defaultCiIo,
     merged: async (pull, base) => {
+      github.merged(pull, base);
       if (base === "dev" && pull.repo.toLowerCase() === await ownRepo()) noteDevMerge(deps.config.stateDir, `${pull.repo}#${pull.number}`);
     },
   }));
-  /** When each target repo's last full poll started. */
-  const fullPolls = new Map<string, number>();
-  // One read after another, never concurrent: the full polls due, then the signals' PRs. CI follow-up reads the poll it
-  // follows, so it runs right after, reacting to an event in the same pass. A signal itself never writes anything.
-  const poll = async (now: number): Promise<void> => {
-    const named = signals?.take() ?? [];
-    const targets = await github.targets(deps);
-    const intervals = { pollMs: deps.tunables.githubPollSeconds * 1_000, reconcileMs: deps.tunables.githubReconcileSeconds * 1_000 };
-    const due = new Set(duePolls(targets.keys(), fullPolls, now, intervals, (repo) => signals?.isCovered(repo, now) ?? false));
-    for (const repo of due) fullPolls.set(repo, now);
-    if (due.size > 0) await github.tick(deps, enqueue, { repos: due, targets });
-    // A repo polled in full this pass already read everything its signals name.
-    await github.refresh(deps, enqueue, named.filter((signal) => !due.has(signal.repo?.toLowerCase() ?? "")), targets);
-    await follow.tick(github.openPulls(), enqueue, github.mergedPulls());
+  const poll = async (pass: GitHubPass): Promise<void> => {
+    const changed = await github.pass(deps, enqueue, pass);
+    await follow.tick(github.openPulls(), enqueue, github.mergedPulls(), changed);
     // Timeouts, reviewer intake and close, snapshot release (review-gate.ts); errors per job are logged there.
     await review.tick(enqueue);
   };
@@ -401,7 +391,7 @@ type SweepTaskParts = {
   readonly probe: StartupProbe;
   readonly reports: () => LaneReportStore | undefined;
   readonly runnerGuard: () => RunnerGuardBoard | undefined;
-  readonly openPulls: () => readonly OpenPull[];
+  readonly github: GitHubEvents;
   readonly ownerAlert: (text: string) => void;
   readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
 };
@@ -414,22 +404,25 @@ type SweepTaskParts = {
 const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
   const { deps, supervisor, registry, enqueue, home } = p;
   const sweepProbe = p.probe.span();
-  // The supervisor finishes a merged lane's Toodo task and appends the merge to its report (task-finish.ts).
+  // The supervisor finishes a closed lane's Toodo task with its result (task-finish.ts).
   // An autopilot task it cannot finish, or whose lane closed cancelled, gets a blocker note instead.
   const toodoWriter = new ToodoWriter(deps.tunables.toodoWriter);
-  // The follow-up goes into the lane's Toodo task thread through the owner post contract (lane-toodo.ts publishOwnerPost).
   const finishTask = taskFinisher({
     writer: toodoWriter, language: () => deps.config.ownerLanguage,
-    append: (lane, post, anchor) => appendOwnerPost(deps, lane, post, anchor),
+    postInConversation: (lane, post, anchor) => { postInConversation(deps, lane, post, anchor, (lane.claim?.pulls ?? []).map((p) => p.sha)); },
+    showOutcome: (lane, stage) => setOutcomeStatus(deps, lane, stage),
     attachReport: (lane) => attachLaneOutput(deps, lane),
     summary: (lane) => laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
     followUps: (lane) => laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
   });
-  // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
-  const autoReport = autoReportPoster(deps);
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
-  const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport }, p.review);
-  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
+  const sweepDeps: FlowDeps = withReviewHold({
+    ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), stalledClaim: stalledClaim(deps),
+    claimChecks: new Map(),
+    claimRevision: (lane) => JSON.stringify([mergePauseHolds(deps.config.stateDir, lane),
+      lane.claim?.pulls?.map(({ repo, number }) => [p.github.revision(repo, number), p.review.decisionVersion(repo, number)])]),
+  }, p.review);
+  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, () => p.github.openPulls(), p.ownerAlert, p.onAutoUpdate, (id, text) => { supervisor.announce(id, scrubForThread(text, home)); }).map(([name, step]): Sweep => [name, async (emit) =>
     p.watchdog.track(`sweep:${name}`, sweepProbe.step(`loop:sweep:${name}`, () => step(emit)))]);
   const recentWarnings = new Map<string, number>();
   let sequence = 0;
@@ -466,9 +459,10 @@ const leadDelivery = (deps: FlowDeps, supervisor: Supervisor, systemPost: (chann
   }, boot);
 
 /** Records the supervisor's heartbeat, for `dori status`, doctor and the host's healthcheck; a failure is logged, never thrown. */
-const writeHeartbeat = (deps: FlowDeps): void => {
+const writeHeartbeat = (deps: FlowDeps, signals?: GitHubSignals): void => {
   try {
-    writeGatewayStatus(deps.config.stateDir, { pid: process.pid, at: deps.clock.now() });
+    const at = deps.clock.now();
+    writeGatewayStatus(deps.config.stateDir, { pid: process.pid, at, githubEventsLive: signals?.live(at) ?? false });
   } catch (e) {
     console.error(`GATEWAY_STATUS_ERROR ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -507,8 +501,6 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
       resolved: (id) => p.supervisor.resolved(id),
       snapshot: (open) => p.activities.snapshot(open),
     });
-    // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
-    await settleOwnerPostReceipts(deps);
     // Owner messages the retired direct delivery left with a lane go to the lead (lane-thread-inbound.ts).
     const legacy = openLaneMessages(deps.config);
     try { await handOverLegacyOwnerMessages(legacy, async (id, line) => { enqueue(id, line); }, deps.clock.now()); } finally { legacy.close(); }
@@ -529,18 +521,19 @@ type NoticeParts = {
   readonly supervisor: Supervisor;
   readonly decisions: DecisionContext;
   readonly laneMessages: () => LaneMessageStore;
+  /** The open lanes' live activity, read per round: the runner hub that keeps it opens after the notices are made. */
+  readonly activities: () => Promise<ReturnType<SupervisorRunners["activities"]["snapshot"]>>;
 };
 
 /** Run the report and decision checks independently of lead delivery. */
 const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
   const { deps, supervisor, decisions, laneMessages } = p;
-  // A finished lane the lead did not report to the owner (dori reported) in time: UNREPORTED wakes the lead. The
-  // supervisor never tells the owner itself.
   let decisionsReconciled = false;
   return async () => {
-    await isolate("REPORT_CHECK_ERROR", () => supervisor.reportTick());
+    await isolate("JOURNAL_TICK_ERROR", () => supervisor.journalTick());
     // A decision event the lead did not close (dori resolved) in time: UNRESOLVED wakes the lead.
     await isolate("RESOLVE_CHECK_ERROR", () => supervisor.resolveTick());
+    await isolate("LEAD_CHECK_ERROR", () => supervisor.leadCheckTick());
     // Once per start: direct decision answers' delivery intents against the lane message queue (crash repair).
     if (!decisionsReconciled) {
       await isolate("DECISION_RECONCILE_ERROR", async () => {
@@ -550,14 +543,21 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
         decisionsReconciled = true;
       });
     }
-    // Every round: direct answers' acks close their decisions, the owner's status line follows each answer, and an
-    // answer whose lane session went away is handed to the lead once.
+    // Every round: direct answers' acks close their decisions, and an answer whose lane session went away is handed to
+    // the lead once and closes its decision too.
     await isolate("DECISION_DELIVERY_ERROR", () => decisionDeliveryTick({ ...decisions, enqueue: (id, line) => supervisor.enqueue(id, line), log: (line) => { console.error(line); } },
       laneMessages(), async () => (await deps.registry.list()).filter((lane) => statusOf(lane) !== "closed")));
-    // A close text its lane did not take is tried again before the tick raises DECISION_RELAY_FAILED for it.
+    // A dismissal its lane did not take is tried again before the tick raises DECISION_RELAY_FAILED for it.
     await isolate("DECISION_RELAY_RETRY_ERROR", async () => {
       for (const d of await retryDecisionRelays(deps)) { const line = relayLine(d); if (line) console.error(line); }
     });
+    // A lane question the owner closed without answering closes, and its close dismisses the question in the lane.
+    await isolate("DECISION_DISMISS_ERROR", async () => {
+      const log = (line: string): void => { console.error(line); };
+      for (const d of await closeDismissedDecisions(deps, decisions, log)) { const line = relayLine(d); if (line) log(line); }
+    });
+    // A lane still working after its question timed out went ahead without the answer: its form's notice says so below.
+    await isolate("DECISION_WENT_AHEAD_ERROR", () => markWentAhead(deps.config.stateDir, p.activities));
     // Decisions nobody will answer any more (their lane closed or their task is done) close before the card tick below
     // locks their buttons and clears their thread's waiting mark in this same round.
     await isolate("DECISION_AUTO_CLOSE_ERROR", () => closeStaleDecisions({
@@ -566,9 +566,10 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     }));
     // Owner decisions: a stuck post, a missing link line, a pending archive, a queued secret request.
     await isolate("OWNER_DECISION_CHECK_ERROR", () => ownerDecisionTick({ ...decisions, enqueue: (id, line) => supervisor.enqueue(id, line), log: (line) => { console.error(line); } }));
-    // Each decision's card on the Toodo chat, its close line, and its thread's waiting mark.
+    // Each decision's card on the Toodo chat, its close line, its form's notice, and its thread's waiting mark.
     await isolate("TOODO_DECISION_ERROR", () => toodoDecisionTick({
-      stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), home: decisions.home, log: (line) => { console.error(line); },
+      stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), home: decisions.home,
+      language: deps.config.ownerLanguage, log: (line) => { console.error(line); },
     }));
     // The owner's batched daytime reminder of the cards still waiting on them.
     await isolate("TOODO_DECISION_REMIND_ERROR", () => remindOwnerDecisions({
@@ -585,8 +586,8 @@ type PollingParts = {
   readonly waits: Waits;
   readonly enqueueWait: SourceEnqueue;
   readonly enqueueSweep: SourceEnqueue;
-  /** The GitHub reads due at `now` (githubPolling). */
-  readonly pollGithub: (now: number) => Promise<void>;
+  readonly pollGithub: (pass: GitHubPass) => Promise<void>;
+  readonly github: GitHubEvents;
   /** Signals waiting to be read, which start a GitHub pass without waiting for githubPollSeconds. */
   readonly githubSignals: GitHubSignals | undefined;
   readonly follow: CiFollowUp;
@@ -597,18 +598,14 @@ type PollingParts = {
 /** The polling task's pass: waits, the GitHub poll when due, queued lane messages when due, and the sources. */
 const pollingPass = (p: PollingParts): (() => Promise<void>) => {
   const { deps, registry, watchdog } = p;
-  let lastGitHub = -Infinity;
+  const schedule = new GitHubSchedule(p.githubSignals);
   let lastLaneMessages = -Infinity;
   return async () => {
-    const polls = [watchdog.track("waits", registry.guard("waits", p.waits.tick(deps.clock.now, deps.run, p.enqueueWait)))
+    const pass = schedule.next(deps.clock.now(), deps.tunables.githubPollSeconds);
+    const polls = [watchdog.track("waits", registry.guard("waits", p.waits.tick(deps.clock.now, deps.run, p.enqueueWait, undefined, pass)))
       .catch((e: unknown) => { console.error(`WAIT_ERROR ${e instanceof Error ? e.message : String(e)}`); })];
-    // Repos fall due at most every githubPollSeconds, checked on that clock; a waiting signal runs a pass at once
-    // without moving it, so a signal never pushes back another repo's due poll.
-    const now = deps.clock.now();
-    const dueCheck = now - lastGitHub >= deps.tunables.githubPollSeconds * 1_000;
-    if (dueCheck || (p.githubSignals?.size ?? 0) > 0) {
-      if (dueCheck) lastGitHub = now;
-      polls.push(watchdog.track("github", registry.guard("github", p.pollGithub(now)))
+    if (pass.issues || pass.sync || pass.named.length || p.github.hasMerges) {
+      polls.push(watchdog.track("github", registry.guard("github", p.pollGithub(pass)))
         .catch((e: unknown) => { console.error(`GITHUB_ERROR ${e instanceof Error ? e.message : String(e)}`); }));
     }
     if (deps.clock.now() - lastLaneMessages >= LANE_MESSAGES_PASS_MS) {
@@ -699,7 +696,7 @@ export const supervise = async (
     readonly configFile?: string;
     /** Gets the automatic update's AutoUpdate once the sweeps made it: the host's Worker starts the app's update with it. */
     readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
-    /** The GitHub event queue's signals the host's Worker relays; without it no repo is covered by events. */
+    /** The host's GitHub queue. Without it PR follow-up waits after startup rather than switching to polling. */
     readonly githubSignals?: GitHubSignals;
   } = {},
   notify: (state: string) => Promise<boolean> = sdNotify, probe = new StartupProbe(), wait: Pause = pause,
@@ -737,10 +734,10 @@ export const supervise = async (
       // A line about the lead (stuck, restarts capped) is a system notice in the Toodo chat's default room.
       announce: (text) => systemPost(undefined, text),
     }));
-    deps = await ensureLeadPane(deps, supervisor);
+    await ensureLeadPane(supervisor);
     const ops = scheduleOps = probe.step("schedules", () => openOperations(deps.config));
     const home = process.env.HOME ?? "";
-    const registry = sources = openEventSources(deps, supervisor, ops, hubCall, home);
+    const registry = sources = openEventSources(deps, supervisor, ops, hubCall, home, AbortSignal.any([signal, stop.signal]));
     const enqueueSweep = registry.enqueueFor("sweeps");
     const enqueueWait = registry.enqueueFor("waits");
     const laneMessageStore = (): LaneMessageStore => (laneMessages ??= openLaneMessages(deps.config));
@@ -751,10 +748,10 @@ export const supervise = async (
     const enqueueToodo = registry.enqueueFor("toodo");
     // An owner message goes the decision's way first, then may go to its task-thread lane (decision-toodo-cards.ts).
     const toodoRouting: LaneThreadRouting = {
-      leadQuestions: supervisor.leadQuestions,
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
+      withdrawForFiles: (key) => withdrawForOwner(deps, key, "the user sent files in its task thread after it (the lead passes them on)"),
       questions: { server: writerServer, ackMs: () => deps.config.laneQuestionAckMs, runnerSupported: (label) => runners?.handle?.accept.laneAnswerSupported(label) ?? false },
       // A direct message is sent now, not at the next 30 s pass; before CI follow-up exists the pass delivers it.
       attempt: async (message) => { await ci?.deliverDecisionAnswer(message); },
@@ -771,22 +768,16 @@ export const supervise = async (
       pollMs: TOODO_CHAT_POLL_MS, log: (line) => { console.error(line); },
       route: (m) => routeToodoOwnerMessage(toodoRouting, chat, m),
     });
-    // The owner's sticky notes reach the lead as STICKY_NOTE events, read like the chat (messenger/toodo-sticky.ts).
-    const toodoStickyInbound = supervisorToodoSticky({
-      mcp: () => new ToodoMcp(deps.tunables.toodoWriter), enqueue: enqueueToodo, now: deps.clock.now,
-      pollMs: TOODO_CHAT_POLL_MS, log: (line) => { console.error(line); },
-    });
     const autopilot = autopilotTask(deps, ops, registry, (event) => {
       if (TOODO_CHAT_WAKE_EVENTS.has(event)) toodoChatInbound.wake();
-      if (TOODO_STICKY_WAKE_EVENTS.has(event)) toodoStickyInbound.wake(event);
     });
     const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall, deps.github));
-    const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"), githubSignals);
+    const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"));
     ci = follow;
     const boot = randomUUID();
     const sweep = sweepTask({
       deps, supervisor, review, registry, enqueue: enqueueSweep, home, boot, watchdog, probe, ...(onAutoUpdate ? { onAutoUpdate } : {}),
-      reports: () => reports, runnerGuard: () => runners?.guard, openPulls: () => github.openPulls(),
+      reports: () => reports, runnerGuard: () => runners?.guard, github,
       // A failed automatic update is also a system notice in the Toodo chat's default room; a failed post is only logged.
       ownerAlert: (text) => {
         void systemPost(undefined, scrubForThread(text, home)).catch((e: unknown) => { console.error(`AUTO_UPDATE_NOTIFY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
@@ -794,8 +785,6 @@ export const supervise = async (
     });
     const retry = leadDelivery(deps, supervisor, systemPost, boot);
     let deliveryError: unknown;
-    // The lead pane is read per request: a pane recreated after startup is in the supervisor, not in deps.
-    const liveStatusDeps = (): StatusDeps => ({ ...deps, config: { ...deps.config, leadPane: supervisor.leadPane } });
     // One index of the archive for the status panel's recently closed lanes, kept across its passes.
     const recentClosed = recentClosedReader(deps.registry, deps.clock.now);
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
@@ -804,20 +793,23 @@ export const supervise = async (
     const decisionCtx = {
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
       taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
+      captures: (d) => laneQuestionCaptures(deps, d),
     } satisfies DecisionContext;
-    const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
+    const notices = ownerNotices({
+      deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore,
+      activities: async () => hub.activities.snapshot(await deps.registry.open()),
+    });
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
       settleWait: (label, waitId) => { waits.settleRemote(label, waitId, enqueueWait); }, systemPost, spawnRunner, signal: AbortSignal.any([signal, stop.signal]),
-      ...(deps.githubTokens ? { githubTokens: deps.githubTokens } : {}),
     });
     await hub.tryOpen((name, work) => probe.step(name, work));
     const routeLaneReports = laneReportsPass({
       deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
       supervisor, activities: hub.activities,
     });
-    // config.json edits apply without a restart: the live keys are written into the config objects every part holds
-    // (this loop's and the supervisor core's), so in-flight events, waits and lanes are untouched.
+    // config.json edits apply without a restart: the live keys are written into the one config object every part holds
+    // (this loop, the supervisor core, the app's lane requests), so in-flight events, waits and lanes are untouched.
     const tellLanesLanguage = async (language: string | undefined): Promise<void> => {
       for (const lane of await deps.registry.open()) {
         if (lane.webManual) continue;
@@ -836,7 +828,7 @@ export const supervise = async (
       const reload = configReloader({
         path: configFile, current: () => deps.config,
         apply: (patch) => {
-          applyConfigPatch([deps.config, supervisor.config], patch);
+          assignConfig(deps.config, patch);
           supervisor.configChanged(Object.keys(patch));
           // Lanes read the language from their brief's footer, written at launch: tell the open ones about a change.
           if ("ownerLanguage" in patch) void tellLanesLanguage(patch.ownerLanguage);
@@ -852,6 +844,8 @@ export const supervise = async (
     petting = setInterval(() => { void watchdog.pet(); }, WATCHDOG_PET_MS);
     const halted = AbortSignal.any([signal, stop.signal]);
     const task = taskRunner(probe, watchdog, wait, halted);
+    // The lead-activity pass below follows the lead's session through this watch.
+    const leadWatch = new OmoWatch();
     tasks = Promise.all([
       // A long-lived stream, not a pass: it reconnects on its own and is not tracked by the watchdog.
       autopilot.events.run(halted),
@@ -859,8 +853,7 @@ export const supervise = async (
         // The Toodo chat's safety poll, not awaited: a slow toodo-server never holds the heartbeat back, and a tick while
         // one runs joins it.
         void registry.guard("toodo", toodoChatInbound.tick()).catch((e: unknown) => { console.error(`TOODO_CHAT_ERROR ${toodoErrorText(e)}`); });
-        void registry.guard("toodo", toodoStickyInbound.tick()).catch((e: unknown) => { console.error(`TOODO_STICKY_ERROR ${toodoErrorText(e)}`); });
-        writeHeartbeat(deps);
+        writeHeartbeat(deps, githubSignals);
       }),
       task("delivery", 5_000, async () => {
         if (!retry.due) return;
@@ -871,7 +864,7 @@ export const supervise = async (
       // toodo-server), so they run beside lead delivery, never in front of it.
       task("notices", 5_000, notices),
       task("sweeps", 30_000, sweep),
-      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, githubSignals, follow, watchdog, questions })),
+      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, github, githubSignals, follow, watchdog, questions })),
       // Lane reports ride their own loop: a GitHub call can hold a polling pass for its whole timeout.
       task("reports", 5_000, routeLaneReports),
       task(AUTOPILOT_TASK, AUTOPILOT_PASS_MS, autopilot.pass),
@@ -879,12 +872,12 @@ export const supervise = async (
       // The observer holds each pass for a change. Space retries even when there is no terminal to watch.
       task("lead-activity", 1_000, leadActivityPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, session: () => supervisor.leadSessionId(),
-        onQuestions: (session, calls) => supervisor.leadQuestions.sample(decisionCtx, session, calls),
-        watch: new OmoWatch(), signal: halted,
+        watch: leadWatch, signal: halted, awaiting: () => readAwaitingReply(stateDir),
+        typing: (ref, on) => chat().typing(parseToodoRef(ref), on),
       })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
-        status: () => collectStatus({ ...liveStatusDeps(), recentClosed }),
+        status: () => collectStatus({ ...deps, recentClosed }),
         quota: sharedQuotaLookup(deps.config),
         cachedQuota: sharedQuotaPeek(deps.config),
         screen: async (key) => {
@@ -897,9 +890,15 @@ export const supervise = async (
           if (!lane) throw new Error(`lane ${key} is not open`);
           return deps.ops.dag(lane);
         },
+        recordedTasks: (key) => readSessionRecord(deps.config.stateDir, key)?.tasks,
         machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
         activities: async () => hub.activities.snapshot(await deps.registry.open()),
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
+        formQuestions: () => readDecisions(deps.config.stateDir).decisions.flatMap((decision) =>
+          // A question that timed out is no longer on its lane's screen: a prompt there now is another one.
+          decision.source === "lane" && decision.state !== "closed" && decision.lane !== undefined
+            && decision.timedOutInLane === undefined
+            && decision.doc === LANE_QUESTION_TOOL_DOC ? [decision.lane] : []),
       })),
     ]);
     probe.close();

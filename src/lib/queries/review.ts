@@ -1,5 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { commands, type ReviewSnapshotId, type SaveReviewSnapshotRequest } from "@/lib/bindings";
+import {
+  commands,
+  type ReviewSnapshotId,
+  type ReviewSummaryRequest,
+} from "@/lib/bindings";
 import { unwrap } from "./command";
 import { queryKeys } from "./keys";
 
@@ -11,6 +15,15 @@ export function useReview(from: string, to: string) {
   return useQuery({
     queryKey: queryKeys.review(from, to),
     queryFn: () => unwrap(commands.reviewPeriod(from, to)),
+  });
+}
+
+/** The summary an agent wrote of the period `request` names, or `null` without one; read only while `enabled`. */
+export function useReviewSummary(request: ReviewSummaryRequest, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.reviewSummary(request),
+    queryFn: () => unwrap(commands.getReviewSummary(request)),
+    enabled,
   });
 }
 
@@ -46,14 +59,6 @@ export function useReviewSnapshot(id: ReviewSnapshotId | null) {
     queryFn: () => unwrap(commands.getReviewSnapshot(id ?? 0)),
     enabled: id !== null,
     staleTime: Infinity,
-  });
-}
-
-export function useSaveReviewSnapshot() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (request: SaveReviewSnapshotRequest) => unwrap(commands.saveReviewSnapshot(request)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.reviewSnapshots }),
   });
 }
 

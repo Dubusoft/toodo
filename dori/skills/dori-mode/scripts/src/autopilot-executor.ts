@@ -3,32 +3,36 @@ import { basename, dirname, join } from "node:path";
 
 import {
   attemptReleased, autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX,
-  ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
+  notStartedReason, ownerEndedAtOf, ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
 } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
 import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
-import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, autopilotLaunchLockPath, liveJudgeDeps, readLaunchStop, reserveAutopilot } from "./autopilot-cli.ts";
+import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, autopilotLaunchLockPath, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
 import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { type LaunchInput, SandboxRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
-import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
+import { type LaunchInput, SandboxRefusal, StartRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
+import { laneReportFile, missingLaneFiles, prerequisitePlans } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
 import type { Lane } from "./registry.ts";
 import { type RepoFacts, readRepoFacts, repoBase } from "./repo-facts.ts";
 import { dequeueLaunch, launchQueue, type QueuedLaunch } from "./routing.ts";
 import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
-import { runnerWorktreeRoot } from "./runner/hub.ts";
+import { laneStartAttempted, readRunnerRows, runnerWorktreeRoot } from "./runner/hub.ts";
 import { laneEventsAfter } from "./runner/lanes-hub.ts";
+import { RUNNER_JOURNAL_RETENTION_MS } from "./runner/serve.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { acquireStateLock } from "./state-lock.ts";
+import { withTaskContext } from "./task-context.ts";
 import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
 /**
  * Durable autopilot executions, one sequence and stable step ids per reserved lane key. Receipts live on the sequence
- * row before a step is verified; an interrupted effect is read back, never guessed. An attempted launch is never sent
- * again, even when a later read proves absence: absence fails this attempt, uncertainty asks the lead once.
+ * row before a step is verified; an interrupted effect is read back, never guessed. A launch whose lane.start may have
+ * left for a runner is never sent again, even when a later read proves absence: absence fails this attempt, uncertainty
+ * asks the lead once. Only a launch a restart interrupted before its lane.start left (launchNeverSent) runs again,
+ * under its own key.
  *
  * HOLD admission has its own row and leaves the launch planned. A queued key is drained only by that same execution,
  * after checking pause and the contract again. Queue presence never proves an attempted launch did not happen.
@@ -63,12 +67,12 @@ type Terminal = "launched" | "review" | "failed" | "ambiguous";
 export const LAUNCH_READBACK_GRACE_MS = 10 * 60_000;
 
 /**
- * Starts of one execution, SANDBOX_RETRY_DELAY_MS apart, that a runner's sandbox check timing out may take. The check
- * runs under the runner's own 30 s limit, which a loaded host overruns; nothing started, so the execution is kept
- * open and admitted again instead of failing the task's attempt.
+ * Starts of one execution, START_RETRY_DELAY_MS apart, that may fail with nothing started before the execution fails the
+ * task's attempt: a start_task toodo-server did not apply, or a runner's sandbox check timing out (it runs under the
+ * runner's own 30 s limit, which a loaded host overruns). Until then the execution stays open and tries again.
  */
-export const SANDBOX_START_ATTEMPTS = 3;
-export const SANDBOX_RETRY_DELAY_MS = 2 * 60_000;
+export const START_ATTEMPTS = 3;
+export const START_RETRY_DELAY_MS = 2 * 60_000;
 
 const sandboxTimedOut = (e: SandboxRefusal): boolean => e.code === "SANDBOX_UNAVAILABLE" && /timed out/.test(e.message);
 
@@ -95,11 +99,18 @@ export type ExecutorResult = {
 export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly stateDir: string;
   readonly ciMergeBase: string;
-  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository" | "ownerRefFailures">;
+  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "workspaceRepository" | "ownerRefFailures" | "taskContext">;
   readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker" | "pause">;
   readonly readLane: (key: string) => Promise<Lane | null | undefined>;
   /** done requires STARTUP_OK evidence; not-done requires positive evidence nothing started, not registry absence. */
   readonly observeLaunch: (input: LaunchInput) => Promise<Observed>;
+  /**
+   * Whether an admission attempted at `since`, by a process that is gone, provably never sent its lane.start: true only
+   * on positive evidence. Meaningless while the launching process lives, since its start may leave the next moment.
+   */
+  readonly launchNeverSent: (input: LaunchInput, since: number) => Promise<boolean>;
+  /** Removes the reservation `token` a dead launch left on lane `key`. */
+  readonly releaseReservation: (key: string, token: string) => Promise<void>;
   readonly place: (input: LaunchInput) => Promise<PlacedLaunch>;
   readonly validate: (input: LaunchInput) => Promise<void>;
   readonly admit: (input: LaunchInput, placed: PlacedLaunch) => Promise<LaunchOutcome>;
@@ -113,7 +124,7 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly makeWorktree: (input: LaunchInput, placed: PlacedLaunch, repo: string, base: string) => Promise<string>;
   readonly notify: (id: string, line: string) => void;
   /** Whether runner `runner` (a label such as `local`) has an admitted connection now. */
-  readonly connected: (runner: string) => boolean;
+  readonly connected: (runner: string) => Promise<boolean>;
   /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
   readonly repoFacts?: (repo: string) => Promise<RepoFacts | undefined>;
 };
@@ -124,6 +135,7 @@ type Execution = {
   readonly title: string;
   readonly contract: AutopilotContract;
   readonly brief: string;
+  readonly resultBrief?: TaskLaunch["resultBrief"];
   /** The lane policy from the task's refs (planTask). Absent in executions planned before it. */
   readonly policy?: LanePolicy;
   readonly input?: LaunchInput;
@@ -132,8 +144,8 @@ type Execution = {
   readonly notStarted?: boolean;
   /** Binding admission returned HOLD after placement passed; no launch effect happened. */
   readonly heldAdmission?: true;
-  /** A start refused by a timed-out sandbox check is admitted again no earlier than this. */
-  readonly sandboxRetryAt?: number;
+  /** A start that failed with nothing started is tried again no earlier than this (START_ATTEMPTS). */
+  readonly startRetryAt?: number;
   /** The runner a step found disconnected before anything started; the execution waits for it to reconnect. */
   readonly runnerWait?: string;
   readonly notified?: boolean;
@@ -168,15 +180,15 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   const reader = deps.toodo();
   const task = await reader.task(taskId);
   if (!task) return { kind: "review" as const, reasons: ["task-missing"] };
-  const [tasks, guidelines, workspaceRepository, ownerRefFailures] = await Promise.all([
-    reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId), reader.ownerRefFailures(task.refs),
+  const [tasks, workspaceRepository, ownerRefFailures] = await Promise.all([
+    reader.tasksByIds(task.dependsOn), reader.workspaceRepository(task.workspaceId), reader.ownerRefFailures(task.refs),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
   const repo = taskRepo(workspaceRepository);
   const repoFacts = repo && deps.repoFacts ? await deps.repoFacts(repo) : undefined;
   const planned = planTask({
-    task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config, workspaceRepository, reportFile,
-    ...(repoFacts ? { repoFacts } : {}),
+    task, tasks: new Map(tasks.map((t) => [t.id, t])), config: deps.config, workspaceRepository, reportFile,
+    plans: prerequisitePlans(deps.stateDir, tasks), ...(repoFacts ? { repoFacts } : {}),
   });
   if (planned.kind === "review") return planned;
   const reasons: string[] = [];
@@ -220,6 +232,12 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
   const state = outcome === "launched" ? "verified" : outcome === "ambiguous" ? "ambiguous" : "failed";
   const reservationId = `${row.lane}/${LAUNCH_ACTION}/${row.target}`;
   const detail = data.reasons?.join(", ") ?? outcome;
+  // The owner ended the lane while it started: its close already settled the attempt and stopped the task.
+  const attempt = deps.store.get(reservationId);
+  if (attempt && ownerEndedAtOf(attempt) !== undefined) {
+    settleOperation(deps.store, deps.now(), row.id, state, detail);
+    return resultOf(data, outcome);
+  }
   const released = outcome === "review" && prerequisiteOnly(data.reasons);
   const settled = await perform(deps.store, deps.now, step(row, "settle", { laneKey: data.laneKey, reservationId, state, base: data.contract.base }),
     async () => {
@@ -238,8 +256,17 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
       async () => deps.queue().some((q) => q.key === data.laneKey) ? "not-done" : "done");
     if (dropped.op.state !== "verified") return resultOf(data, outcome);
   }
+  // The lead hears of it before the writes to Toodo, which may be what fails.
+  // The journal enqueue is idempotent by id. A lost receipt may enqueue the same id, never a second notification.
+  const id = stepId(row, "notice");
+  const notified = await perform(deps.store, deps.now, step(row, "notice", { laneKey: data.laneKey, outcome, detail }), async () => {
+    deps.notify(id, `AUTOPILOT_EXECUTOR_${outcome.toUpperCase()} #${data.taskId} lane=${data.laneKey} ${detail}`);
+    save(deps, row, { notified: true });
+    return { ok: true, detail: "journaled" };
+  }, async () => dataOf(deps.store.get(row.id)!).notified ? "done" : "not-done");
+  if (notified.op.state !== "verified") return resultOf(data, outcome);
   if (outcome === "failed") {
-    const note = `Autopilot ${data.laneKey} did not start: ${detail}`;
+    const note = `${notStartedReason(data.laneKey)}${detail}`;
     const blocked = await perform(deps.store, deps.now, step(row, "blocker", { taskId: data.taskId, note }),
       async () => { await deps.writer.reportBlocker(data.taskId, note); return { ok: true, detail: note }; },
       async () => (await deps.writer.read(data.taskId)).notes.some((n) => n.kind === "blocker" && n.body === note) ? "done" : "not-done");
@@ -248,22 +275,13 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
   if ((outcome === "review" || outcome === "failed") && deps.store.get(stepId(row, "start-task"))?.state === "verified") {
     const current = await deps.writer.read(data.taskId);
     if (current.status === "in_progress" && current.refs.includes(`lane:${data.laneKey}`)) {
-      const reason = `Autopilot ${data.laneKey} did not start: ${detail}`;
+      const reason = `${notStartedReason(data.laneKey)}${detail}`;
       const paused = await perform(deps.store, deps.now, step(row, "pause", { taskId: data.taskId, reason }),
         async () => { await deps.writer.pause(data.taskId, reason); return { ok: true, detail: reason }; },
         async () => (await deps.writer.read(data.taskId)).status === "planned" ? "done" : "not-done");
       if (paused.op.state !== "verified") return resultOf(data, outcome);
     }
   }
-  const notice = step(row, "notice", { laneKey: data.laneKey, outcome, detail });
-  // The journal enqueue is idempotent by id. A lost receipt may enqueue the same id, never a second notification.
-  const id = stepId(row, "notice");
-  const notified = await perform(deps.store, deps.now, notice, async () => {
-    deps.notify(id, `AUTOPILOT_EXECUTOR_${outcome.toUpperCase()} #${data.taskId} lane=${data.laneKey} ${detail}`);
-    save(deps, row, { notified: true });
-    return { ok: true, detail: "journaled" };
-  }, async () => dataOf(deps.store.get(row.id)!).notified ? "done" : "not-done");
-  if (notified.op.state !== "verified") return resultOf(data, outcome);
   settleOperation(deps.store, deps.now(), row.id, state, detail);
   return resultOf(data, outcome);
 };
@@ -277,8 +295,7 @@ const currentContract = async (deps: ExecutorDeps, row: Operation): Promise<read
   const data = dataOf(deps.store.get(row.id)!);
   const fresh = await prepare(deps, data.taskId, Number(row.target));
   if (fresh.kind === "review") return fresh.reasons;
-  if (fresh.contract.version !== data.contract.version || fresh.contract.base !== data.contract.base
-    || fresh.contract.guidelines.hash !== data.contract.guidelines.hash) return ["contract-changed"];
+  if (fresh.contract.version !== data.contract.version || fresh.contract.base !== data.contract.base) return ["contract-changed"];
   if (fresh.task.status !== "planned" && !(fresh.task.status === "in_progress" && fresh.task.refs.includes(`lane:${data.laneKey}`))) return ["task-state-changed"];
   return [];
 };
@@ -312,9 +329,9 @@ const waitForRunner = (deps: ExecutorDeps, row: Operation, label: string, why: s
 const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Promise<ExecutorResult> => {
   let data = dataOf(deps.store.get(row.id)!);
   if (data.outcome) return finish(deps, row);
-  if (data.sandboxRetryAt !== undefined && deps.now() < data.sandboxRetryAt) return resultOf(data, "held");
+  if (data.startRetryAt !== undefined && deps.now() < data.startRetryAt) return resultOf(data, "held");
   if (data.runnerWait !== undefined) {
-    if (!deps.connected(data.runnerWait)) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
+    if (!(await deps.connected(data.runnerWait))) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
     data = save(deps, row, { runnerWait: undefined });
   }
   // Read back an attempted launch before pause or scope checks: its effect may already exist.
@@ -325,6 +342,16 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
       if (!deps.queue().some((q) => q.key === data.laneKey)) return stop(deps, row, "review", ["hold-dropped"]);
       deps.store.put({ ...priorLaunch, state: "planned", detail: "held admission; may retry", updatedAt: deps.now() });
       data = save(deps, row, { heldAdmission: undefined });
+    } else if (priorLaunch.state === "attempted" && await deps.launchNeverSent(data.input!, priorLaunch.updatedAt)) {
+      // The launch lock is held through a launch, so an attempted row found here was left by a process that is gone.
+      // Its reservation goes first: a crash in between leaves no lane, which reads as never sent again.
+      const token = (await deps.readLane(data.laneKey))?.launchReservation;
+      if (token) await deps.releaseReservation(data.laneKey, token);
+      const detail = "interrupted before its lane.start was sent; launching again";
+      deps.store.put({ ...priorLaunch, state: "planned", detail, updatedAt: deps.now() });
+      // A refusal the dead process recorded belongs to that admission, not to the next one's read-back.
+      data = save(deps, row, { notStarted: undefined });
+      deps.out(`AUTOPILOT_LAUNCH_AGAIN ${data.laneKey}: ${detail}`);
     } else {
       // A registered, open lane may still get its runner's late answer: read again next pass rather than settle on a guess.
       if (priorLaunch.state === "attempted" && deps.now() - priorLaunch.updatedAt < LAUNCH_READBACK_GRACE_MS
@@ -337,7 +364,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
         reconciled.state === "verified" ? undefined : [reconciled.detail]);
     }
   }
-  if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
+  if (readPause(deps.pauseFile)) return resultOf(data, "paused");
   const changed = prepared ? undefined : await guard(deps, row);
   if (changed) return changed;
   await perform(deps.store, deps.now, step(row, "prepare", { taskId: data.taskId, laneKey: data.laneKey, version: data.contract.version, base: data.contract.base }),
@@ -365,13 +392,16 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     });
   if (started.op.state !== "verified") {
     if (started.op.state === "ambiguous") return stop(deps, row, "ambiguous", [`at start-task, before any lane launched: ${started.op.detail}`]);
-    return resultOf(data, "held");
+    if (started.op.attempts >= START_ATTEMPTS) return stop(deps, row, "failed", [`start-task: ${started.op.detail}`]);
+    save(deps, row, { startRetryAt: deps.now() + START_RETRY_DELAY_MS });
+    return { ...resultOf(data, "held"), reasons: [started.op.detail] };
   }
   // The lane launches from the rendered brief in memory with the policy from the task's refs; launchLane writes its
   // snapshot once the key is reserved. A resumed execution keeps the machine it was placed on.
   const machine = data.input?.machine ?? data.contract.machine;
   const input: TaskLaunch = {
     kind: "task", key: data.laneKey, title: data.title, briefText: data.brief,
+    ...(data.resultBrief ? { resultBrief: data.resultBrief } : {}),
     // An execution planned before the policy was recorded: a repo-less task always required its report.
     policy: data.policy ?? { requiredReport: data.contract.repo === null },
     done: data.contract.done, mode: data.contract.mode, ...(data.contract.model ? { model: data.contract.model } : {}),
@@ -379,7 +409,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   };
   const beforeLaunch = await guard(deps, row);
   if (beforeLaunch) return beforeLaunch;
-  if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
+  if (readPause(deps.pauseFile)) return resultOf(data, "paused");
   if (deps.store.get(stepId(row, "hold"))?.state === "verified") {
     // A held key left the queue without this execution: a manual launch is never repeated, a manual drop is the lead's call.
     if (await deps.readLane(data.laneKey)) return stop(deps, row, "ambiguous", ["held launch started outside the executor"]);
@@ -414,7 +444,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     return stop(deps, row, "failed", [e instanceof Error ? e.message : String(e)]);
   }
   // Placement and validation wait on the runner: a pause that landed meanwhile still stops the launch.
-  if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
+  if (readPause(deps.pauseFile)) return resultOf(data, "paused");
   // The worktree and validation can take a while: a prerequisite or contract change that landed meanwhile (the lead
   // adding a dependency right after creating a marked task) still stops the launch rather than running the lane.
   const beforeAdmission = await guard(deps, row);
@@ -435,8 +465,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
         else save(deps, row, { heldAdmission: true });
         return { ok: result.kind === "launched" && result.startup.startsWith("STARTUP_OK"), detail: result.kind === "held" ? "queued HOLD" : result.startup };
       } catch (e) {
-        if (e instanceof SandboxRefusal) {
-          sandboxBusy = sandboxTimedOut(e);
+        if (e instanceof StartRefusal) {
+          sandboxBusy = e instanceof SandboxRefusal && sandboxTimedOut(e);
           save(deps, row, { notStarted: true });
         }
         waitFor = disconnectedRunner(e);
@@ -445,9 +475,9 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
       }
     }, () => launchReadback(deps, row));
   if (dataOf(deps.store.get(row.id)!).heldAdmission) return resultOf(data, "held");
-  if (sandboxBusy && admitted.op.state === "failed" && admitted.op.attempts < SANDBOX_START_ATTEMPTS) {
+  if (sandboxBusy && admitted.op.state === "failed" && admitted.op.attempts < START_ATTEMPTS) {
     deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
-    save(deps, row, { notStarted: undefined, sandboxRetryAt: deps.now() + SANDBOX_RETRY_DELAY_MS });
+    save(deps, row, { notStarted: undefined, startRetryAt: deps.now() + START_RETRY_DELAY_MS });
     return { ...resultOf(data, "held"), reasons: [admitted.op.detail] };
   }
   if (waitFor && admitted.op.state === "failed") {
@@ -490,7 +520,7 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       };
       const existing = executions.find((op) => Number(op.target) > state.through && !effectFree(op));
       if (existing) { results.push(resultOf(dataOf(existing), dataOf(existing).outcome!)); continue; }
-      if (readLaunchStop(deps.pauseFile, deps.now())) { results.push({ taskId, kind: "paused" }); continue; }
+      if (readPause(deps.pauseFile)) { results.push({ taskId, kind: "paused" }); continue; }
       if (state.attempts > 0) { results.push({ taskId, kind: "refused" }); continue; }
       const attempt = Math.max(state.through, ...executions.map((op) => Number(op.target))) + 1;
       const ready = await prepare(deps, taskId, attempt);
@@ -501,8 +531,10 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
         continue;
       }
       const laneKey = autopilotLaneKey(taskId, attempt);
+      const brief = withTaskContext(ready.brief, await deps.toodo().taskContext(taskId));
       const data: Execution = {
-        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief, policy: ready.policy,
+        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief, policy: ready.policy,
+        resultBrief: ready.resultBrief,
       };
       row = plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: EXECUTE, target: String(attempt), data: JSON.stringify(data) });
       results.push(await resume(deps, row, true));
@@ -573,7 +605,7 @@ export const liveExecutorDeps = (
     now: flow.clock.now, out: log, err: log, notify,
     lock: () => acquireStateLock(autopilotLaunchLockPath(flow.config.stateDir)),
     readLane: (key) => flow.registry.read(key),
-    repoFacts: (repo) => readRepoFacts(flow.run, repo, flow.config.autopilot.mergeBase, flow.github),
+    repoFacts: (repo) => readRepoFacts(repo, flow.config.autopilot.mergeBase, flow.github),
     observeLaunch: async (input) => {
       const lane = await flow.registry.read(input.key);
       const journaled = laneEventsAfter(flow.config.stateDir, 0).filter(({ label }) => label === machineRunner(input.machine));
@@ -590,6 +622,21 @@ export const liveExecutorDeps = (
       }
       return "unknown";
     },
+    launchNeverSent: async (input, since) => {
+      const { stateDir } = flow.config;
+      // Records that may be gone prove nothing: the journal is pruned by age, and `dori runner remove` drops the
+      // runner's row together with its attempts.
+      if (flow.clock.now() - since >= RUNNER_JOURNAL_RETENTION_MS) return false;
+      if (!readRunnerRows(stateDir).some(({ label }) => label === machineRunner(input.machine))) return false;
+      // Attempts before the journal: a result is journaled before its attempt is dropped, so one of the two shows it.
+      if (laneStartAttempted(stateDir, input.key)) return false;
+      if (laneEventsAfter(stateDir, 0).some(({ frame }) =>
+        (frame.type === "lane.started" && frame.body.key === input.key)
+        || (frame.type === "cmd.result" && frame.body.cmdId.startsWith(`lane-start:${input.key}:`)))) return false;
+      const lane = await flow.registry.read(input.key);
+      return !lane || Boolean(lane.launchReservation && !lane.closedAt && !lane.pane && !lane.launchUnconfirmed);
+    },
+    releaseReservation: async (key, token) => { await flow.registry.releaseReservation(key, token); },
     place: (input) => placeLaunch(flow, input), validate: (input) => validateLaunch(flow, input),
     admit: (input, placed) => admitLaunch(flow, input, placed, log),
     connected: (runner) => flow.ops.connected(runner),

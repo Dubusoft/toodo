@@ -28,19 +28,6 @@ export const LANE_DAG_OUTPUT_CHARS = 160;
 export const LANE_DAG_MAX_BYTES = 256 * 1024;
 
 /**
- * The file the bridge writes: `session`, the omo session the runs belong to; `at`, the epoch milliseconds it wrote them;
- * `runs`, its newest runs (at most LANE_DAG_MAX_RUNS), oldest first; `tasks`, the newest subagents it spawned outside its
- * runs (at most LANE_DAG_MAX_TASKS), oldest first, absent when there are none or from an older bridge.
- */
-export type LaneDagFile = {
-  readonly v: typeof LANE_DAG_VERSION;
-  readonly session: string;
-  readonly at: number;
-  readonly runs: readonly SupervisorDagRun[];
-  readonly tasks?: readonly SupervisorLaneTask[];
-};
-
-/**
  * Lane `key`'s DAG file on its host: under `~/.cache`, which the lane sandbox lets the lane write and the runner reads.
  * Keyed by lane, so a recovered lane's new omo process writes over its predecessor's file.
  */

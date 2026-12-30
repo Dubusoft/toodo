@@ -4,7 +4,7 @@ import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, 
 import { dirname, join } from "node:path";
 import { prepareLeadLaneBrief } from "../src/launch.ts";
 import { laneNotAdoptedFile, laneReportFile } from "../src/lane-files.ts";
-import { laneFollowUps, laneOutputFiles, laneTaskFiles } from "../src/lane-toodo.ts";
+import { laneFollowUps, laneTaskFiles } from "../src/lane-toodo.ts";
 import { checkLaneReportText, installLaneReports, LEAD_ATTACHMENT_ROOTS, missingLaneFiles, prepareLaneAttachment, prepareLaneBrief, protectLaneCollectionDirectory, scanBriefPaths, validateLaneOutput, verifyLaneFileReceipt, writeLaneAttachmentPin } from "../src/lane-files.ts";
 import { checkLaneFilesBody, FILE_LIMITS, LaneFileError, treeDigest, validateLaneTree } from "../src/lane-file-contract.ts";
 import { rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
@@ -551,8 +551,7 @@ test("readers use mapped lane bytes and exclude lead reports and media", async (
   expect(laneReportFile(f.stateDir, key)).toBe(join(f.target, "report.lane.md"));
   expect(existsSync(laneNotAdoptedFile(f.stateDir, key))).toBe(false);
   expect(laneFollowUps(f.stateDir, key, "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
-  expect(laneOutputFiles(f.stateDir, key).map((f) => Buffer.from(f.data).toString())).toEqual(["image"]);
-  expect(laneTaskFiles(f.stateDir, key).map((f) => f.name)).toEqual(["report.md", "shot.png"]);
+  expect(laneTaskFiles(f.stateDir, key).map((f) => [f.name, Buffer.from(f.data).toString()])).toEqual([["report.md", "report"], ["shot.png", "image"]]);
   await installLaneReports(f.stateDir, key, output([file("not-adopted.md")], 2), f.options);
   expect(laneNotAdoptedFile(f.stateDir, key)).toBe(join(f.target, "not-adopted.lane.md"));
   expect(existsSync(laneReportFile(f.stateDir, key))).toBe(false);

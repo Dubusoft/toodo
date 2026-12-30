@@ -3,6 +3,7 @@
  * which posts them to the server.
  */
 import { LocalizedError } from "@/lib/error-messages";
+import { clientHeader } from "@/web/client-id";
 import { serverFetch } from "@/web/connection";
 import { credentials, forgetRejected, proxyRefused, rejectedByServer } from "@/web/session";
 
@@ -40,7 +41,7 @@ export async function invoke<T>(command: string, args: Record<string, unknown> =
   try {
     response = await serverFetch(`/api/rpc/${encodeURIComponent(command)}`, {
       method: "POST",
-      headers: { ...signedIn, "Content-Type": "application/json" },
+      headers: { ...signedIn, ...clientHeader, "Content-Type": "application/json" },
       body: JSON.stringify(args),
       signal: timeout.signal,
     });

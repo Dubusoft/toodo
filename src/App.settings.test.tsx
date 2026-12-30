@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi, onTestFinished } from "vitest";
-import type { Guideline } from "@/lib/bindings";
 import { formatFull, formatWhen } from "@/lib/timeline";
+import { fetchDoriConfig } from "@/web/dori-config";
 import {
   findAlert,
   herdr,
@@ -19,12 +19,13 @@ import {
   toodo,
 } from "@/test/app";
 
-// The server runs without Dori: it answers /api/dori/config with 404.
+// By default the server runs without Dori: it answers /api/dori/config with 404. The default
+// implementation survives vi.resetAllMocks, so a test that needs Dori overrides it for itself.
 vi.mock("@/web/dori-config", async (original) => {
   const { ApiFailure } = await import("@/web/session");
   return {
     ...(await original<typeof import("@/web/dori-config")>()),
-    fetchDoriConfig: () => Promise.reject(new ApiFailure(404, "404 Not Found", null)),
+    fetchDoriConfig: vi.fn(() => Promise.reject(new ApiFailure(404, "404 Not Found", null))),
   };
 });
 
@@ -153,132 +154,6 @@ describe("App: workspaces and settings", () => {
     expect(await screen.findByRole("button", { name: /^site/ })).toBeInTheDocument();
   });
 
-  it("shows a guideline an agent added to the open workspace once the app hears of it", async () => {
-    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
-    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
-    await renderWorkspace();
-    const guidelines = await screen.findByRole("region", { name: "Guidelines" });
-    expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
-    await waitFor(() => expect(mockedEvents.guidelinesChanged.listen).toHaveBeenCalled());
-
-    mocked.listEffectiveGuidelines.mockResolvedValue({
-      status: "ok",
-      data: [{ id: 1, workspaceId: 1, kind: "rule", effect: "unrated", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
-    });
-    const [[onGuidelinesChanged]] = mockedEvents.guidelinesChanged.listen.mock.calls;
-    act(() => {
-      onGuidelinesChanged({ event: "guidelines-changed", id: 4, payload: { workspaceId: 1 } });
-    });
-
-    expect(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" })).toBeInTheDocument();
-    expect(mocked.listEffectiveGuidelines).toHaveBeenLastCalledWith(1);
-  });
-
-  it("shows a global guideline changed elsewhere in the open workspace and in Settings once the app hears of it", async () => {
-    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
-    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
-    await renderWorkspace();
-    const guidelines = await screen.findByRole("region", { name: "Guidelines" });
-    expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
-    await waitFor(() => expect(mockedEvents.guidelinesChanged.listen).toHaveBeenCalled());
-
-    // With none of its own, the workspace lists the global guidelines alone, as Settings do.
-    mocked.listEffectiveGuidelines.mockResolvedValue({
-      status: "ok",
-      data: [{ id: 2, workspaceId: null, kind: "rule", effect: "unrated", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
-    });
-    const [[onGuidelinesChanged]] = mockedEvents.guidelinesChanged.listen.mock.calls;
-    act(() => {
-      onGuidelinesChanged({ event: "guidelines-changed", id: 5, payload: { workspaceId: null } });
-    });
-
-    fireEvent.click(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" }));
-    expect(within(guidelines).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
-    const dialog = await openSettings("AI guidelines");
-    const global = within(dialog).getByRole("region", { name: "AI guidelines" });
-    expect(await within(global).findByRole("listitem", { name: "Rule 1" })).toHaveTextContent("Write English.");
-  });
-
-  it("adds a global guideline in Settings and shows it read-only in every workspace", async () => {
-    const rule: Guideline = { id: 3, workspaceId: null, kind: "rule", effect: "unrated", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 };
-    let global: Guideline[] = [];
-    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo, herdr] });
-    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
-    // An agent has reached the MCP server, so Settings list the AI guidelines before any exists.
-    mocked.mcpServerInfo.mockResolvedValue({
-      url: "http://127.0.0.1:47615/mcp",
-      token: "secret",
-      error: null,
-      instance: "0123456789ab",
-      lastRejection: null,
-      lastAgentAt: 1700000000,
-    });
-    // Neither workspace has guidelines of its own, so each lists the global ones alone.
-    mocked.listEffectiveGuidelines.mockImplementation(async () => ({ status: "ok", data: global }));
-    mocked.addGlobalGuideline.mockImplementation(async () => {
-      global = [rule];
-      return { status: "ok", data: rule };
-    });
-    await renderWorkspace();
-    const guidelines = await screen.findByRole("region", { name: "Guidelines" });
-    expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
-
-    const dialog = await openSettings("AI guidelines");
-    const panel = within(dialog).getByRole("region", { name: "AI guidelines" });
-    expect(within(panel).getByText("No AI guidelines yet.")).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole("button", { name: "Add guideline" }));
-    const form = within(panel).getByRole("form", { name: "Add guideline" });
-    fireEvent.change(within(form).getByRole("textbox", { name: "Guideline" }), { target: { value: "Write English." } });
-    fireEvent.click(within(form).getByRole("button", { name: "Add" }));
-
-    expect(await within(panel).findByRole("listitem", { name: "Rule 1" })).toHaveTextContent("Write English.");
-    expect(mocked.addGlobalGuideline).toHaveBeenCalledWith({ kind: "rule", body: "Write English." });
-    expect(mocked.addGuideline).not.toHaveBeenCalled();
-    // Closing Settings takes their history entry back off; a move to another workspace before that
-    // back lands would push over it and cancel it.
-    await act(async () => {
-      const closed = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
-      fireEvent.keyDown(document, { key: "Escape" });
-      await closed;
-    });
-
-    fireEvent.click(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" }));
-    expect(within(guidelines).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
-    expect(within(guidelines).queryByRole("button", { name: /rule 1$/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^herdr/ }));
-    expect(await screen.findByRole("heading", { name: "herdr" })).toBeInTheDocument();
-    const other = screen.getByRole("region", { name: "Guidelines" });
-    fireEvent.click(await within(other).findByRole("button", { name: "Guidelines 1 rule" }));
-    expect(within(other).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
-    expect(mocked.listEffectiveGuidelines).toHaveBeenLastCalledWith(2);
-  });
-
-  it("lists the AI guidelines in Settings only once an agent is connected", async () => {
-    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
-    renderApp();
-    // Without Dori, an agent that reached the MCP server, or a global guideline, nothing reads them.
-    await waitFor(() => expect(mocked.mcpServerInfo).toHaveBeenCalled());
-    await waitFor(() => expect(mocked.listEffectiveGuidelines).toHaveBeenCalledWith(null));
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
-    await showSettings();
-    const dialog = screen.getByRole("dialog", { name: "Settings" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced", expanded: false }));
-    expect(within(dialog).getByRole("tab", { name: "External AI connections" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("tab", { name: "AI guidelines" })).not.toBeInTheDocument();
-
-    mocked.mcpServerInfo.mockResolvedValue({
-      url: "http://127.0.0.1:47615/mcp",
-      token: "secret",
-      error: null,
-      instance: "0123456789ab",
-      lastRejection: null,
-      lastAgentAt: 1700000000,
-    });
-    // Coming back to the page refetches the server info, which now reports an agent.
-    act(() => void window.dispatchEvent(new Event("visibilitychange")));
-    expect(await within(dialog).findByRole("tab", { name: "AI guidelines" })).toBeInTheDocument();
-  });
-
   it("copies the MCP config for agents", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -355,7 +230,7 @@ describe("App: workspaces and settings", () => {
     onTestFinished(() => void vi.unstubAllGlobals());
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    const dialog = await openSettings("External AI connections");
+    await openSettings("External AI connections");
 
     const panel = await screen.findByRole("region", { name: "Coding agents" });
     expect(await within(panel).findByLabelText("Last rejected agent request")).toHaveTextContent(
@@ -366,9 +241,6 @@ describe("App: workspaces and settings", () => {
     expect(await within(panel).findByRole("status", { name: "Connection test" })).toHaveTextContent(
       "Connected: instance 0123456789ab accepts this token.",
     );
-    // Which instance agents reach sits with the version, under General.
-    fireEvent.click(within(dialog).getByRole("tab", { name: "General" }));
-    expect(within(screen.getByRole("region", { name: "General" })).getByLabelText("Server instance")).toHaveTextContent("0123456789ab");
     const [path, init] = fetch.mock.calls[0];
     expect(path).toBe("/mcp");
     expect(JSON.parse(init?.body as string)).toMatchObject({ method: "initialize" });
@@ -410,12 +282,13 @@ describe("App: workspaces and settings", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "Add machine" }));
-    expect(await screen.findByRole("tab", { name: "Advanced", selected: true })).toBeInTheDocument();
-    expect(screen.getByText("Turn on Dori").closest("details")).not.toHaveAttribute("open");
-    expect(screen.queryByRole("tab", { name: "Set up Dori" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Agent", selected: true })).toBeInTheDocument();
+    expect(screen.getByText("Turn on the agent").closest("details")).not.toHaveAttribute("open");
   });
 
   it("keeps the chat open while the settings are open, and Escape in them closes only them", async () => {
+    // The chat only stays mounted on a server with Dori, so this test needs one.
+    vi.mocked(fetchDoriConfig).mockResolvedValue({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
     fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
@@ -442,10 +315,12 @@ describe("App: workspaces and settings", () => {
     const general = within(dialog).getByRole("tab", { name: "General" });
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(general).toHaveFocus();
-    // General holds the theme and the app language itself, with no pointer to the account menu.
+    // General holds the theme and, under Language, the app language itself, with no pointer to the account menu.
     const region = within(dialog).getByRole("region", { name: "General" });
     expect(within(region).getByRole("group", { name: "Theme" })).toBeInTheDocument();
     expect(within(region).getByRole("combobox", { name: /App language/i })).toBeInTheDocument();
+    const languages = within(region).getByRole("group", { name: "Language" });
+    expect(within(languages).getByRole("combobox", { name: /App language/i })).toBeInTheDocument();
     expect(within(region).queryByText(/account menu/i)).toBeNull();
     expect(within(dialog).getByRole("tab", { name: "Backup & restore" })).toBeInTheDocument();
 
@@ -456,14 +331,16 @@ describe("App: workspaces and settings", () => {
     expect(within(dialog).getByRole("region", { name: "Notifications" })).toBeVisible();
     expect(within(dialog).queryByRole("region", { name: "General" })).not.toBeInTheDocument();
 
-    // Advanced is the last section once its group is opened; End reaches it.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
+    // Every section shows at once, the AI ones between the owner's and the data ones; End reaches the last.
+    expect(within(dialog).getAllByRole("tab").map((tab) => tab.id)).toEqual(
+      ["general", "notifications", "devices", "dori", "connections", "backups", "trash"].map((id) => `settings-tab-${id}`),
+    );
     fireEvent.keyDown(notifications, { key: "End" });
-    const advanced = within(dialog).getByRole("tab", { name: "Advanced" });
-    expect(advanced).toHaveAttribute("aria-selected", "true");
-    expect(advanced).toHaveFocus();
+    const trash = within(dialog).getByRole("tab", { name: "Trash" });
+    expect(trash).toHaveAttribute("aria-selected", "true");
+    expect(trash).toHaveFocus();
 
-    fireEvent.keyDown(advanced, { key: "Escape" });
+    fireEvent.keyDown(trash, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
     expect(account).toHaveFocus();
 

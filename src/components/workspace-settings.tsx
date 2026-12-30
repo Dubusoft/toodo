@@ -13,7 +13,7 @@ import { useUpdateWorkspace } from "@/lib/queries";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** The link a repository reference points to: a URL as it is, `owner/repo` on GitHub; `null` for anything else. */
-export function repositoryUrl(repository: string): string | null {
+function repositoryUrl(repository: string): string | null {
   if (/^https?:\/\/\S+$/.test(repository)) return repository;
   return /^[\w.-]+\/[\w.-]+$/.test(repository) ? `https://github.com/${repository}` : null;
 }

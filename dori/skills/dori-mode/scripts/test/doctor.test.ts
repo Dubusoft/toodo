@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, s
 import { dirname, join } from "node:path";
 
 import { defaultConfig, loadConfig } from "../src/config.ts";
-import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, renderDoctor, runDoctor, runnerChecks, windowsTaskName } from "../src/doctor.ts";
+import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, githubSignInChecks, renderDoctor, runDoctor, runnerChecks, windowsTaskName } from "../src/doctor.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-sandbox-install.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { gatewayView, writeGatewayStatus } from "../src/gateway-status.ts";
@@ -38,7 +38,9 @@ const happyRun: Record<string, Ran> = {
   "systemctl --user show dori-supervisor.service --property=WorkingDirectory --value": ok("/work"),
   "hc --json ls": ok(terminals),
   "hc --json get t1": ok(JSON.stringify({ address: "t1", state: "live" })),
-  "git --version": ok("git version 2.47.1"), "gh --version": ok("gh 2"), "gh auth status": ok(), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
+  "git --version": ok("git version 2.47.1"), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
+  "gh --version": ok("gh version 2.63.0 (2024-11-27)"), "gh api --hostname github.com user --jq .login": ok("ana"),
+  "git credential fill": ok("protocol=https\nhost=github.com\nusername=ana\npassword=git-secret"),
 };
 type Patch = { run?: Record<string, Ran>; gateway?: "live" | "none" | "stale"; free?: number; deps?: Partial<DoctorDeps> };
 const fixture = (patch: Patch = {}) => {
@@ -57,7 +59,7 @@ const fixture = (patch: Patch = {}) => {
   const calls: string[] = [];
   const clock = fakeClock(NOW);
   const run = async (argv: readonly string[]): Promise<Ran> => {
-    const line = argv.join(" ");
+    const line = argv.includes("credential") ? "git credential fill" : argv.join(" ");
     calls.push(line);
     if (argv[0] === "df") return ok(`Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 ${Math.round((patch.free ?? 100) * 1024 * 1024)} 1% /`);
     return table[line] ?? { code: 127, out: "", err: `unexpected ${line}` };
@@ -122,7 +124,8 @@ test("doctor names the sensitive host paths a lane can read, probed through the 
   const backups = join(home, "backups");
   mkdirSync(backups);
   writeFileSync(join(backups, "snap"), "x");
-  // Glob entries are probed match by match: the shared list's history files, the hide list's keys.
+  mkdirSync(join(home, ".local/share/toodo-server"), { recursive: true });
+  writeFileSync(join(home, ".local/share/toodo-server/data"), "x");
   writeFileSync(join(home, ".node_repl_history"), "x");
   mkdirSync(join(home, "keys"));
   writeFileSync(join(home, "keys", "a.pem"), "x");
@@ -138,15 +141,14 @@ test("doctor names the sensitive host paths a lane can read, probed through the 
   const check = find(await runDoctor({ ...f.deps, run: real }), "lane exposure");
   expect(argvs[0]?.slice(0, 3)).toEqual(["env", "DORI_LANE_KEY=doctor-probe", wrapper]);
   expect(check).toMatchObject({ level: "WARN", fix: expect.stringContaining("lane-sandbox-hide") });
-  expect(check.detail).toContain("~/.aws");
-  expect(check.detail).toContain("~/.ssh/id_rsa");
+  expect(check.detail).toContain("~/.local/share/toodo-server");
+  expect(check.detail).not.toContain("~/.aws");
+  expect(check.detail).not.toContain("~/.ssh/id_rsa");
   expect(check.detail).toContain("~/backups");
-  expect(check.detail).toContain("~/.node_repl_history");
+  expect(check.detail).not.toContain("~/.node_repl_history");
   expect(check.detail).toContain("~/keys/a.pem");
   expect(check.detail).not.toContain("~/keys/c.txt");
-  // gh's login file is no longer bound on purpose: a wrapper that hides nothing exposes it like any credential.
-  expect(check.detail).toContain("~/.config/gh/hosts.yml");
-  expect(check.detail).not.toContain("bound on purpose: ~/.config/gh");
+  expect(check.detail).not.toContain("~/.config/gh/hosts.yml");
   // Empty on the host (an empty file, an empty dir) or a public key: not probed.
   for (const no of ["~/.netrc", "~/.kube", "id_rsa.pub"]) expect(check.detail).not.toContain(no);
 
@@ -219,8 +221,8 @@ test("doctor probes lane exposure through the shipped Linux template, whose lane
   writeFileSync(join(bin, "bwrap"), '#!/bin/sh\nprev=\nfor a do [ "$a" = -- ] && exit 0; case "$prev" in --ro-bind|--bind) [ -e "$a" ] || { echo "bwrap: Can\'t find source path $a: No such file or directory" >&2; exit 1; } ;; esac; prev=$a; done\nexit 0\n');
   chmodSync(join(bin, "bwrap"), 0o755);
   process.env.PATH = `${bin}:${PATH}`;
-  mkdirSync(join(home, ".aws"));
-  writeFileSync(join(home, ".aws", "credentials"), "x");
+  mkdirSync(join(home, ".local/share/toodo-server"), { recursive: true });
+  writeFileSync(join(home, ".local/share/toodo-server/data"), "x");
   const real = async (argv: readonly string[], opts?: { cwd?: string }): Promise<Ran> => {
     if (argv[0] !== "env" && argv[1] !== "--check") return f.deps.run(argv, {});
     const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
@@ -305,29 +307,6 @@ test("doctor shows what a lane may write and what it cannot see, read off the in
 
   const failing = async (argv: readonly string[]): Promise<Ran> => (argv.at(-1) === "--explain" ? { code: 2, out: "", err: "usage: lane-sandbox\n" } : f.deps.run(argv, {}));
   expect(find(await runDoctor({ ...f.deps, run: failing }), "lane permissions")).toMatchObject({ level: "WARN", detail: `${wrapper} --explain failed: usage: lane-sandbox` });
-});
-
-test("doctor warns about $HOME dot entries and ~/.dori entries a lane can read that dori does not know, unless hidden", async () => {
-  const f = fixture();
-  const home = f.deps.home;
-  expect(find(await runDoctor(f.deps), "lane home entries")).toMatchObject({ level: "OK" });
-
-  // Known: a shell file, a credential store (hidden by the sandbox), dori's own entries and its credential stores.
-  for (const d of [".aws", ".config/gcloud", ".dori/research", ".dori/state", ".dori/lead"]) mkdirSync(join(home, d), { recursive: true });
-  for (const p of [".zshrc", ".netrc", ".dori/env", ".dori/config.json"]) writeFileSync(join(home, p), "x");
-  expect(find(await runDoctor(f.deps), "lane home entries")).toMatchObject({ level: "OK" });
-
-  // Unknown: a new tool's dot dir, a stray file next to dori's env, and a hidden entry only once it is in the hide list.
-  mkdirSync(join(home, ".newtool"), { recursive: true });
-  mkdirSync(join(home, ".private"), { recursive: true });
-  for (const p of [".dori/env.bak", ".dori/notes", "plain-file"]) writeFileSync(join(home, p), "x");
-  writeFileSync(join(home, ".dori", "lane-sandbox-hide"), `# owner's list\n${join(home, ".private")}\n`);
-  const check = find(await runDoctor(f.deps), "lane home entries");
-  expect(check).toMatchObject({ level: "WARN", detail: "a lane can read ~/.dori/env.bak, ~/.dori/notes, ~/.newtool, which dori does not know; check that none holds a credential", fix: expect.stringContaining("~/.dori/lane-sandbox-hide") });
-  expect(doctorExit(await runDoctor(f.deps))).toBe(0);
-
-  // No lane sandbox on Windows, so nothing to check there.
-  expect((await runDoctor({ ...f.deps, platform: "win32" })).find((c) => c.id === "lane home entries")).toBeUndefined();
 });
 
 test("doctor fails a wrapper whose --check passes without the lane-files marker: the runner refuses its sandboxed lanes", async () => {
@@ -578,30 +557,87 @@ test("the Toodo chat is checked: reachable is OK with the owner messages waiting
   expect(find(await runDoctor({ ...f.deps, toodoChat: async () => { throw new Error("connection refused"); } }), "toodo chat").level).toBe("FAIL");
 });
 
-test("App mode: gh missing or unauthenticated is WARN naming what still uses it, and a github app line is added", async () => {
-  const app = { config: { ...fixture().deps.config, githubApp: true } };
-  const missing = await runDoctor(fixture({ deps: app, run: { "gh --version": { code: 127, out: "", err: "" } } }).deps);
-  expect(find(missing, "gh")).toMatchObject({ level: "WARN", fix: expect.stringContaining("gh auth login") });
-  expect(find(missing, "gh").detail).toContain("dori done check");
-  const unauth = await runDoctor(fixture({ deps: app, run: { "gh auth status": no("", 1) } }).deps);
-  expect(find(unauth, "gh")).toMatchObject({ level: "WARN", fix: "gh auth login, to run those checks by hand" });
-  const healthy = await runDoctor(fixture({ deps: app }).deps);
-  expect(find(healthy, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated (App mode: optional)" });
-  expect(find(healthy, "github app").level).toBe("OK");
-  expect(find(healthy, "github app").detail).toContain("signed in to toodo.dev");
+const GH_USER = "gh api --hostname github.com user --jq .login";
+const SSH = "ssh -oBatchMode=yes -T git@github.com";
+
+test("gh: signed in is OK with its version, login and where the sign-in comes from", async () => {
+  const f = fixture();
+  const stored = find(await githubSignInChecks(f.deps), "gh");
+  expect(stored.level).toBe("OK");
+  for (const part of ["2.63.0", "as ana", "stored"]) expect(stored.detail).toContain(part);
+  const env = find(await githubSignInChecks({ ...f.deps, env: { ...f.deps.env, GH_TOKEN: "env-secret" } }), "gh");
+  expect(env.level).toBe("OK");
+  expect(env.detail).toContain("GH_TOKEN");
+  expect(env.detail).not.toContain("env-secret");
 });
 
-test("without App mode the gh check is unchanged and there is no github app line", async () => {
-  const checks = await runDoctor(fixture().deps);
-  expect(find(checks, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated" });
-  expect(checks.some((c) => c.id === "github app")).toBe(false);
+test.each(["GH_TOKEN", "GITHUB_TOKEN"])("gh: %s alone cannot sign lanes in", async (name) => {
+  const { deps } = fixture();
+  const checks = await githubSignInChecks({
+    ...deps, env: { ...deps.env, [name]: "env-only" },
+    run: (argv, opts) => argv.join(" ") === GH_USER && opts?.env?.GH_TOKEN === "" && opts.env.GITHUB_TOKEN === ""
+      ? Promise.resolve(no("", 4)) : deps.run(argv, opts),
+  });
+  expect(find(checks, "gh")).toMatchObject({ level: "WARN", detail: expect.stringContaining("no gh sign-in"), fix: "gh auth login" });
+  expect(renderDoctor(checks)).not.toContain("env-only");
 });
 
-test("tools and disk: missing git, gh auth, jq or bun are FAIL; free space under the guard is WARN", async () => {
-  const f = fixture({ run: { "git --version": { code: 127, out: "", err: "" }, "gh auth status": no("", 1), "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
+test("gh: missing or signed out is FAIL with the fix, GitHub out of reach is WARN", async () => {
+  const gone = { code: 127, out: "", err: "gh: not found" };
+  const missing = find(await githubSignInChecks(fixture({ run: { "gh --version": gone, [GH_USER]: gone } }).deps), "gh");
+  expect(missing).toMatchObject({ level: "FAIL", fix: expect.stringContaining("https://cli.github.com") });
+  const signedOut = find(await githubSignInChecks(fixture({ run: { [GH_USER]: { code: 4, out: "", err: "not logged in" } } }).deps), "gh");
+  expect(signedOut).toMatchObject({ level: "FAIL", fix: expect.stringContaining("gh auth login") });
+  const offline = find(await githubSignInChecks(fixture({ run: { [GH_USER]: { code: 1, out: "", err: "error connecting to api.github.com" } } }).deps), "gh");
+  expect(offline.level).toBe("WARN");
+});
+
+test("git push: an https sign-in is OK with its username, and SSH is not tried", async () => {
+  const f = fixture();
+  const checks = await runDoctor(f.deps);
+  expect(find(checks, "git push")).toMatchObject({ level: "OK", detail: "https://github.com as ana" });
+  expect(f.calls).not.toContain(SSH);
+  expect(renderDoctor(checks)).not.toContain("git-secret");
+});
+
+test("git push: a token stored as the username is not printed", async () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  const checks = await githubSignInChecks(fixture({ run: { "git credential fill": ok(`username=${token}\npassword=x-oauth-basic`) } }).deps);
+  expect(find(checks, "git push").level).toBe("OK");
+  expect(renderDoctor(checks)).not.toContain(token);
+});
+
+test("git push: without an https sign-in GitHub's SSH greeting is OK for SSH origins only, else FAIL with the fix", async () => {
+  const none = { "git credential fill": no("", 128) };
+  const greeting = "Hi ana! You've successfully authenticated, but GitHub does not provide shell access.";
+  const ssh = find(await githubSignInChecks(fixture({ run: { ...none, [SSH]: { code: 1, out: "", err: greeting } } }).deps), "git push");
+  expect(ssh.level).toBe("OK");
+  for (const part of ["as ana", "SSH origin"]) expect(ssh.detail).toContain(part);
+  const denied = find(await githubSignInChecks(fixture({ run: { ...none, [SSH]: { code: 255, out: "", err: "git@github.com: Permission denied (publickey)." } } }).deps), "git push");
+  expect(denied).toMatchObject({ level: "FAIL", fix: expect.stringContaining("gh auth setup-git") });
+});
+
+test("git push: the machine sign-in works even without a runner directory", async () => {
+  const f = fixture();
+  rmSync(defaultRunnerDir(f.deps.home), { recursive: true });
+  expect(find(await githubSignInChecks(f.deps), "git push").level).toBe("OK");
+});
+
+test("a worker host needs both gh and git sign-ins", async () => {
+  const f = fixture();
+  writeFileSync(join(defaultRunnerDir(f.deps.home), RUNNER_PATHS.identity), JSON.stringify({ label: "worker" }));
+  expect((await githubSignInChecks(f.deps)).map((c) => c.id)).toEqual(["gh", "git push"]);
+});
+
+test("the GitHub App line says it only delivers webhooks and is not checked", async () => {
+  const app = find(await runDoctor(fixture().deps), "github app");
+  expect(app).toMatchObject({ level: "OK", detail: expect.stringContaining("only delivers webhooks") });
+});
+
+test("tools and disk: missing git, jq or bun are FAIL; free space under the guard is WARN", async () => {
+  const f = fixture({ run: { "git --version": { code: 127, out: "", err: "" }, "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
   const checks = await runDoctor(f.deps);
   expect(find(checks, "git").level).toBe("FAIL");
-  expect(find(checks, "gh")).toMatchObject({ level: "FAIL", fix: "gh auth login" });
   expect(find(checks, "jq").level).toBe("FAIL");
   expect(find(checks, "bun").level).toBe("FAIL");
   const low = fixture({ free: 5 });
@@ -656,8 +692,8 @@ test("item 6: doctor fails on lanes whose recovery is exhausted and warns on lan
   await registry.write({ ...base, key: "fine-lane" });
   const checks = (await runDoctor(f.deps)).filter((c) => c.id === "lane recovery");
   expect(checks.map((c) => [c.level, c.detail])).toEqual([
-    ["FAIL", "exhausted, not relaunched or nudged: dead-lane (3 attempts)"],
-    ["WARN", "pending, not nudged: held-lane"],
+    ["FAIL", "exhausted, not relaunched: dead-lane (3 attempts)"],
+    ["WARN", "pending: held-lane"],
   ]);
   expect(doctorExit(await runDoctor(f.deps))).toBe(1);
 });

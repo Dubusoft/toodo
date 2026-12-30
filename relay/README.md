@@ -9,7 +9,8 @@ payload.
   limit.
 - `src/host.ts`: `HostRelay`, one Durable Object per host id on the WebSocket Hibernation API: the uplink's key
   proof and its toodo.dev link check, the sessions, their windows, and the timeouts. Socket state lives in the
-  sockets' attachments, so it survives hibernation.
+  sockets' attachments, so it survives hibernation. `unlink(tokenHash)`, which toodo.dev's Worker calls through its
+  `HOSTS` binding, ends the uplink a machine token authenticated once that machine is unlinked.
 - The wire format and limits are shared with the host and clients in `src/lib/relay/wire.ts`.
 
 ## Configuration

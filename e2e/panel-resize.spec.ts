@@ -77,7 +77,7 @@ test("floats the chat over the details, each in its own place, with the one used
   // The details keep the box they had alone; the chat keeps its corner and overlaps them.
   expect(both.details).toEqual(alone);
   expect(both.chat.right).toBeCloseTo(1920 - 16, 0);
-  expect(both.chat.bottom).toBeCloseTo(1000 - 80, 0);
+  expect(both.chat.bottom).toBeCloseTo(1000 - 16, 0);
   const shared = overlap(both.chat, both.details);
   expect(await topAt(app, shared.x, shared.y)).toBe("chat");
 

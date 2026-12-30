@@ -5,6 +5,7 @@ import { oracleCheck } from "./autopilot-oracle.ts";
 import { isRecord } from "./guards.ts";
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
+import type { Lane } from "./registry.ts";
 import type { Wait } from "./waits.ts";
 import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 
@@ -29,10 +30,13 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  *   target `<the highest attempt number it covers>`, state verified, data `{ note? }`. Attempts it covers no longer refuse
  *   the task, so its next launch is attempt n+1.
  * The owner's word also reaches the predicate through the Toodo task itself (ownerSignal): a task paused after its latest
- * attempt holds, and once a wait set after that pause ends, the attempt counts as covered without a re-arm row.
- * A failed attempt is also covered once the task's contract changed since its reservation (its description, refs other
- * than `lane:` or criteria no longer match the row's fingerprint), up to AUTO_RETRY_LIMIT attempts since the owner's last
- * re-arm: the cause of the failure was fixed, so autopilot retries it by itself.
+ * attempt holds, and once a wait set after that pause ends, the attempt counts as covered without a re-arm row. A task
+ * with no attempt left to judge holds the same way when it was paused after it was marked for autopilot or re-armed.
+ * When the owner ends a lane of the task, its latest attempt gets `ownerEndedAt` (ms, markOwnerEnd). Only the owner
+ * releases such an attempt: marking the task for autopilot again covers it, and a changed contract does not.
+ * Any other failed attempt is also covered once the task's contract changed since its reservation (its description, refs
+ * other than `lane:` or criteria no longer match the row's fingerprint), up to AUTO_RETRY_LIMIT attempts since the
+ * owner's last re-arm: the cause of the failure was fixed, so autopilot retries it by itself.
  */
 
 export { LAUNCH_ACTION, REARM_ACTION };
@@ -44,7 +48,7 @@ export const OWNER_REF = /^owner:\S+$/;
  * a thread that must hold at least one owner message, or `invalid` for a value starting with `toodo` in no known form.
  * The same grammar warns when the task is written: server/src/mcp/tools/autopilot-contract.ts.
  */
-export type OwnerRefTarget =
+type OwnerRefTarget =
   | { readonly kind: "message"; readonly message: number; readonly channel?: number; readonly thread?: number }
   | { readonly kind: "thread"; readonly thread: number }
   | { readonly kind: "invalid" };
@@ -118,21 +122,32 @@ export type ToodoTask = {
   readonly resolution: "merged" | "completed" | "not_adopted" | null;
   readonly dependsOn: readonly number[];
   readonly refs: readonly string[];
-  readonly criteria: readonly { readonly text: string; readonly kind: string; readonly target?: string }[];
+  readonly criteria: readonly { readonly id: number; readonly text: string; readonly kind: string; readonly target?: string }[];
   /** `until` in seconds; a waiting in-progress task reads status planned with this set. */
   readonly wait: { readonly until: number; readonly status: string } | null;
   /** Marked for autopilot in toodo. */
   readonly autopilot: boolean;
+  /** Seconds: since when it is marked; absent while it is not. */
+  readonly autopilotAt?: number;
+  /** Seconds: when the owner pressed Resume on the paused task; absent when nobody did or its status moved since. */
+  readonly resumeRequestedAt?: number;
   /** `YYYY-MM-DD`, or null when the task has no due date. */
   readonly dueDate: string | null;
   /** Seconds: the latest move back to `planned` after work started (a pause, a wait's pause or a reopen); null when none since the latest start. */
   readonly pausedAt: number | null;
+  /** The reason recorded with the move that `pausedAt` names; absent when none. */
+  readonly pausedReason?: string;
   /** Seconds: when a wait was last set on the task (the progress note toodo records with `wait_task`); null when never. */
   readonly waitSetAt: number | null;
   /** Seconds: the latest completion (`milestones.completedAt`), unless the task was reopened after it; absent when none. */
   readonly completedAt?: number;
-  /** The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones. */
-  readonly notes?: readonly { readonly kind: string; readonly body: string }[];
+  /** What a finished task concluded; absent when it records nothing. */
+  readonly completionNote?: string;
+  /**
+   * The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones but those
+   * `closed`: replaced or withdrawn. `byOwner`: the owner made the decision.
+   */
+  readonly notes?: readonly { readonly kind: string; readonly body: string; readonly closed?: true; readonly byOwner?: true }[];
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -150,10 +165,10 @@ export type AutopilotConfig = {
   readonly quotaProvider?: string;
 };
 
-export const TICK_SEC_MIN = 30;
-export const TICK_SEC_MAX = 3600;
-export const QUOTA_CACHE_SEC_MIN = 30;
-export const QUOTA_CACHE_SEC_MAX = 900;
+const TICK_SEC_MIN = 30;
+const TICK_SEC_MAX = 3600;
+const QUOTA_CACHE_SEC_MIN = 30;
+const QUOTA_CACHE_SEC_MAX = 900;
 
 export const DEFAULT_AUTOPILOT: AutopilotConfig = {
   executor: false,
@@ -222,28 +237,59 @@ export const taskFingerprint = (task: ToodoTask): string =>
 export const AUTO_RETRY_LIMIT = 3;
 
 /**
- * What the owner did to a task after its latest attempt (`attemptAt`, ms), as Toodo shows it: `paused` when the task was
- * paused (or reopened) back to planned since then and no wait was set after that pause, `waiting` while a wait set after
- * the pause runs, `released` once that wait has ended (its next launch runs again); undefined when it was not paused since.
+ * What the owner did to a task since `since` (ms: its latest attempt, see ledgerState), as Toodo shows it: `paused`
+ * when the task was paused (or reopened) back to planned since then and no wait was set after that pause, `waiting`
+ * while a wait set after the pause runs, `released` once that wait has ended (its next launch runs again); undefined
+ * when it was not paused since.
  */
-export type OwnerSignal = "paused" | "waiting" | "released";
+type OwnerSignal = "paused" | "waiting" | "released";
 
-export const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | undefined => {
-  if (task.pausedAt === null || task.pausedAt * 1000 < attemptAt) return undefined;
+const ownerSignal = (task: ToodoTask, since: number): OwnerSignal | undefined => {
+  if (task.pausedAt === null || task.pausedAt * 1000 < since) return undefined;
   if (task.waitSetAt === null || task.waitSetAt < task.pausedAt) return "paused";
   return task.wait !== null ? "waiting" : "released";
 };
 
 /**
- * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal
- * released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt; `last` is the
- * highest attempt number taken or covered (0: none), so the next attempt is `last + 1`. `signal` is ownerSignal against
- * the latest attempt above the re-arm, present only when the task was given and it has one. `changed` is set when that
- * latest attempt failed and the task's contract changed since its reservation, so it counts as covered (`through` is
- * its number); `retryLimit` when the contract changed but AUTO_RETRY_LIMIT attempts were taken since the last re-arm,
- * so it stays uncovered.
+ * Whether the owner marked `task` for autopilot again after ending its lane at `endedAt` (ms), with no pause since. The
+ * end took the mark off, so a mark from the same second is a new one.
  */
-export type LedgerState = {
+const markedAgain = (task: ToodoTask, endedAt: number): boolean =>
+  task.autopilotAt !== undefined && task.autopilotAt >= Math.floor(endedAt / 1000) && task.autopilotAt >= (task.pausedAt ?? 0);
+
+/** Whether the owner asked to resume `task` since `since` (ms: its latest attempt); a later one needs a new request. */
+const resumeRequested = (task: ToodoTask, since: number): boolean =>
+  task.resumeRequestedAt !== undefined && task.resumeRequestedAt * 1000 >= since;
+
+/** Starts the reason of the executor's own pause of a task it started for lane `laneKey` but launched nothing for. */
+export const notStartedReason = (laneKey: string): string => `Autopilot ${laneKey} did not start: `;
+
+/**
+ * Whether the latest pause of `task` only waits for its prerequisites, so nobody has to resume it: toodo-server's own
+ * pause when an unfinished prerequisite was added (`Waiting on #<id> ...`, which the blocker note written with it tells
+ * from a person's reason that reads alike), or the executor's pause of one of `attempts` it released (attemptReleased).
+ */
+const prerequisitePause = (task: ToodoTask, attempts: readonly Operation[]): boolean => {
+  const reason = task.pausedReason;
+  if (reason === undefined) return false;
+  if (reason.startsWith("Waiting on #")) {
+    const body = `Paused: waiting on ${reason.slice("Waiting on ".length)}`;
+    return task.notes?.some((note) => note.kind === "blocker" && note.body === body) ?? false;
+  }
+  return attempts.some((op) => attemptReleased(op) && reason.startsWith(notStartedReason(laneKeyOf(op) ?? "")));
+};
+
+/**
+ * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal,
+ * markedAgain or resumeRequested released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt;
+ * `last` is the highest attempt number taken or covered (0: none), so the next attempt is `last + 1`. `signal` is
+ * ownerSignal against the latest attempt above the re-arm, or without one against the task's mark for autopilot or its
+ * re-arm (`released` too when markedAgain or resumeRequested), present only when the task was given and it has one.
+ * `changed` is set when that latest attempt failed and the task's contract changed since its reservation, so it counts
+ * as covered (`through` is its number); `retryLimit` when the contract changed but AUTO_RETRY_LIMIT attempts were taken
+ * since the last re-arm and the owner released none of them, so it stays uncovered.
+ */
+type LedgerState = {
   readonly attempts: number; readonly last: number; readonly through: number; readonly ambiguous: boolean; readonly live: boolean;
   readonly signal?: OwnerSignal; readonly changed?: true; readonly retryLimit?: true;
 };
@@ -252,15 +298,26 @@ export type LedgerState = {
 export const ledgerRows = (store: OperationStore): Operation[] =>
   store.list().filter((op) => (op.action === LAUNCH_ACTION || op.action === REARM_ACTION) && op.lane.startsWith("toodo:"));
 
+const rearmsOf = (rows: readonly Operation[], taskId: number): Operation[] =>
+  rows.filter((op) => op.action === REARM_ACTION && op.lane === `toodo:${taskId}`);
+
 /** The highest attempt number a re-arm of `taskId` covers, 0 when it was never re-armed. */
 export const rearmedThrough = (rows: readonly Operation[], taskId: number): number =>
-  Math.max(0, ...rows.filter((op) => op.action === REARM_ACTION && op.lane === `toodo:${taskId}`).map((op) => Number(op.target)));
+  Math.max(0, ...rearmsOf(rows, taskId).map((op) => Number(op.target)));
+
+/** When `taskId` was last re-armed (ms), 0 when it never was. */
+const rearmedAt = (rows: readonly Operation[], taskId: number): number =>
+  Math.max(0, ...rearmsOf(rows, taskId).map((op) => op.at));
 
 const rowsOf = (rows: readonly Operation[], taskId: number): Operation[] =>
   rows.filter((op) => op.action === LAUNCH_ACTION && op.lane === `toodo:${taskId}`);
 
 /** The lane key of a task's launch attempt: deterministic, so the reservation names its lane before it exists. */
 export const autopilotLaneKey = (taskId: number, attempt: number): string => `ap-${taskId}-${attempt}`;
+
+/** Whether an autopilot attempt launched the lane: its key is one of its own task's attempts. */
+export const isAutopilotLane = (lane: { readonly key: string; readonly task?: number }): boolean =>
+  lane.task !== undefined && new RegExp(`^ap-${lane.task}-\\d+$`).test(lane.key);
 
 export const laneKeyOf = (op: Operation): string | undefined => {
   try {
@@ -276,6 +333,12 @@ export const reservedTaskOf = (rows: readonly Operation[], laneKey: string): num
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 };
 
+/**
+ * The keys of `lanes` that still run for their task. One whose task's result is handed over only stays open for its
+ * owner: its task may run again meanwhile, and counts as any task whose lane ended.
+ */
+export const laneRuns = (lanes: readonly Lane[]): Set<string> => new Set(lanes.filter((l) => !l.finished).map((l) => l.key));
+
 /** A row still running: open (planned/attempted), or verified with its laneKey an open registry lane. */
 const rowLive = (op: Operation, openLanes: ReadonlySet<string>): boolean => {
   if (OPEN_STATES.includes(op.state)) return true;
@@ -285,7 +348,7 @@ const rowLive = (op: Operation, openLanes: ReadonlySet<string>): boolean => {
 };
 
 /** The task fingerprint recorded at a launch attempt's reservation (`data.fingerprint`), else undefined (a row written before it was recorded). */
-export const fingerprintOf = (op: Operation): string | undefined => {
+const fingerprintOf = (op: Operation): string | undefined => {
   try {
     const data = JSON.parse(op.data ?? "") as unknown;
     return isRecord(data) && typeof data.fingerprint === "string" ? data.fingerprint : undefined;
@@ -304,6 +367,14 @@ export const attemptReleased = (op: Operation): boolean => {
   } catch { return false; }
 };
 
+/** When the owner ended a lane of the task after launch attempt `op` (`data.ownerEndedAt`, ms), else undefined. */
+export const ownerEndedAtOf = (op: Operation): number | undefined => {
+  try {
+    const data = JSON.parse(op.data ?? "") as unknown;
+    return isRecord(data) && typeof data.ownerEndedAt === "number" ? data.ownerEndedAt : undefined;
+  } catch { return undefined; }
+};
+
 /** The data of launch attempt `op` marked released (attemptReleased), keeping the rest of it. */
 export const releaseAttempt = (op: Operation): string => {
   let data: unknown;
@@ -312,7 +383,7 @@ export const releaseAttempt = (op: Operation): string => {
 };
 
 /** The machine a launch attempt was reserved on (`data.machine`), else undefined (a row written before it was recorded). */
-export const reservedMachineOf = (op: Operation): string | undefined => {
+const reservedMachineOf = (op: Operation): string | undefined => {
   try {
     const data = JSON.parse(op.data ?? "") as unknown;
     return isRecord(data) && typeof data.machine === "string" ? data.machine : undefined;
@@ -377,13 +448,14 @@ export const settledDoneOutcome = (store: OperationStore, laneKey: string): stri
  * its PR merged) marks it done. Returns the line for the lead, or undefined when no launch attempt names the lane (not an
  * autopilot lane), the row already has an outcome, or the launch itself was settled failed or ambiguous. A failed task
  * is not relaunched as it is: the predicate holds or refuses it until the owner covers the attempt (a re-arm, or a pause
- * and then a wait that ends) or its contract changes (ledgerState `changed`, up to AUTO_RETRY_LIMIT attempts).
+ * and then a wait that ends) or its contract changes (ledgerState `changed`, up to AUTO_RETRY_LIMIT attempts). `quiet` is
+ * for a lane its owner ended (lane-end.ts): the lead gets no line and no later reminder of it.
  */
-export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string): string | undefined => {
+export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string, quiet = false): string | undefined => {
   const op = ledgerRows(store).find((row) => laneKeyOf(row) === laneKey);
   if (!op || outcomeOf(op) !== undefined || op.state === "failed" || op.state === "ambiguous") return undefined;
   const data = JSON.stringify({
-    ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed", followUp: "due",
+    ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed", ...(quiet ? {} : { followUp: "due" }),
   });
   if (failed === undefined) {
     store.put({ ...op, state: "verified", detail: `lane ${laneKey} closed done`, data, updatedAt: now });
@@ -393,6 +465,7 @@ export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: s
   const why = redactSecrets(failed.replace(/\s+/g, " ").trim()).slice(0, 200);
   const head = `#${taskId} lane=${laneKey} attempt=${op.target}`;
   store.put({ ...op, state: "failed", detail: `lane ${laneKey} closed without finishing${why ? `: ${why}` : ""}`, data, updatedAt: now });
+  if (quiet) return undefined;
   return `${LANE_FAILED_EVENT} ${head}${why ? ` ${why}` : ""}: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to ${AUTO_RETRY_LIMIT} attempts since the last re-arm)`;
 };
 
@@ -420,6 +493,16 @@ export const markLaneToodo = (store: OperationStore, now: number, laneKey: strin
   const data = JSON.parse(op.data ?? "{}") as Record<string, unknown>;
   store.put({ ...op, data: JSON.stringify({ ...data, toodo: mark }), updatedAt: now });
   return true;
+};
+
+/**
+ * Records on the latest launch attempt of `taskId`, if it has one, that the owner ended a lane of the task at `now`,
+ * whether the attempt launched that lane or a manual start did.
+ */
+export const markOwnerEnd = (store: OperationStore, now: number, taskId: number): void => {
+  const op = rowsOf(ledgerRows(store), taskId).sort((a, b) => Number(b.target) - Number(a.target))[0];
+  if (!op) return;
+  store.put({ ...op, data: JSON.stringify({ ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), ownerEndedAt: now }) });
 };
 
 /** A task whose autopilot lane closed at least the follow-up window ago while the task is still not done (autopilot-tick.ts unfinishedLine). */
@@ -499,29 +582,57 @@ export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outco
   return ids;
 };
 
+/** The latest attempt of `taskId` above its last re-arm; a released one (attemptReleased) does not count. */
+const latestAttempt = (rows: readonly Operation[], taskId: number): Operation | undefined => {
+  const rearmed = rearmedThrough(rows, taskId);
+  return rowsOf(rows, taskId).filter((op) => !attemptReleased(op) && Number(op.target) > rearmed)
+    .sort((a, b) => Number(b.target) - Number(a.target))[0];
+};
+
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
  * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own
- * pause of a cancelled lane's task), or when a pause and an ended wait followed it (ownerSignal).
+ * pause of a cancelled lane's task), when the owner asked to resume the task after it (resumeRequested), or when a
+ * pause and an ended wait followed it (ownerSignal). Once the owner ended the task's lane, a changed contract no longer
+ * covers it; marking the task for autopilot again does (markedAgain). With no attempt above the re-arm, the owner's
+ * latest word to run the task (its mark for autopilot or the re-arm) stands in for the attempt, so a pause after it
+ * holds until the owner resumes the task; a pause that only waits for prerequisites (prerequisitePause) does not.
  */
 export const ledgerState = (rows: readonly Operation[], taskId: number, openLanes: ReadonlySet<string>, task?: ToodoTask): LedgerState => {
   const all = rowsOf(rows, taskId);
   // A released attempt (attemptReleased) launched nothing: it is not counted or judged, but its number stays taken.
   const mine = all.filter((op) => !attemptReleased(op));
   const rearmed = rearmedThrough(rows, taskId);
-  const latest = mine.filter((op) => Number(op.target) > rearmed).sort((a, b) => Number(b.target) - Number(a.target))[0];
-  const fingerprint = task && latest?.state === "failed" ? fingerprintOf(latest) : undefined;
+  const latest = latestAttempt(rows, taskId);
+  const endedAt = latest && ownerEndedAtOf(latest);
+  const fingerprint = task && latest?.state === "failed" && endedAt === undefined ? fingerprintOf(latest) : undefined;
   const changed = fingerprint !== undefined && taskFingerprint(task!) !== fingerprint;
-  const retryLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
-  const released = changed && !retryLimit;
-  const signal = task && latest && !released ? ownerSignal(task, latest.at) : undefined;
-  const through = released || signal === "released" ? Number(latest!.target) : rearmed;
+  const overLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
+  const released = changed && !overLimit;
+  const again = task !== undefined && endedAt !== undefined && markedAgain(task, endedAt);
+  const since = latest?.at ?? Math.max((task?.autopilotAt ?? 0) * 1000, rearmedAt(rows, taskId));
+  const requested = task !== undefined && resumeRequested(task, since);
+  const judged = task && !released && (latest !== undefined || !prerequisitePause(task, all));
+  const signal = again || requested ? "released" : judged ? ownerSignal(task, since) : undefined;
+  const through = latest && (released || signal === "released") ? Number(latest.target) : rearmed;
+  const retryLimit = overLimit && signal !== "released";
   const counted = mine.filter((op) => Number(op.target) > through);
   return {
     attempts: counted.length, last: Math.max(through, ...all.map((op) => Number(op.target))), through,
     ambiguous: counted.some((op) => op.state === "ambiguous"), live: mine.some((op) => rowLive(op, openLanes)),
     ...(signal ? { signal } : {}), ...(released ? { changed: true } : {}), ...(retryLimit ? { retryLimit: true } : {}),
   };
+};
+
+/**
+ * The attempt that used up the owner's resume request on planned `task`: it ended before the task started, which would
+ * have cleared the request, so the request covers no attempt anymore and the judge never launches for it. Undefined
+ * without a request, and while the task still runs or launches by itself.
+ */
+export const spentResume = (rows: readonly Operation[], task: ToodoTask, openLanes: ReadonlySet<string>): Operation | undefined => {
+  if (task.resumeRequestedAt === undefined) return undefined;
+  const ledger = ledgerState(rows, task.id, openLanes, task);
+  return ledger.live || ledger.attempts === 0 ? undefined : latestAttempt(rows, task.id);
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -531,7 +642,7 @@ export type VerdictKind = "LAUNCH" | "HOLD" | "REFUSE";
 
 export const REFUSE_REASONS = [
   "not-flagged", "owner-ref-missing", "owner-ref-unverified", "criteria-missing", "oracle-missing", "experience-missing", "task-missing", "not-planned", "prerequisite-missing",
-  "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
+  "prerequisite-open", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
   "retry-limit",
 ] as const;
 export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot", "decision-open"] as const;
@@ -622,7 +733,7 @@ export type JudgeContext = {
   readonly ownerRefFailures: ReadonlyMap<string, string>;
 };
 
-export type JudgeInput = JudgeContext & { readonly taskId: number };
+type JudgeInput = JudgeContext & { readonly taskId: number };
 
 const REFUSE_SET: ReadonlySet<string> = new Set(REFUSE_REASONS);
 const ORDER: readonly Reason[] = [...REFUSE_REASONS, ...HOLD_REASONS];
@@ -638,8 +749,8 @@ const laneRefLive = (input: JudgeInput, key: string): boolean => {
   return owner === undefined || owner === input.taskId;
 };
 
-/** A dependency counts as satisfied only when done with resolution merged or completed. */
-export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done" && (dep.resolution === "merged" || dep.resolution === "completed");
+/** A dependency counts as satisfied once it is done, whatever its resolution (merged, completed, or not adopted). */
+export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done";
 
 const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: readonly number[] = []): Verdict => {
   const reasons = ORDER.filter((r) => found.has(r));
@@ -650,9 +761,11 @@ const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: rea
 /**
  * Judges one task on its own (no slot assignment; judgeAll adds that). Every failing reason is collected; the verdict
  * is REFUSE if any reason is a refusal, else HOLD if any reason holds, else LAUNCH. Reasons come in REFUSE_REASONS then
- * HOLD_REASONS order. Any earlier launch attempt that is not covered refuses. The owner covers it with a re-arm, or by
+ * HOLD_REASONS order. Any earlier launch attempt that is not covered refuses. The owner covers it with a re-arm, by
+ * resuming the paused task in the app, or by
  * pausing the task and then setting a wait: paused without a wait it holds `paused`, while that wait runs it holds
- * `waiting`, and once the wait ends it judges afresh as attempt n+1. A failed attempt is also covered by itself once the
+ * `waiting`, and once the wait ends it judges afresh as attempt n+1. After ending the task's lane, the owner covers the
+ * attempt by marking the task for autopilot again. Any other failed attempt is also covered by itself once the
  * task's description, refs or criteria change (the cancelled close paused the task, so it reads planned), and the task
  * judges afresh as attempt n+1; after AUTO_RETRY_LIMIT attempts since the last re-arm such a change refuses
  * `retry-limit` instead, until the owner re-arms it.
@@ -679,8 +792,7 @@ export const judge = (input: JudgeInput): Verdict => {
       const dep = tasks.get(depId);
       if (!dep) { found.add("prerequisite-missing"); continue; }
       if (dep.workspaceId !== task.workspaceId) found.add("cross-workspace-prerequisite");
-      if (dep.status === "done" && dep.resolution === "not_adopted") found.add("prerequisite-not-adopted");
-      else if (!depSatisfied(dep)) {
+      if (!depSatisfied(dep)) {
         found.add("prerequisite-open");
         if (dep.workspaceId === task.workspaceId && dep.refs.some((ref) => OWNER_REF.test(ref) && task.refs.includes(ref))) siblingChain.push(depId);
       }

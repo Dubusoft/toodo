@@ -1,1 +1,0 @@
-Keep external references in refs and record outcomes in completion notes. Toodo stores these strings without interpreting them. Use add_progress_note with kind "decision" for a choice and its reason, kind "progress" for a milestone, and report_blocker for a blocker.

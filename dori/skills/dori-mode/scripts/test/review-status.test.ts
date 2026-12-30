@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
+import { decisionDeliveryTick } from "../src/decision-delivery.ts";
+import { routeFormSubmission } from "../src/decision-inbound.ts";
+import { SqliteLaneMessages } from "../src/lane-messages.ts";
 import { closeOwnerDecision, type DecisionContext } from "../src/owner-decisions.ts";
 import type { Lane } from "../src/registry.ts";
 import { type ReviewExecution, type ReviewJobRecord, ReviewJobs } from "../src/review-jobs.ts";
@@ -7,7 +10,7 @@ import type { ReviewReceipt } from "../src/review-receipt.ts";
 import { reviewStatusTick, ReviewStatusStore, type ReviewStores } from "../src/review-status.ts";
 import { ReviewExemptions } from "../src/review-exempt.ts";
 import { readDecisions } from "../src/decision-store.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-11-14T12:00:00Z");
 const REPO = "acme/app";
@@ -126,10 +129,32 @@ describe("review status tick", () => {
       await expect(closeOwnerDecision(w.decisions, id, { text: "ok" })).rejects.toMatchObject({ code: "DECISION_BAD_CHOICE" });
       expect(w.jobs.get("j2")?.capReached?.ownerDecision).toBeUndefined();
       const closed = await closeOwnerDecision(w.decisions, id, { text: "ok", choice });
-      expect(closed.review).toEqual({ jobId: "j2", outcome: w.jobs.get("j2")!.capReached!.ownerDecision!.outcome });
+      expect(closed).toMatchObject({ state: "closed", choice });
       expect(w.jobs.get("j2")?.capReached?.ownerDecision?.decisionId).toBe(id);
       outcomes.push(w.jobs.get("j2")!.capReached!.ownerDecision!.outcome);
     }
     expect(outcomes).toEqual(["continue", "rereview", "hold"]);
+  });
+
+  test("a review limit form records the owner's choice with no command; dismissing holds", async () => {
+    for (const [answers, choice, outcome] of [[[{ item: "D1", choice: 2 }], 2, "rereview"], [[], 3, "hold"]] as const) {
+      const w = await world();
+      w.put(...cappedPair());
+      await w.tick();
+      const store = new SqliteLaneMessages(storePath(w.dir));
+      cleanups.unshift(() => store.close());
+      const opened = readDecisions(w.dir).decisions[0]!;
+      expect(opened.form?.items).toMatchObject([{ id: "D1", allowText: false }]);
+      const emit = async (id: string, line: string): Promise<void> => { w.events.push([id, line]); };
+      const routing = {
+        stateDir: w.dir, now: w.decisions.now, store: () => store, lanes: async () => [], emit, log: () => {},
+      };
+      await routeFormSubmission(routing, "toodo:thread/222", { id: "50", content: "Submitted", attachments: [] },
+        { messageId: 1, answers: [...answers] });
+      expect(w.jobs.get("j2")?.capReached?.ownerDecision).toBeUndefined();
+      await decisionDeliveryTick({ ...w.decisions, enqueue: emit, log: () => {} }, store, async () => []);
+      expect(readDecisions(w.dir).decisions[0]).toMatchObject({ state: "closed", choice });
+      expect(w.jobs.get("j2")?.capReached?.ownerDecision).toMatchObject({ decisionId: opened.id, outcome });
+    }
   });
 });

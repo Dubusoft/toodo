@@ -146,6 +146,18 @@ describe("supervisorSecretHandler", () => {
     expect(refusal(ctx)).toMatchObject({ code: "RUNNER_SECRET_OUTDATED", detail: "runner speaks proto 5; secrets need proto 6" });
   });
 
+  test("a toodo.read op the supervisor does not serve is a BAD_REQUEST, and nothing is read", async () => {
+    const { supervisor } = handshake();
+    let read = false;
+    const { handler } = harness({ toodoReader: async () => { read = true; return { ok: true, text: "{}", truncated: false }; } });
+    const ctx = context(supervisor, 10);
+    await handler(LABEL, runnerControl(HEAD, "toodo.read", { rid: RID, key: "lane-a", op: "guidelines" }), ctx);
+    expect(ctx.replies).toEqual([{
+      type: "toodo.read.result", body: { rid: RID, ok: false, code: "TOODO_LANE_BAD_REQUEST", detail: "toodo.read needs op get [id], search with a query, context [id] or document with an id [offset]" },
+    }]);
+    expect(read).toBe(false);
+  });
+
   test("another runner's lane or an unknown lane is DENIED and logged as forged, with no audit", async () => {
     const { supervisor } = handshake();
     const { handler, logs } = harness();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,7 +12,7 @@ import {
 import { Registry } from "../src/registry.ts";
 import { kindStatusText } from "../src/owner-post.ts";
 import { questionKey, screenQuestion } from "../src/ask-user.ts";
-import { type Status, statusPages } from "../src/status.ts";
+import { type Status, statusText } from "../src/status.ts";
 
 const AT = Date.parse("2026-10-21T00:53:36.000Z");
 
@@ -69,10 +69,10 @@ const deps = (over: Partial<StatusPanelDeps> = {}): StatusPanelDeps => ({
   ...over,
 });
 
-test("a watched snapshot holds the /status pages and the /quota text of the same read, and every lane's screen", async () => {
+test("a watched snapshot holds the `dori status` text and the /quota text of the same read, and every lane's screen", async () => {
   const snapshot = await collectPanel(deps(), true);
   expect(snapshot.at).toBe(AT);
-  expect(snapshot.status).toEqual(statusPages(status));
+  expect(snapshot.status).toEqual([statusText(status)]);
   expect(snapshot.quota).toEqual({
     text: quotaReportText(await quota(AbortSignal.timeout(1000)), AT, "Asia/Seoul"),
     fetchedAt: AT - 40_000,
@@ -200,6 +200,19 @@ test("the recent-closed reader returns the archive's latest closed lanes, at mos
   expect(new Set(reads).size).toBe(registry.archivedKeys().length);
 });
 
+test("recording lanes are left out of the recent-closed lanes and take no place of a lane that did work", async () => {
+  const registry = new Registry(mkdtempSync(join(tmpdir(), "status-panel-recorders-")));
+  const closed = (key: string, at: number, records?: string) =>
+    registry.write({ key, title: "t", brief: "b", done: "d", thread: "none", openedAt: new Date(AT - 3_600_000).toISOString(), closedAt: new Date(at).toISOString(), ...(records ? { records } : {}) });
+  const keys = Array.from({ length: 30 }, (_, i) => `ws-1-${String(i).padStart(2, "0")}`);
+  for (const [i, key] of keys.entries()) {
+    await closed(key, AT - i * 1000);
+    await closed(`rec-${key}-1`, AT + 60_000 - i * 1000, key);
+  }
+  const lanes = await recentClosedReader(registry, () => AT)(new Set());
+  expect(lanes.map((lane) => lane.key)).toEqual(keys);
+});
+
 test("a lane's public status wins over its last report row, and a report kind outside the four status kinds sends none", async () => {
   const row = (kind: string) => ({ id: "ap-2-1:0:1", lane: "ap-2-1", generation: 0, seq: 1, kind, text: "synthetic", at: AT - 60_000 }) as never;
   const publicStatus = { text: "public words", kind: "progress", at: AT - 5_000, version: 1 } as never;
@@ -220,6 +233,39 @@ test("a result public status is sent with the stage and checks of its post", asy
     status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, publicStatus }, status.lanes[1]!] }),
   }), false);
   expect(snapshot.lanes[0]!.report).toEqual({ kind: "result", text: "public words", at: AT - 5_000, state });
+});
+
+test("a lane's omo session is sent on its row, open or closed, and left out when unknown", async () => {
+  const closedAt = new Date(AT - 600_000).toISOString();
+  const snapshot = await collectPanel(deps({
+    status: async () => ({
+      ...status, lanes: [{ ...status.lanes[0]!, omoSession: "session-1" }, status.lanes[1]!],
+      recentClosed: [{ key: "ap-5-1", ageMin: 80, machine: "local", omoSession: "session-5", closedAt }],
+    }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.omoSession])).toEqual([["ap-1-1", "session-1"], ["ap-2-1", undefined]]);
+  expect("omoSession" in snapshot.lanes[1]!).toBe(false);
+  expect(snapshot.recentClosed?.[0]?.omoSession).toBe("session-5");
+});
+
+test("a closed lane is sent with the tasks its work was recorded on, each once in order, and never as a lane of a task", async () => {
+  const closedAt = new Date(AT - 600_000).toISOString();
+  const closed = (key: string) => ({ key, ageMin: 80, machine: "local", workspace: 1, closedAt });
+  const recorded: Record<string, readonly number[]> = { "ws-1-a": [22, 21, 22], "ws-1-b": [] };
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, recentClosed: [closed("ws-1-a"), closed("ws-1-b"), closed("ws-1-c")] }),
+    recordedTasks: (key) => recorded[key],
+  }), false);
+  expect(snapshot.recentClosed?.map((lane) => [lane.key, lane.task, lane.recordedTasks])).toEqual([
+    ["ws-1-a", null, [22, 21]], ["ws-1-b", null, undefined], ["ws-1-c", null, undefined],
+  ]);
+});
+
+test("a lane that waits for its owner is sent with when it closes", async () => {
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed", closesAt: 5_000 }] }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.closesAt])).toEqual([["ap-1-1", undefined], ["ap-2-1", undefined], ["ap-3-1", 5_000]]);
 });
 
 test("only a lane the owner took over is sent with takeover", async () => {
@@ -261,6 +307,59 @@ test("an asking lane carries its prompt, keyed as the runner checks an answer an
   expect("question" in snapshot.lanes[1]!).toBe(false);
 });
 
+test("a question dialog of a lane whose tool question has an open form is not sent as a question", async () => {
+  const dialog = "? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
+  const permission = readFileSync(join(import.meta.dir, "fixtures", "omo-permission-prompt.txt"), "utf8");
+  const source = (text: string, formQuestions?: readonly string[]) => deps({
+    screen: async (key) => ({ text: key === "ap-1-1" ? text : "❯ " }),
+    ...(formQuestions ? { formQuestions: () => formQuestions } : {}),
+  });
+  const inForm = (await collectPanel(source(dialog, ["ap-1-1"]), true)).lanes[0]!;
+  expect(inForm.asking).toBe(true);
+  expect(inForm.questionInForm).toBe(true);
+  expect("question" in inForm).toBe(false);
+  // A selection list has no form card, so its prompt is sent as before.
+  const selection = (await collectPanel(source(permission, ["ap-1-1"]), true)).lanes[0]!;
+  expect(selection.asking).toBe(true);
+  expect(selection.question?.options).toContain("Allow once");
+  expect("questionInForm" in selection).toBe(false);
+  // While the runner reports the lane asking, a read that misses the dialog keeps the lane in its form; once the runner
+  // stops reporting it, the lane is no longer asking.
+  const asking = (text: string, laneAsking: boolean) => deps({
+    status: async () => ({ ...status, lanes: status.lanes.map((lane) =>
+      lane.key === "ap-1-1" && laneAsking ? { ...lane, asking: true as const } : lane) }),
+    screen: async (key) => ({ text: key === "ap-1-1" ? text : "❯ " }), formQuestions: () => ["ap-1-1"],
+  });
+  const missed = (await collectPanel(asking("❯ redrawing", true), true)).lanes[0]!;
+  expect([missed.asking, missed.questionInForm, "question" in missed]).toEqual([true, true, false]);
+  const unreadable = (await collectPanel({ ...asking("", true), screen: async () => { throw new Error("offline"); } }, true)).lanes[0]!;
+  expect([unreadable.asking, unreadable.questionInForm]).toEqual([true, true]);
+  const settled = (await collectPanel(asking("❯ ", false), true)).lanes[0]!;
+  expect(["asking" in settled, "questionInForm" in settled]).toEqual([false, false]);
+  const listed = (await collectPanel(asking(permission, true), true)).lanes[0]!;
+  expect(["questionInForm" in listed, listed.question?.options]).toEqual([false, expect.arrayContaining(["Allow once"])]);
+  // A lane without such a decision, or a panel without the dep, is unchanged.
+  for (const lanes of [["ap-2-1"], undefined]) {
+    const plain = (await collectPanel(source(dialog, lanes), true)).lanes[0]!;
+    expect(plain.question?.options).toEqual(["staging", "production"]);
+    expect("questionInForm" in plain).toBe(false);
+  }
+});
+
+test("a question dialog the runner marks as its tool call's is left to the form before the form opens", async () => {
+  const dialog = "? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
+  const permission = readFileSync(join(import.meta.dir, "fixtures", "omo-permission-prompt.txt"), "utf8");
+  const marked = (text: string) => deps({
+    screen: async (key) => (key === "ap-1-1" ? { text, toolQuestion: true as const } : { text: "❯ " }),
+  });
+  const pending = (await collectPanel(marked(dialog), true)).lanes[0]!;
+  expect([pending.asking, pending.questionInForm, "question" in pending]).toEqual([true, true, false]);
+  expect(pending.screen).toEqual({ text: dialog });
+  // A selection list has no form card, so its prompt is still sent.
+  const selection = (await collectPanel(marked(permission), true)).lanes[0]!;
+  expect(["questionInForm" in selection, selection.question?.options]).toEqual([false, expect.arrayContaining(["Allow once"])]);
+});
+
 test("only a lane with an owner/name repo links its pull request", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({
@@ -290,7 +389,7 @@ test("an unwatched snapshot carries the cached quota without a live read, reads 
   expect(reads).toBe(0);
   expect(snapshot.quota).toEqual(watched.quota);
   expect(snapshot.lanes.map((lane) => lane.screen)).toEqual([null, null]);
-  expect(snapshot.status).toEqual(statusPages(status));
+  expect(snapshot.status).toEqual([statusText(status)]);
   expect((await unwatched(() => undefined)).quota).toBeNull();
   expect(reads).toBe(0);
 });

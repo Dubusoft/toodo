@@ -6,7 +6,7 @@ import { type Lane, ownerDriven, statusOf } from "./registry.ts";
 import type { SweepView } from "./sweep-view.ts";
 
 /**
- * Resumes the goal a lane parked on its own blocking question or request once the answer reached it. The lane footer
+ * Resumes the goal a lane parked on its own blocking question once the answer reached it. The lane footer
  * tells it to set its goal blocked and end its turn while it waits, and omo lets neither the model (update_goal sets only
  * complete or blocked) nor an answer typed into the pane (it reactivates only mechanical blocks) make that goal active
  * again; `/goal resume` does. An answer counts as reached only on positive proof: the close text typed in (`relayed`, or
@@ -30,9 +30,15 @@ const reachedAt = (d: OwnerDecision, sends: readonly Send[]): number | undefined
   return acks.length ? Math.max(...acks) : undefined;
 };
 
-/** Still on its way to the lane: open, or closed with its close text not typed in yet and not given up on (DECISION_RELAY_FAILED). */
+/**
+ * Still on its way to the lane: open, or closed with its close text not typed in yet and not given up on
+ * (DECISION_RELAY_FAILED). Not one the lane went ahead without after it timed out there (`wentAheadAt`): the lane did
+ * not park on it, so left unanswered it never holds the resume of a newer ask that was answered.
+ */
 const inFlight = (d: OwnerDecision): boolean =>
-  d.state !== "closed" || d.relay === undefined || (d.relay.state === "failed" && d.relay.reportedAt === undefined);
+  d.wentAheadAt === undefined
+  && (d.state !== "closed" || d.relay === undefined
+    || (d.relay.state === "failed" && d.relay.reportedAt === undefined));
 
 /** The acked `dori lane send` messages of `lanes` (lane-send.ts laneSendId). */
 const laneSends = (deps: FlowDeps, lanes: readonly Lane[]): Send[] => {
@@ -41,10 +47,10 @@ const laneSends = (deps: FlowDeps, lanes: readonly Lane[]): Send[] => {
   finally { store.close(); }
 };
 
-export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admitted: (machine?: string) => boolean = () => true): Promise<string[]> => {
+export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admitted: (machine?: string) => Promise<boolean> = async () => true): Promise<string[]> => {
   // A web-manual lane runs no goal to resume: its owner drives it. One the owner took over keeps its answered asks
   // pending (goalResume unset), so the first tick after the release resumes its goal.
-  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !ownerDriven(l) && admitted(l.machine));
+  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !ownerDriven(l));
   const decisions = readDecisions(deps.config.stateDir).decisions;
   const asksOf = (lane: Lane) => decisions.filter((d) => d.source === "lane" && d.blocking && d.lane === lane.key && d.goalResume === undefined && askedThisSession(d, lane));
   const asking = lanes.filter((l) => asksOf(l).length);
@@ -53,6 +59,7 @@ export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admi
   const reads: LaneReads = view ?? deps.ops;
   const out: string[] = [];
   for (const lane of asking) {
+    if (!(await admitted(lane.machine))) continue;
     const asks = asksOf(lane).map((d) => ({ d, at: reachedAt(d, sends) }));
     const due = asks.filter((a) => a.at !== undefined).map((a) => a.d);
     if (!due.length || asks.some((a) => a.at === undefined && inFlight(a.d))) continue;

@@ -38,45 +38,24 @@ export type Restart = {
   readonly force?: true;
 };
 /**
- * One report obligation per claimed or finished lane (lane-outcomes.ts): opened by its first LANE_DONE_CLAIMED,
- * LANE_CLOSED or CI_MERGED, joined by later ones, closed by `dori reported <key>`. `since` is the first outcome's enqueue
- * time.
+ * One finish record per claimed or finished lane (lane-outcomes.ts): opened by its first claim, LANE_CLOSED or
+ * CI_MERGED and joined by later ones. `since` is the first event's enqueue time, `last` the latest one's (absent in a
+ * record of an older dori).
  */
 export type LaneOutcome = {
   readonly lane: string;
   readonly since: number;
-  /** The first outcome line, cut; reminders and the cold handoff carry it. Absent when reported before any outcome. */
-  readonly line?: string;
+  readonly last?: number;
   readonly events?: readonly string[];
-  readonly reportedAt?: number;
-  /** The claim (its `at`) the report answered, when its receipt named one: another claim opens the obligation again. */
-  readonly reportedClaim?: string;
-  readonly note?: string;
-  /** When an outcome first reached the lead's delivery log (after a cold restart, only once confirmed). */
-  readonly deliveredAt?: number;
-  /**
-   * The lead-events.log size when the outcome was delivered. The turn-end trigger waits until the take cursor
-   * (inbox.takenOffset) reaches it: a turn that ends before the lead took the outcome is not its reporting turn.
-   */
-  readonly deliveredUpto?: number;
-  /** A working pane observation made after delivery and after the take (deliveredUpto); idle/done can now end that turn. */
-  readonly deliveredWorking?: true;
-  /** UNREPORTED events enqueued so far, and when the last one was. */
-  readonly reminders?: number;
-  readonly remindedAt?: number;
-  /** The first push pointer that carried it: its push escalation clock starts there at the earliest. */
-  readonly pushedAt?: number;
-  /** Opened by a done claim and no LANE_CLOSED/CI_MERGED joined yet: a rejected claim drops the row. */
+  /** Opened by a done claim and no LANE_CLOSED/CI_MERGED joined yet: a rejected claim drops the record. */
   readonly claim?: true;
-  /** A done claim joined the row (kept when a real outcome joins it, unlike `claim`). */
+  /** A done claim joined the record (kept when a real outcome joins it, unlike `claim`). */
   readonly claimed?: true;
-  /** A claim whose one result post the supervisor still owes (autoReport `final`): no reminder while its lane's claim reads owed (lane-outcomes.ts). */
-  readonly final?: true;
   /** The PR heads its CI_MERGED events named. */
   readonly heads?: readonly string[];
-  /** An event of the row woke the lead (urgent, not quiet): later finish events with nothing new stay quiet (lane-outcomes.ts). */
+  /** An event of the record woke the lead (urgent, not quiet): later finish events with nothing new stay quiet. */
   readonly woke?: true;
-  /** Events that joined with nothing new for the lead: they wake no one (lane-outcomes.ts). */
+  /** Events that joined with nothing new for the lead: they wake no one. */
   readonly quiet?: readonly string[];
 };
 /**
@@ -105,7 +84,7 @@ export type Journal = {
   readonly inbox?: Inbox;
   /** Forced restarts of the last hour: the restart cap (delivery.restartMaxPerHour). */
   readonly forcedRestarts?: readonly ForcedRestart[];
-  /** Finished lanes and whether the lead has reported them to the owner (lane-outcomes.ts). */
+  /** The finish records of claimed and finished lanes (lane-outcomes.ts). */
   readonly outcomes?: readonly LaneOutcome[];
   /** Decision events and whether the lead has resolved them (decision-obligations.ts). */
   readonly pending?: readonly Obligation[];
@@ -113,13 +92,16 @@ export type Journal = {
 /**
  * `takenOffset`: lead-events.log is taken (`dori inbox take` receipts) up to this byte, always a line end. `mode` is the
  * delivery mode the cursor was kept under, `sessionSince` the last LEAD_RESTARTED, `capNotice` the hour of the last
- * restart-cap notice.
+ * restart-cap notice, `modelFailure` the lead's failing model calls until one succeeds, `stuck` a lead stuck without an
+ * error until it finishes a turn.
  */
 export type Inbox = {
   readonly takenOffset: number;
   readonly mode?: string;
   readonly sessionSince?: number;
   readonly capNotice?: number;
+  readonly modelFailure?: ModelFailure;
+  readonly stuck?: StuckLead;
   readonly push?: InboxPush;
 };
 /**
@@ -127,6 +109,16 @@ export type Inbox = {
  * and the first push attempt for this untaken range (the escalation clock starts there at the earliest).
  */
 export type InboxPush = { readonly at: number; readonly upto: number; readonly attempts: number; readonly batch: string; readonly first: number; readonly untakenLogged?: true };
+/**
+ * The lead's model calls have failed since `since`, across restarts: `restarted` once the supervisor restarted the lead
+ * for it, `told` once the owner heard that no (further) restart follows.
+ */
+export type ModelFailure = { readonly since: number; readonly restarted?: true; readonly told?: true };
+/**
+ * The lead was found stuck at `since`: `restarted` once the supervisor restarted it for that, `told` what the owner last
+ * heard instead of a restart (one long tool call, a restart that waits on its children, one that did not help).
+ */
+export type StuckLead = { readonly since: number; readonly restarted?: true; readonly told?: "tool" | "wait" | "repeat" };
 export type ForcedRestart = { readonly at: number; readonly cause: string };
 export type OutboxItem = { readonly id: string; readonly text: string; readonly attempts?: number; readonly retryAt?: number };
 
@@ -139,10 +131,10 @@ export class SuperviseError extends Error {}
 export class TransientSuperviseError extends SuperviseError {}
 
 /** The window of the restart cap (delivery.restartMaxPerHour). */
-export const RESTART_CAP_WINDOW_MS = 60 * 60_000;
+const RESTART_CAP_WINDOW_MS = 60 * 60_000;
 
-/** How often retention runs (from reportTick, once per loop pass at most). */
-export const RETAIN_EVERY_MS = 60 * 60_000;
+/** How often retention runs (from journalTick, once per loop pass at most). */
+const RETAIN_EVERY_MS = 60 * 60_000;
 
 /** The bytes of `path` from `from` to `to`. */
 const readRange = (path: string, from: number, to: number): Buffer => {
@@ -181,7 +173,7 @@ export class JournalCore {
   readonly wakes: WakeMeter;
   private nextRetain = 0;
 
-  constructor(public deps: FlowDeps) {
+  constructor(readonly deps: FlowDeps) {
     mkdirSync(deps.config.stateDir, { recursive: true });
     this.eventLog = join(deps.config.stateDir, "lead-events.log");
     try { this.store = openStore(deps.config.stateDir, deps.clock.now); } catch (e) {

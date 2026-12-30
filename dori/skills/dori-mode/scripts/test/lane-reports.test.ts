@@ -12,11 +12,11 @@ import { setPublicStatus } from "../src/lane-toodo.ts";
 import { type LaneReportStore, putReportRows, readReportRows, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
-import { type FlowDeps, watchTick } from "../src/done-flow.ts";
+import { claimDone, type FlowDeps, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
-import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
+import { depsFor, fakeClock, fakeLaneTaskWriter, fakePull, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { fakeLaneSocket } from "./fake-lane-socket.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 import { laneOwnerWait, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
@@ -24,9 +24,9 @@ import { type DecisionContext, openedLine, openLaneDecision, type OpenResult } f
 import { routeFormSubmission } from "../src/decision-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import {
-  LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionItems,
+  LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, toolQuestionItems,
 } from "../src/runner/decision-text.ts";
-import { ackLaneMessage, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
+import { ackLaneMessage, openLaneMessages, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
 import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
 
 // The CLI cases spawn `bun src/cli.ts`; a loaded full run on a small host needs more than bun's default 5 s per test.
@@ -222,8 +222,8 @@ test("routing: a milestone written after the lane's done claim withdraws it, eve
   const line = journal.find(([id]) => id === `claim-withdrawn:${rework.id}`)?.[1] ?? "";
   expect(line).toStartWith("LANE_NOT_DONE local-lane the lane withdrew its done claim");
   expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe("lead-urgent");
-  // The lane withdrew the claim itself: it is not steered with [LEAD] not done.
-  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text).some((t) => t.startsWith("[LEAD] not done"))).toBe(false);
+  // The lane withdrew the claim itself: it is not steered with [system] not done.
+  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text).some((t) => t.startsWith("[system] not done"))).toBe(false);
 
   // Rows routed before the next claim (here in the same pass, ahead of it) leave that claim standing.
   store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "rework pushed", at: T0 + 2 });
@@ -232,6 +232,93 @@ test("routing: a milestone written after the lane's done claim withdraws it, eve
   const claimed = await deps.registry.read("local-lane");
   expect(claimed && statusOf(claimed)).toBe("done-claimed");
   expect(claimed?.claim?.evidence).toBe("pr acme/app#3 again");
+});
+
+/** A claiming lane on a task, with a pane and an open PR; `run` is one supervisor life over the same state dir. */
+const restartable = async () => {
+  const dir = stateDir();
+  const clock = fakeClock(T0);
+  const run = () => {
+    const world = newWorld();
+    world.prList = [fakePull({ number: 3, state: "OPEN", headRefOid: "a".repeat(40) })];
+    const toodo = fakeLaneTaskWriter();
+    const deps = { ...depsFor(world, clock, dir), laneTaskWriter: toodo.writer };
+    const store = new SqliteLaneReports(storePath(dir));
+    cleanups.push(() => store.close());
+    const events: string[] = [];
+    const route = () => routeReports(deps, store, (id) => { events.push(id); });
+    const notices = () => {
+      const messages = openLaneMessages(deps.config);
+      try { return messages.list().map((m) => m.id); } finally { messages.close(); }
+    };
+    const notified = () => world.ops.filter((o) => o.op === "notify").length;
+    return { deps, store, toodo, events, route, notices, notified };
+  };
+  const first = run();
+  await first.deps.registry.write(lane(dir, { task: 42, done: "merged acme/app#3" }));
+  first.store.append({ lane: "local-lane", generation: 0, kind: "done", text: "done", evidence: "sha", at: T0 });
+  return { clock, run, first };
+};
+
+/** A call that never answers: the supervisor is killed inside it, so nothing after it runs. */
+const killedIn = () => {
+  let entered = () => {};
+  const reached = new Promise<void>((resolve) => { entered = resolve; });
+  return { reached, call: (): Promise<never> => { entered(); return new Promise<never>(() => {}); } };
+};
+
+const REVIEW = ["review", 42, ["pr:https://github.com/acme/app/pull/3", "lane:local-lane"]];
+
+test.each(["no crash", "killed before its side effects"])("done claim, %s: task in review, runner and lane told once", async (crash) => {
+  const t = await restartable();
+  let life = t.first;
+  if (crash === "no crash") await life.route();
+  else {
+    const kill = killedIn();
+    void routeReports({ ...life.deps, laneTaskWriter: { ...life.toodo.writer, review: kill.call } }, life.store, () => {});
+    await kill.reached;
+    expect(life.notices()).toEqual([]);
+    life = t.run();
+    await life.route();
+  }
+  expect(life.toodo.calls).toEqual([REVIEW]);
+  expect(life.notified()).toBe(1);
+  expect(life.notices()).toEqual([`claim-local-lane-${T0}`]);
+  // The claim itself is announced by the watcher: routing adds no event for the lead.
+  expect(life.events).toEqual([]);
+  t.clock.at += 60_000;
+  expect(await claimDone(life.deps, lane("unused", { task: 42 }), "sha")).toStartWith("LANE_DONE_ALREADY_CLAIMED local-lane ");
+  expect(life.notices()).toEqual([`claim-local-lane-${T0}`]);
+});
+
+test.each(["no crash", "killed before its side effects"])("claim withdrawal, %s: one LANE_NOT_DONE and the task back", async (crash) => {
+  const t = await restartable();
+  let life = t.first;
+  await life.route();
+  t.clock.at = T0 + 60_000;
+  const rework = life.store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "back at work", at: t.clock.at });
+  if (crash === "no crash") {
+    life = t.run();
+    await life.route();
+  } else {
+    const kill = killedIn();
+    void routeReports({ ...life.deps, laneTaskWriter: { ...life.toodo.writer, backToInProgress: kill.call } }, life.store, () => {});
+    await kill.reached;
+    life = t.run();
+    await life.route();
+  }
+  expect(life.events).toEqual([`claim-withdrawn:${rework.id}`, `lane-report:${rework.id}`]);
+  expect(life.toodo.calls.map((c) => c[0])).toEqual(["backToInProgress"]);
+  expect(life.notified()).toBe(1);
+
+  // Later reports of the lane, the same words included, are not that withdrawal again.
+  t.clock.at += 60_000;
+  const later = ["back at work", "tests green"].map((text) =>
+    life.store.append({ lane: "local-lane", generation: 0, kind: "progress", text, at: t.clock.at }));
+  await life.route();
+  expect(life.events.slice(2)).toEqual(later.map((r) => `lane-report:${r.id}`));
+  expect(life.toodo.calls).toHaveLength(1);
+  expect(life.notified()).toBe(1);
 });
 
 test("routing: a done report refused for a blocking owner decision records no claim, no claim event and no done status; the lane hears why", async () => {
@@ -249,7 +336,7 @@ test("routing: a done report refused for a blocking owner decision records no cl
   expect(store.list({ lane: "local-lane" })[0]?.eventId).toBeUndefined();
   const after = await deps.registry.read("local-lane");
   expect(after?.claim).toBeUndefined();
-  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text)[0]).toStartWith("[LEAD] done claim not recorded: LANE_DONE_NOT_CLAIMED local-lane: blocking owner decision d1 still waits on the owner");
+  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text)[0]).toStartWith("[system] done claim not recorded: LANE_DONE_NOT_CLAIMED local-lane: blocking owner decision d1 still waits on the owner");
 });
 
 test("routing: an unregistered lane's row is a late event too, and one throwing row stays pending while the rest are routed", async () => {
@@ -332,7 +419,9 @@ test("dori report: a lane sends a report for its own key only, through its runne
 
   const ok = await cli(dir, ["local-lane", "blocked", "--text", "which base\nbranch?", "--evidence", "PR #4"], inLane);
   expect(ok).toMatchObject({ code: 0, out: "LANE_REPORTED local-lane blocked (through the runner)\n" });
-  expect(sock.requests).toEqual([{ kind: "blocked", text: "which base\nbranch?", evidence: "PR #4", key: "local-lane", token: "tok" }]);
+  expect(sock.requests).toEqual([{
+    kind: "blocked", text: "which base\nbranch?", evidence: "PR #4", key: "local-lane", token: "tok", requestId: expect.any(String),
+  }]);
 
   const denied = await cli(dir, ["other-lane", "blocked", "--text", "x"], inLane);
   expect(denied.code).toBe(1);
@@ -358,17 +447,17 @@ test("footer: every lane is told to use dori report and never a pane; a remote l
   const dir = stateDir();
   const on = await launchLocal(dir);
   expect(on.lane.reportVia).toBe("cli");
-  expect(on.brief).toContain('dori report cli-lane <milestone|progress|request|blocked> --text "<what, with links>"');
+  expect(on.brief).toContain('dori report cli-lane <milestone|progress|blocked> --text "<what, with links>"');
   expect(on.brief).toContain('When done: dori report cli-lane done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>"');
   expect(on.brief).not.toContain("w:lead");
   expect(on.brief).not.toContain("[REPORT] cli-lane |");
-  // Credentials come only through the broker, through the lane's own dori.
-  expect(on.brief).toContain("no GitHub token is in the lane environment");
+  // git and gh run with the machine's own sign-in; stored secrets come only through the lane's own dori.
+  expect(on.brief).toContain("use plain git and gh, which run with this machine's own sign-in");
   expect(on.brief).toContain("`dori secret names`");
   expect(on.brief).toContain("`dori secret run <op>`");
   // A lane registered by an older dori (no reportVia) is told the same: no footer types into the lead's pane (D4).
   const old = footer({ ...on.lane, key: "old-lane", reportVia: undefined });
-  expect(old).toContain('dori report old-lane <milestone|progress|request|blocked> --text "<what, with links>"');
+  expect(old).toContain('dori report old-lane <milestone|progress|blocked> --text "<what, with links>"');
   expect(old).not.toContain("[REPORT] old-lane |");
   // A remote lane reports through its runner's own dori.
   const remote = footer({ ...on.lane, machine: "m1", reportVia: undefined });
@@ -446,19 +535,20 @@ const questionWorld = async (keys = new Map<string, string>()) => {
     }),
   };
   const events: string[] = [];
-  const pass = (enqueue = (id: string) => { events.push(id); }) =>
+  const pass = (enqueue: (id: string, line: string) => void = (id) => { events.push(id); }) =>
     routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report));
   const ask = (i: number) => store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
     text: serializeDecisionText({ question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2,
-      reason: `Reason ${i}`, waiting: "Implementation", blocking: true }) });
+      reason: `Reason ${i}`, waiting: "Implementation", blocking: true, doc: LANE_QUESTION_TOOL_DOC }) });
   /** One lane question tool call with these questions, as the runner reports it (one QUESTIONS v1 row). */
   const askCall = (...questions: number[]) => {
-    const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })), "lane");
+    const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })));
     if (!items) throw new Error("expected a form");
     return store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
       text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
   };
-  return { dir, clock, target, ctx, posts, events, pass, ask, askCall, decisions: () => readDecisions(dir).decisions,
+  return { dir, clock, target, ctx, posts, events, pass, ask, askCall, store: { append: (row: Parameters<typeof store.append>[0]) => store.append(row) },
+    decisions: () => readDecisions(dir).decisions,
     rows: () => store.list(), restart: () => { store.close(); store = new SqliteLaneReports(storePath(dir)); } };
 };
 
@@ -472,10 +562,10 @@ test("each question report opens its own decision on the pass that routes it, ne
   expect(w.posts).toHaveLength(3);
   expect(w.events).toEqual(["owner-decision-opened:d1", "owner-decision-opened:d2", "owner-decision-opened:d3"]);
   expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(w.events.map((e) => ["decision", e]));
-  // An ordinary question keeps the recommendation its asker gave.
+  // A lane question tool's question marks no option as recommended.
   expect(w.decisions().map((d) => d.form?.items)).toEqual([1, 2, 3].map((i) => [{
-    id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2, allowText: true,
-    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" })],
+    id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
+    details: [{ label: "근거", text: `Reason ${i}` }, { label: "대기", text: "Implementation" }],
   }]));
 });
 
@@ -490,11 +580,10 @@ test("a question tool call with several questions opens one decision with an ite
   expect(w.decisions()[0]).toMatchObject({
     question: "질문 3개에 답해 주세요", options: [], recommend: 0, doc: LANE_QUESTION_TOOL_DOC, blocking: true, sourceRef: row.id,
   });
-  expect(w.decisions()[0]?.form?.path).toBeUndefined();
   expect(w.decisions()[0]?.form?.items).toEqual([1, 2, 3].map((i) => ({
     id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
-    details: [expect.objectContaining({ label: "근거" }), expect.objectContaining({ label: "대기" }),
-      { label: "출처", text: LANE_QUESTION_TOOL_DOC }],
+    // The question tool's own fixed texts are not shown to the owner.
+    details: [],
   })));
 });
 
@@ -564,7 +653,7 @@ test("routing: a question with choices opens an owner decision through the opene
   const deps = depsFor(newWorld(), fakeClock(T0), dir);
   await deps.registry.write(lane(dir));
   const store = new SqliteLaneReports(storePath(dir));
-  const choices = { question: "which base?", options: ["main", "develop"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true };
+  const choices = { question: "which base?", options: ["main", "develop"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true, doc: LANE_QUESTION_TOOL_DOC };
   const row = store.append({ lane: "local-lane", generation: 0, kind: "question", text: serializeDecisionText(choices), at: T0 });
   const asked: string[] = [];
   const decision: OwnerDecision = { ...choices, id: "d1", state: "open", lane: "local-lane", source: "lane", sourceRef: row.id, channel: "9", thread: "10", openedAt: T0 };
@@ -580,34 +669,49 @@ test("routing: a question with choices opens an owner decision through the opene
   expect(store.list()[0]).toMatchObject({ route: "decision", eventId: "owner-decision-opened:d1" });
 });
 
-test("routing: a nonblocking input request opens no owner decision and reaches the lead as a digest event", async () => {
-  const dir = stateDir();
-  const deps = depsFor(newWorld(), fakeClock(T0), dir);
-  await deps.registry.write(lane(dir));
-  const store = new SqliteLaneReports(storePath(dir));
-  const text = serializeRequestText({ need: "check the upload on a real phone", reason: "the simulator has no camera", waiting: "merging the PR", blocking: false });
-  const row = store.append({ lane: "local-lane", generation: 0, kind: "question", text, at: T0 });
-  const asked: string[] = [];
+test("routing: a DECISION question not from the lane's question tool opens no owner decision and wakes the lead with its next step", async () => {
+  const w = await questionWorld();
   const journal: [string, string][] = [];
-  const opener = async (_lane: Lane, report: { readonly id: string }): Promise<OpenResult | undefined> => { asked.push(report.id); return undefined; };
-  expect(await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", opener)).toEqual([`LANE_REPORT_ROUTED ${row.id} question journal`]);
-  expect(asked).toEqual([]);
-  expect(journal).toHaveLength(1);
-  expect(journal[0]?.[0]).toBe(`lane-request:${row.id}`);
-  expect(journal[0]?.[1]).toStartWith("LANE_REQUEST_NONBLOCKING local-lane check the upload on a real phone");
-  expect(eventClass(journal[0]?.[1] ?? "", DEFAULT_EVENT_POLICY)).toBe("lead-digest");
+  const rows = [
+    w.store.append({ lane: w.target.key, generation: 0, kind: "question", at: w.clock.now(), text: serializeDecisionText({
+      question: "Which cache?", options: ["Redis", "Memory"], recommend: 1, reason: "Shared", waiting: "The PR", blocking: true, doc: "plan.md D2" }) }),
+    w.store.append({ lane: w.target.key, generation: 0, kind: "question", at: w.clock.now(), text: serializeDecisionText({
+      question: "Which base?", options: ["main", "dev"], recommend: 2, reason: "Current", waiting: "The PR", blocking: true }) }),
+  ];
+  expect(await w.pass((id, line) => { journal.push([id, line]); })).toEqual(rows.map((r) => `LANE_REPORT_ROUTED ${r.id} question journal`));
+  expect(w.posts).toEqual([]);
+  expect(w.decisions()).toEqual([]);
+  expect(journal.map(([id]) => id)).toEqual(rows.map((r) => `lane-question-not-posted:${r.id}`));
+  expect(journal[0]?.[1]).toStartWith(`LANE_QUESTION_NOT_POSTED ${w.target.key} Which cache?: not posted to the owner;`);
+  expect(journal[1]?.[1]).toContain(`with dori runner upgrade, then tell the lane with dori lane send ${w.target.key} to ask again with ask_user_question`);
+  expect(eventClass(journal[0]?.[1] ?? "", DEFAULT_EVENT_POLICY)).toBe("lead-urgent");
+  expect(w.rows().map((r) => [r.route, r.eventId, r.consumedAt !== undefined])).toEqual(journal.map(([id]) => ["journal", id, true]));
 });
 
-test("routing: a nonblocking request for a secret names the secret in its digest event", async () => {
-  const dir = stateDir();
-  const deps = depsFor(newWorld(), fakeClock(T0), dir);
-  await deps.registry.write(lane(dir));
-  const store = new SqliteLaneReports(storePath(dir));
-  const text = serializeRequestText({ need: "the npm API token", reason: "publish later", secret: "NPM_TOKEN", waiting: "the build", blocking: false });
-  store.append({ lane: "local-lane", generation: 0, kind: "question", text, at: T0 });
+test("routing: a tool DECISION v2 question and a QUESTIONS v1 call each still open exactly one decision", async () => {
+  const w = await questionWorld();
+  const one = w.ask(1);
+  const call = w.askCall(2, 3);
+  expect(await w.pass()).toEqual([`LANE_REPORT_ROUTED ${one.id} question decision`, `LANE_REPORT_ROUTED ${call.id} question decision`]);
+  expect(w.decisions().map((d) => [d.sourceRef, d.doc])).toEqual([[one.id, LANE_QUESTION_TOOL_DOC], [call.id, LANE_QUESTION_TOOL_DOC]]);
+  expect(w.posts).toHaveLength(2);
+});
+
+test("routing: a REQUEST v1 or INTERVIEW v1 text from an older runner is an ordinary question report", async () => {
+  const w = await questionWorld();
+  const texts = [
+    "REQUEST v1\nNEED: the publish code\nWHY: publish later\nWAITING: the build\nSEND: thread\nMODE: nonblocking",
+    "INTERVIEW v1\nDOC: plan.md",
+  ];
+  const report = { lane: w.target.key, generation: 0, kind: "question", at: w.clock.now() } as const;
+  const rows = texts.map((text) => w.store.append({ ...report, text }));
   const journal: [string, string][] = [];
-  await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", async () => undefined);
-  expect(journal[0]?.[1]).toContain("(why: publish later; going ahead: the build; secret NPM_TOKEN)");
+  const routed = await w.pass((id, line) => { journal.push([id, line]); });
+  expect(routed).toEqual(rows.map((r) => `LANE_REPORT_ROUTED ${r.id} question journal`));
+  expect(w.posts).toEqual([]);
+  expect(w.decisions()).toEqual([]);
+  expect(journal).toHaveLength(2);
+  for (const [, line] of journal) expect(line).toStartWith(`LANE_REPORT ${w.target.key} question `);
 });
 
 test("routing: a free-text question the opener declines is journaled as a LANE_REPORT question as before", async () => {
@@ -899,4 +1003,22 @@ test("a lane's answer holding a literal escape takes the late-answer route; the 
   expect(await routeReports(deps, store, enqueue, "/home/test", undefined, questions)).toEqual([`LANE_REPORT_ROUTED ${clean.id} reply thread`]);
   expect(toodo.posts).toHaveLength(1);
   expect(toodo.posts[0]).toMatchObject({ thread_id: 7, body: "the old format", handles: [50] });
+});
+
+test("a done report without GitHub access tells both the lane and the lead how to sign in and resubmit", async () => {
+  const dir = stateDir();
+  const world = newWorld();
+  const base = depsFor(world, fakeClock(T0), dir);
+  const issueState = async () => ({ ok: false, code: 1, status: 401, error: "Bad credentials" } as const);
+  const deps = { ...base, github: { ...base.github, issueState } };
+  await deps.registry.write(lane(dir));
+  const store = new SqliteLaneReports(storePath(dir));
+  cleanups.push(() => store.close());
+  const row = store.append({ lane: "local-lane", generation: 0, kind: "done", text: "ready", at: T0 + 1 });
+  const journal: [string, string][] = [];
+  await routeReports(deps, store, (id, line) => { journal.push([id, line]); });
+  const fix = "gh auth login --hostname github.com; then have the lane report done again";
+  expect(journal).toEqual([[`lane-report-refused:${row.id}`, expect.stringContaining(fix)]]);
+  expect(world.ops.find((e) => e.op === "send")?.args).toMatchObject({ text: expect.stringContaining(fix) });
+  expect((await deps.registry.read("local-lane"))?.claim).toBeUndefined();
 });

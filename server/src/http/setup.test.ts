@@ -27,6 +27,7 @@ function bridge(view: RemoteAccessView, connected: RemoteAccessView = view): Rem
     change: async (op) => { ops.push(op); return connected; },
     redeemGrant: async () => false,
     relayLink: async () => null,
+    github: async () => ({ state: "signed-out" }),
   };
 }
 

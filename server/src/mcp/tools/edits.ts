@@ -3,7 +3,7 @@
 import type * as B from "../../../../src/lib/api.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import * as tasks from "../../commands/tasks.ts";
-import { mergeRefs, task } from "../../commands/types.ts";
+import { mergeRefs, task, taskNote } from "../../commands/types.ts";
 import { taskId, workspaceId, type NoteKind } from "../../domain/model.ts";
 import { trim } from "../../domain/rust.ts";
 import { StorageError } from "../../storage/errors.ts";
@@ -111,8 +111,7 @@ export type MovedTask = {
 
 /** Moves a task, in any status, into another live workspace. Only its workspace changes:
  * refs (branches, lanes, pull requests) stay as recorded, since Toodo does not interpret
- * them, and the task follows the guidelines of its new workspace, with the global ones, from
- * then on. */
+ * them. */
 export function moveTask(storage: Storage, request: ReturnType<typeof R.moveTask>): MovedTask {
   const current = task(storedTask(storage, request.id));
   const from = liveWorkspace(storage, current.workspaceId);
@@ -129,7 +128,7 @@ export function moveTask(storage: Storage, request: ReturnType<typeof R.moveTask
   return {
     task: task(moved),
     fromWorkspaceId: from.id,
-    message: `Moved task ${id} from workspace ${from.id} "${from.name}" to workspace ${to.id} "${to.name}". Its id, status and history, notes, criteria, refs, and dependency and related links are unchanged; refs such as branch: or lane: still name what they named before, so update them with update_task refs and remove_refs if the executor moves that work. Read get_guidelines {"workspace_id": ${to.id}} before working on it again.`,
+    message: `Moved task ${id} from workspace ${from.id} "${from.name}" to workspace ${to.id} "${to.name}". Its id, status and history, notes, criteria, refs, and dependency and related links are unchanged; refs such as branch: or lane: still name what they named before, so update them with update_task refs and remove_refs if the executor moves that work.`,
   };
 }
 
@@ -211,9 +210,36 @@ export function removeDependency(storage: Storage, request: ReturnType<typeof R.
   return { task: details, paused: false, message: dependencyMessage(details, false) };
 }
 
-/** Appends a note of `kind` to the task's history and returns the task with its notes. */
-export function addNote(storage: Storage, kind: NoteKind, request: R.AddNote): B.Task {
-  const note = trim(request.note);
-  if (note === "") throw invalidInput("note must not be empty");
-  return task(storage.addTaskNote(taskId(request.task_id), kind, note));
+/** What a note tool did. */
+export type NotedTask = {
+  task: B.Task;
+  /** The note added or closed. */
+  note: Required<B.TaskNote>;
+  /** False when `effect_key` named a note already stored, so nothing was written. */
+  changed: boolean;
+};
+
+/** Appends an agent's note of `kind` to the task's history. */
+export function addNote(
+  storage: Storage,
+  kind: NoteKind,
+  request: R.AddNote & Partial<Pick<R.AddProgressNote, "decided_by" | "supersedes" | "effect_key">>,
+): NotedTask {
+  const body = trim(request.note);
+  if (body === "") throw invalidInput("note must not be empty");
+  const effectKey = request.effect_key ?? null;
+  if (effectKey !== null && trim(effectKey) === "") {
+    throw invalidInput('effect_key must not be empty; pass a name for this one write, e.g. "run-7:3", or omit it');
+  }
+  const written = storage.writeTaskNote(taskId(request.task_id), {
+    kind, body, author: "agent", decidedBy: request.decided_by, supersedes: request.supersedes, effectKey,
+  });
+  return { task: task(written.task), note: taskNote(written.note), changed: written.changed };
+}
+
+/** Resolves an open blocker or withdraws an open decision, keeping why. */
+export function closeNote(storage: Storage, request: ReturnType<typeof R.closeNote>): NotedTask {
+  const text = request.note === null ? "" : trim(request.note);
+  const closed = storage.closeTaskNote(taskId(request.task_id), request.note_id, text === "" ? null : text);
+  return { task: task(storedTask(storage, request.task_id)), note: taskNote(closed), changed: true };
 }

@@ -369,9 +369,14 @@ async function load() {
     location.replace(connect.href);
     return;
   }
-  // The app's open link a sign-in was to go back to (the Worker checks it again): a browser already signed in goes on
-  // to it now, so the app is opened instead of this page, unless the app asked to choose the account first.
+  // The GitHub App's Setup URL a sign-in was to go back to: a browser already signed in goes on to it now, to bind the
+  // installation. The app's open link (the Worker checks both again) opens the app instead of this page, unless the app
+  // asked to choose the account first.
   const next = query.get("next");
+  if (account && !refusal && next?.startsWith("/api/v1/github/setup?")) {
+    location.replace(next);
+    return;
+  }
   if (account && !refusal && next?.startsWith("/api/v1/account/open?")) {
     if (query.get("choose") === "1") showChooser();
     else location.replace(next);
@@ -388,7 +393,7 @@ element("logout").addEventListener("click", () => void run(async () => {
 }));
 element("choose-continue").addEventListener("click", () => location.replace(query.get("next")));
 element("delete-account").addEventListener("click", () => {
-  if (!confirm("Delete your Toodo account? Your sign-ins and handle are deleted and every linked machine is signed out. This cannot be undone.")) return;
+  if (!confirm("Delete your Toodo account? Your sign-ins are deleted and every linked machine is signed out. This cannot be undone.")) return;
   void run(async () => {
     await api("/account", "DELETE");
     account = null;

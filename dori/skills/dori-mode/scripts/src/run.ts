@@ -1,8 +1,15 @@
 import { spawnArgv } from "./runtime/hc.ts";
 
 export type Ran = { readonly code: number; readonly out: string; readonly err: string; readonly timedOut?: boolean };
-/** `timeoutMs` overrides the default for one call; 0 means no limit. `stdin`, when set, is written to the command's stdin. */
-export type RunOptions = { readonly cwd?: string; readonly timeoutMs?: number; readonly stdin?: string };
+/**
+ * `timeoutMs` overrides the default for one call; 0 means no limit. `stdin`, when set, is written to the command's stdin.
+ * `env` adds variables to the command's environment for this call. `raw` returns stdout as printed instead of trimmed.
+ * `onStart` gets the command's pid once it runs.
+ */
+export type RunOptions = {
+  readonly cwd?: string; readonly timeoutMs?: number; readonly stdin?: string;
+  readonly env?: Readonly<Record<string, string>>; readonly raw?: boolean; readonly onStart?: (pid: number) => void;
+};
 export type Runner = (argv: readonly string[], opts?: RunOptions) => Promise<Ran>;
 
 /** Exit code a timed-out call reports (as coreutils `timeout` does). */
@@ -26,13 +33,13 @@ export const taskkillArgv = (pid: number, force: boolean): string[] => ["taskkil
 
 export type RunSpawnOptions = {
   readonly detached?: boolean; readonly windowsHide?: boolean; readonly stdout: "pipe" | "ignore"; readonly stderr: "pipe" | "ignore";
-  readonly cwd?: string; readonly stdin?: Blob;
+  readonly cwd?: string; readonly stdin?: Blob; readonly env?: Readonly<Record<string, string>>;
 };
 export type RunChild = {
   readonly pid: number; readonly exited: Promise<number>;
   readonly stdout?: ReadableStream<Uint8Array> | number | undefined; readonly stderr?: ReadableStream<Uint8Array> | number | undefined;
 };
-export type RunDeps = { readonly os: string; readonly spawn: (argv: string[], options: RunSpawnOptions) => RunChild };
+type RunDeps = { readonly os: string; readonly spawn: (argv: string[], options: RunSpawnOptions) => RunChild };
 
 /**
  * Runs argv and collects its output. A descendant (a daemon, or one that left the group with setsid) can hold the
@@ -49,11 +56,12 @@ export const makeRunner = (deps: RunDeps): Runner => async (argv, opts = {}) => 
   try {
     p = deps.spawn([...argv], {
       ...(win ? { windowsHide: true } : { detached: true }), stdout: "pipe", stderr: "pipe", ...(opts.cwd ? { cwd: opts.cwd } : {}),
-      ...(opts.stdin !== undefined ? { stdin: new Blob([opts.stdin]) } : {}),
+      ...(opts.stdin !== undefined ? { stdin: new Blob([opts.stdin]) } : {}), ...(opts.env ? { env: opts.env } : {}),
     });
   } catch (e) {
     return { code: 127, out: "", err: e instanceof Error ? e.message : String(e) };
   }
+  opts.onStart?.(p.pid);
   const cancels: (() => Promise<void>)[] = [];
   const collect = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
     const reader = stream.getReader();
@@ -78,7 +86,7 @@ export const makeRunner = (deps: RunDeps): Runner => async (argv, opts = {}) => 
     exited = true;
     await drain();
     const [out, err] = await outputs;
-    return { code, out: out.trim(), err: err.trim() };
+    return { code, out: opts.raw ? out : out.trim(), err: err.trim() };
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<"timeout">((resolve) => {
@@ -108,7 +116,7 @@ export const makeRunner = (deps: RunDeps): Runner => async (argv, opts = {}) => 
  * common git dir of its worktrees), so a host-side git in that repo would otherwise run the lane's hooks
  * (`core.hooksPath`), fsmonitor command (`core.fsmonitor`) or ssh wrapper (`core.sshCommand`) outside the sandbox.
  */
-export const HOST_GIT_CONFIG: readonly (readonly [key: string, value: string])[] = [
+const HOST_GIT_CONFIG: readonly (readonly [key: string, value: string])[] = [
   ["core.hooksPath", "/dev/null"],
   ["core.fsmonitor", "false"],
   ["core.sshCommand", "ssh"],
@@ -135,9 +143,9 @@ export const hostGitEnv = (base: Readonly<Record<string, string | undefined>>): 
 
 /**
  * The host's runner: every command it starts gets hostGitEnv, so no repo config a lane wrote runs here, and an `hc`
- * command runs the installed hc (runtime/hc.ts hcExecutable).
+ * or `gh` command runs the installed one (runtime/hc.ts spawnArgv).
  */
-export const run: Runner = makeRunner({ os: process.platform, spawn: (argv, options) => Bun.spawn(spawnArgv(argv), { ...options, env: hostGitEnv(process.env) }) });
+export const run: Runner = makeRunner({ os: process.platform, spawn: (argv, options) => Bun.spawn(spawnArgv(argv), { ...options, env: hostGitEnv({ ...process.env, ...options.env }) }) });
 
 /**
  * The bun that runs dori's own CLI (`<bun> cli.ts ...`): this process's, unless `DORI_BUN` names one. The supervisor

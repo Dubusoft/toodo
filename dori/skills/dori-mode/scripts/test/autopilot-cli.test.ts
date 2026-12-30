@@ -5,8 +5,8 @@ import { join } from "node:path";
 
 import { type AutopilotConfig, DEFAULT_AUTOPILOT, type HostSummary, ledgerRows, type QuotaSummary, taskFingerprint, type ToodoTask } from "../src/autopilot.ts";
 import {
-  type AutopilotDeps, autopilotMain, EXECUTE_ACTION, holdAutopilot, type HostTask, type JudgeDeps, judgeCandidates, liveJudgeDeps, quotaSummary,
-  releaseAutopilotHold, type TaskHosts,
+  type AutopilotDeps, autopilotMain, EXECUTE_ACTION, type HostTask, type JudgeDeps, judgeCandidates, liveJudgeDeps, quotaSummary,
+  type TaskHosts,
 } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import type { HostSample } from "../src/host-guard.ts";
@@ -34,13 +34,14 @@ afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }); 
 
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `do ${id}`, status: "planned", resolution: null, dependsOn: [],
-  refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
+  refs: ["owner:discord:c/m"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
+  ...(over.autopilot === false ? {} : { autopilotAt: 1_700_000_000 }), ...over,
 });
 
 /** toodo-server's JSON for a task: extra fields, criteria with a null target. */
 const wire = (t: ToodoTask) => ({
-  ...t, taskType: "feature", labels: [], notes: [], timeline: [], autopilotAt: t.autopilot ? 1_700_000_000 : null,
-  criteria: t.criteria.map((c, i) => ({ id: i + 1, text: c.text, kind: c.kind, target: c.target ?? null, state: "unchecked" })),
+  ...t, taskType: "feature", labels: [], notes: [], timeline: [], autopilotAt: t.autopilotAt ?? null,
+  criteria: t.criteria.map((c) => ({ ...c, target: c.target ?? null, state: "unchecked" })),
 });
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -116,7 +117,7 @@ test("judgeCandidates refuses a marked task whose owner refs name no owner messa
   const chat = chatFetch({ 42: { channelId: 1, threadId: null, author: "user" } }, {}, tasks);
   const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: chat.fetch });
   const report = await judgeCandidates({
-    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), now: () => T0, toodo: () => client,
+    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), toodo: () => client,
     openLanes: async () => new Set(), laneTasks: async () => new Map(), blockingDecisionTasks: () => new Set<number>(),
     quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true }]]), targets: new Map() }),
@@ -135,9 +136,14 @@ test("a task's latest pause comes from its milestones and its latest wait from t
       { kind: "decision", body: "Waiting until the owner answers", at: 500 },
       { kind: "progress", body: "Wait ended early: owner said go", at: 600 },
     ],
+    timeline: [
+      { status: "planned", at: 100, reopened: false, reason: "waiting for the schema" },
+      { status: "in_progress", at: 200, reopened: false, reason: "schema landed" },
+      { status: "planned", at: 300, reopened: false, reason: "needs the key" },
+    ],
   };
   const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [body]) });
-  expect(await client.tasksByIds([12])).toEqual([task(12, { pausedAt: 300, waitSetAt: 400, notes: body.notes.map(({ kind, body: text }) => ({ kind, body: text })) })]);
+  expect(await client.tasksByIds([12])).toEqual([task(12, { pausedAt: 300, pausedReason: "needs the key", waitSetAt: 400, notes: body.notes.map(({ kind, body: text }) => ({ kind, body: text })) })]);
   const bad = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [{ ...body, milestones: { pausedAt: "soon" } }]) });
   await expect(bad.tasksByIds([12])).rejects.toThrow("unreadable milestones.pausedAt (#12)");
 });
@@ -621,39 +627,6 @@ test("an unparsable pause file still pauses", async () => {
   expect((await harness([task(12)]).run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 paused since ? (dori autopilot resume lifts it)"]);
 });
 
-// update hold
-
-test("a hold refuses a reserve and shows in candidates until it is released", async () => {
-  holdAutopilot(dir, "runner upgrade", T0 + 120_000, T0);
-  const h = harness([task(12)]);
-  expect(await h.run("launch", "12")).toEqual({
-    code: 1, out: [], err: ["AUTOPILOT_LAUNCH_REFUSED #12 held by a runner upgrade until 2026-01-01T12:02:00.000Z: runner upgrade"],
-  });
-  expect((await h.run("candidates")).out[0]).toBe("AUTOPILOT paused: nothing launches slots=unlimited candidates=1");
-  expect(rows()).toEqual([]);
-  releaseAutopilotHold(dir);
-  expect((await h.run("launch", "12")).out).toEqual(["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"]);
-});
-
-test("a hold whose until has passed no longer refuses a reserve", async () => {
-  holdAutopilot(dir, "runner upgrade", T0 + 120_000, T0);
-  expect((await harness([task(12)], { ok: true }, T0 + 180_000).run("launch", "12")).out)
-    .toEqual(["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"]);
-});
-
-test("a pause wins over a hold", async () => {
-  holdAutopilot(dir, "runner upgrade", T0 + 120_000, T0);
-  const h = harness([task(12)]);
-  await h.run("pause", "--reason", "freeze");
-  expect((await h.run("launch", "12")).err)
-    .toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 paused since 2026-01-01T12:01:00.000Z: freeze (dori autopilot resume lifts it)"]);
-});
-
-test("an unparsable hold file does not block a reserve", async () => {
-  writeFileSync(join(dir, "autopilot-hold.json"), "{not json");
-  expect((await harness([task(12)]).run("launch", "12")).out).toEqual(["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"]);
-});
-
 // other subcommands
 
 test("usage errors exit 2 with the usage; the removed bundle and schedule subcommands are unknown", async () => {
@@ -763,7 +736,7 @@ test("with contracts, marked planned tasks whose launch would refuse a contract 
   ];
   const workspaces: number[] = [];
   const deps: JudgeDeps = {
-    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), now: () => T0,
+    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"),
     toodo: () => ({
       flaggedTasks: async () => tasks.filter((t) => t.autopilot && t.status === "planned"),
       tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
@@ -774,7 +747,7 @@ test("with contracts, marked planned tasks whose launch would refuse a contract 
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 0 }]]), targets: new Map() }),
     contracts: {
       stateDir: join(dir, "state"),
-      toodo: () => ({ guidelines: async (id) => { workspaces.push(id); return []; }, workspaceRepository: async () => "acme/app" }),
+      toodo: () => ({ workspaceRepository: async (id) => { workspaces.push(id); return "acme/app"; } }),
     },
   };
   const report = await judgeCandidates(deps);

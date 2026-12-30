@@ -11,13 +11,24 @@ const tempHome = (): string => {
   dirs.push(home);
   return home;
 };
-const LANE = { "dori-lane": { memory: { reflection: { sandbox: "off" } } } };
+const LANE = { "dori-lane": { memory: { facts: { enabled: false }, reflection: { sandbox: "off" } } } };
 
 test("a home without an omo config gets one holding only the dori-lane profile", () => {
   const home = tempHome();
-  expect(ensureOmoLaneProfile(home)).toBe(`OMO_LANE_PROFILE_ADDED ${omoUserConfig(home)}: profiles.dori-lane.memory.reflection.sandbox is off`);
+  expect(ensureOmoLaneProfile(home, "darwin")).toBe(`OMO_LANE_PROFILE_ADDED ${omoUserConfig(home)}: profiles.dori-lane`);
   expect(JSON.parse(readFileSync(omoUserConfig(home), "utf8"))).toEqual({ profiles: LANE });
   expect(readdirSync(join(home, ".omo"))).toEqual(["omo.jsonc"]);
+});
+
+test("off macOS the profile only turns fact extraction off, and one from before it did gains that", () => {
+  const home = tempHome();
+  mkdirSync(join(home, ".omo"));
+  writeFileSync(omoUserConfig(home), JSON.stringify({ profiles: { "dori-lane": { memory: { reflection: { sandbox: "auto" } } } } }));
+  expect(ensureOmoLaneProfile(home, "linux")).toStartWith("OMO_LANE_PROFILE_ADDED ");
+  expect(JSON.parse(readFileSync(omoUserConfig(home), "utf8"))).toEqual({
+    profiles: { "dori-lane": { memory: { facts: { enabled: false }, reflection: { sandbox: "auto" } } } },
+  });
+  expect(ensureOmoLaneProfile(home, "linux")).toBeUndefined();
 });
 
 test("an existing JSONC config keeps its keys, other profiles and mode, is backed up, and is left alone on a second run", () => {
@@ -27,15 +38,15 @@ test("an existing JSONC config keeps its keys, other profiles and mode, is backe
   const text = '{\n  // mine\n  "memory": { "agent": "x" },\n  "profiles": { "work": { "model": "m" }, "dori-lane": { "memory": { "reflection": { "sandbox": "auto", "model": "r" } } } },\n}\n';
   writeFileSync(file, text);
   chmodSync(file, 0o600);
-  expect(ensureOmoLaneProfile(home)).toStartWith("OMO_LANE_PROFILE_ADDED ");
+  expect(ensureOmoLaneProfile(home, "darwin")).toStartWith("OMO_LANE_PROFILE_ADDED ");
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
     memory: { agent: "x" },
-    profiles: { work: { model: "m" }, "dori-lane": { memory: { reflection: { sandbox: "off", model: "r" } } } },
+    profiles: { work: { model: "m" }, "dori-lane": { memory: { facts: { enabled: false }, reflection: { sandbox: "off", model: "r" } } } },
   });
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(readFileSync(`${file}.bak.dori-lane`, "utf8")).toBe(text);
   const after = readFileSync(file, "utf8");
-  expect(ensureOmoLaneProfile(home)).toBeUndefined();
+  expect(ensureOmoLaneProfile(home, "darwin")).toBeUndefined();
   expect(readFileSync(file, "utf8")).toBe(after);
 });
 
@@ -45,7 +56,7 @@ test("a symlinked config is rewritten at its target, and the link stays", () => 
   writeFileSync(target, '{"a":1}\n');
   mkdirSync(join(home, ".omo"));
   symlinkSync(target, omoUserConfig(home));
-  expect(ensureOmoLaneProfile(home)).toBe(`OMO_LANE_PROFILE_ADDED ${target}: profiles.dori-lane.memory.reflection.sandbox is off`);
+  expect(ensureOmoLaneProfile(home, "darwin")).toBe(`OMO_LANE_PROFILE_ADDED ${target}: profiles.dori-lane`);
   expect(JSON.parse(readFileSync(omoUserConfig(home), "utf8"))).toEqual({ a: 1, profiles: LANE });
   expect(readFileSync(target, "utf8")).toBe(readFileSync(omoUserConfig(home), "utf8"));
 });
@@ -55,7 +66,7 @@ test("a config that is not a JSONC object, or holds a non-object on the profile'
     const home = tempHome();
     mkdirSync(join(home, ".omo"));
     writeFileSync(omoUserConfig(home), text);
-    expect(() => ensureOmoLaneProfile(home)).toThrow();
+    expect(() => ensureOmoLaneProfile(home, "darwin")).toThrow();
     expect({ files: readdirSync(join(home, ".omo")), text: readFileSync(omoUserConfig(home), "utf8") }).toEqual({ files: ["omo.jsonc"], text });
   }
 });

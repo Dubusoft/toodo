@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { RunnerAuth, SupervisorAuth, enrollOverStdio, type PendingHello, type Session } from "../src/runner/auth.ts";
 import { SECRET_COMMAND_MAX_TIMEOUT_SEC } from "../src/config.ts";
 import { HANDSHAKE_TIMEOUT_MS, RunnerClient, SECRET_RUN_TIMEOUT_MS, SECRET_TIMEOUT_MS } from "../src/runner/client.ts";
+import { LANE_CALL_BUDGET_MS } from "../src/runner/lane-socket.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import {
   decodeFrame, encodeFrame, supervisorControl,
@@ -156,22 +157,14 @@ describe("remote runner secrets over the link", () => {
     expect([...logs, ...run.logs].join("\n")).not.toContain(VALUE);
   });
 
-  test("a grant saying githubApp loses every GitHub token name and records App mode; one without it clears App mode", async () => {
+  test("a GitHub token is granted like any other value, whatever githubApp an older supervisor still says", async () => {
     const { sup, run } = await connected();
-    let app = true;
+    const values = { API_TOKEN: VALUE, GH_TOKEN: "gh-1" };
     sup.onSecret = (frame, session, reply) => {
-      const values = { API_TOKEN: VALUE, GH_TOKEN: "gh-1", GITHUB_TOKEN: "gh-2", GH_ENTERPRISE_TOKEN: "gh-3" };
-      reply("secret.value", { rid: frame.body.rid, ok: true, sealed: sealFor(session as Session, frame, JSON.stringify({ values, ...(app ? { githubApp: true } : {}) })) });
+      reply("secret.value", { rid: frame.body.rid, ok: true, sealed: sealFor(session as Session, frame, JSON.stringify({ values, githubApp: true })) });
     };
-    const masked: string[] = [];
-    const env: Record<string, string | undefined> = {};
-    const grant = remoteSecretGranter({ client: run.client, laneRepo: async () => undefined, log: () => {}, onGranted: (v) => { masked.push(...v); }, env });
-    expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values: { API_TOKEN: VALUE } });
-    expect(masked).toEqual([VALUE]);
-    expect(env).toEqual({ DORI_GITHUB_APP: "1" });
-    app = false;
-    expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values: { API_TOKEN: VALUE, GH_TOKEN: "gh-1", GITHUB_TOKEN: "gh-2", GH_ENTERPRISE_TOKEN: "gh-3" } });
-    expect(env).toEqual({});
+    const grant = remoteSecretGranter({ client: run.client, laneRepo: async () => undefined, log: () => {} });
+    expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values });
   });
 
   test("a refusal passes through with its code and detail, logged without values", async () => {
@@ -204,14 +197,79 @@ describe("remote runner secrets over the link", () => {
     expect(run.client.connected).toBe(true);
   });
 
-  test("a lost connection settles open requests RUNNER_SECRET_FAILED, and later requests are not connected", async () => {
+  /** Answers every secret request with `plaintext`, sealed for its type. */
+  const answerAll = (sup: Sup, plaintext: string): void => {
+    sup.onSecret = (frame, session, reply) => {
+      const type = frame.type === "secret.get" ? "secret.value" as const : "secret.run.result" as const;
+      const rid = frame.body.rid;
+      reply(type, { rid, ok: true, sealed: (session as Session).sealSecret("s2r", { runner: LABEL, gen: frame.gen, epoch: EPOCH, type, rid }, plaintext) });
+    };
+  };
+
+  test("a lost connection asks secret.get again on the next one, but never secret.run", async () => {
     const { sup, run } = await connected();
-    const answer = run.client.secretRequest("secret.get", { key: "lane-a", names: ["API_TOKEN"] });
+    const grant = run.client.secretRequest("secret.get", { key: "lane-a", names: [] });
+    const deploy = run.client.secretRequest("secret.run", { key: "lane-a", op: "deploy" });
+    for (const pair of sup.net.pairs) pair.pump();
+    expect(sup.received.map((f) => f.type)).toEqual(["secret.get", "secret.run"]);
     sup.net.pairs.at(-1)?.sever("link down");
-    expect(await answer).toEqual({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "connection lost" });
+    expect(await deploy).toEqual({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "connection lost" });
+    expect(run.timers.slice(0, 2).map((t) => t.cancelled)).toEqual([true, true]);
+    answerAll(sup, "{}");
+    expect(await drive(sup, run.client.connectOnce())).toMatchObject({ ok: true });
+    expect(await drive(sup, grant)).toEqual({ ok: true, plaintext: "{}" });
+    expect(sup.received.map((f) => f.type)).toEqual(["secret.get", "secret.run", "secret.get"]);
+    expect(new Set(sup.received.map((f) => f.body.rid)).size).toBe(3);
+  });
+
+  test.each(["secret.get", "secret.run"] as const)("%s without a link waits for it and is sent once", async (type) => {
+    const sup = supervisor();
+    const run = runner(sup);
+    answerAll(sup, "{}");
+    const answer = type === "secret.get" ? run.client.secretRequest(type, { key: "lane-a", names: [] }) : run.client.secretRequest(type, { key: "lane-a", op: "deploy" });
+    expect(run.timers.map((t) => t.ms)).toEqual([LANE_CALL_BUDGET_MS]);
+    expect(await drive(sup, run.client.connectOnce())).toMatchObject({ ok: true });
+    expect(await drive(sup, answer)).toEqual({ ok: true, plaintext: "{}" });
+    expect(sup.received).toHaveLength(1);
     expect(run.timers[0]?.cancelled).toBe(true);
-    expect(await run.client.secretRequest("secret.get", { key: "lane-a", names: ["API_TOKEN"] }))
-      .toEqual({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "not connected" });
+  });
+
+  test("the wait for the link is bounded, and the supervisor's protocol is checked only after it", async () => {
+    const sup = supervisor({ proto: 5 });
+    const run = runner(sup);
+    const late = run.client.secretRequest("secret.run", { key: "lane-a", op: "deploy" });
+    run.timers[0]?.fire();
+    expect(await late).toEqual({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "not connected to the supervisor for 600s" });
+    const outdated = run.client.secretRequest("secret.get", { key: "lane-a", names: [] });
+    expect(await drive(sup, run.client.connectOnce())).toMatchObject({ ok: true });
+    expect(await drive(sup, outdated)).toMatchObject({ ok: false, code: "RUNNER_SECRET_OUTDATED" });
+    expect(sup.received).toEqual([]);
+  });
+
+  test("a stopping client answers RUNNER_STOPPING to waiting and safe open requests, and leaves no timer armed", async () => {
+    const stopping = { ok: false as const, code: "RUNNER_STOPPING", detail: "the runner is stopping; send the request again" };
+    const down = supervisor();
+    const waiting = runner(down);
+    const unsent = waiting.client.secretRequest("secret.run", { key: "lane-a", op: "deploy" });
+    await waiting.client.run(AbortSignal.abort());
+    expect(await unsent).toEqual(stopping);
+    expect(waiting.timers.every((t) => t.cancelled)).toBe(true);
+    expect(await waiting.client.secretRequest("secret.get", { key: "lane-a", names: [] })).toEqual(stopping);
+  });
+
+  test("aborting a connected client ends its open grant RUNNER_STOPPING and its open secret.run as lost", async () => {
+    const sup = supervisor();
+    const run = runner(sup);
+    const controller = new AbortController();
+    const running = run.client.run(controller.signal);
+    await drive(sup, (async () => { while (!run.client.connected) await Promise.resolve(); })());
+    const grant = run.client.secretRequest("secret.get", { key: "lane-a", names: [] });
+    const deploy = run.client.secretRequest("secret.run", { key: "lane-a", op: "deploy" });
+    controller.abort();
+    expect(await grant).toMatchObject({ ok: false, code: "RUNNER_STOPPING" });
+    expect(await deploy).toEqual({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "connection lost" });
+    await running;
+    expect(run.timers.every((t) => t.cancelled)).toBe(true);
   });
 
   test("a supervisor that speaks proto 5 gets no secret frame: RUNNER_SECRET_OUTDATED", async () => {

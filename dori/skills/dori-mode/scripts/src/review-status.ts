@@ -56,14 +56,14 @@ const short = (sha: string): string => sha.slice(0, 7);
 const sameRepo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** The three owner choices of a reached review limit, in REVIEW_DECISION_OUTCOMES order; none merges without a review. */
-export const REVIEW_CAP_OPTIONS = [
+const REVIEW_CAP_OPTIONS = [
   "수정 계속: 작성 레인이 남은 지적을 계속 고치고, 자동 리뷰 한도를 새로 시작",
   "지적 기각 후 재검토: 이 지적들을 기각하고 새 리뷰어가 현재 head를 다시 리뷰",
   "보류: 머지하지 않고 자동 리뷰를 멈춘 채 둠",
 ] as const;
 
 /** The owner decision a reached review limit opens: one per cap (`sourceRef` names the capped job and the cap time). */
-export const reviewCapSpec = (r: ReviewJobRecord, cap: ReviewCap, pr: readonly ReviewJobRecord[], author: Lane | undefined): DecisionSpec => {
+const reviewCapSpec = (r: ReviewJobRecord, cap: ReviewCap, pr: readonly ReviewJobRecord[], author: Lane | undefined): DecisionSpec => {
   const s = r.job.snapshot;
   const findings = pr.filter((x) => x.receipt?.result.verdict === "findings").length;
   const last = pr.filter((x) => x.receipt).at(-1)?.receipt;
@@ -85,7 +85,7 @@ export const reviewCapSpec = (r: ReviewJobRecord, cap: ReviewCap, pr: readonly R
   };
 };
 
-export type ReviewStatusTickDeps = {
+type ReviewStatusTickDeps = {
   readonly flow: FlowDeps;
   readonly stores: ReviewStores;
   readonly decisions: DecisionContext;

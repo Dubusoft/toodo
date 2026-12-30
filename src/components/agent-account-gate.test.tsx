@@ -21,11 +21,11 @@ const expired = (provider: MachineAccount) => signedIn(provider, { needsSignIn: 
 
 const host = (accounts: readonly MachineAccount[] | null, more: Partial<MachineRow> = {}): MachineRow => ({
   label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null,
-  git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null, accounts, config: true, omo: true, ...more,
+  git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null, accounts, omo: true, ...more,
 });
-const runner: MachineRow = { ...host([chatgpt]), label: "mac-mini", os: "darwin", config: false };
+const runner: MachineRow = { ...host([chatgpt]), label: "mac-mini", os: "darwin" };
 const signIn: MachineJob = {
-  id: "job-1", kind: "login", tool: "omo", provider: { id: claude.id, name: claude.name, authType: "oauth" }, machine: "local", state: "running",
+  id: "job-1", kind: "login", tool: "omo", provider: { id: claude.id, name: claude.name, authType: "oauth" }, account: null, machine: "local", state: "running",
   command: "omo --mode rpc (sign in anthropic-subscription)", startedAt: 1, endedAt: null,
   log: "$ omo --mode rpc (sign in anthropic-subscription)\n", exitCode: null, version: null,
   signIn: { url: "https://claude.com/cai/oauth/authorize?code=true", ask: "Paste the code Anthropic shows after you sign in:", options: null, secret: false },
@@ -155,8 +155,8 @@ describe("AgentAccountGate", () => {
 
     const gate = await screen.findByRole("region", { name: TITLE });
     const job = within(gate).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) sign-in" });
-    expect(within(job).getByText("Failed")).toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Anthropic Subscription (Claude Pro/Max) sign-in")).toHaveTextContent("The code was rejected.");
+    expect(within(job).getByRole("alert")).toHaveTextContent(/^The sign-in failed: The code was rejected\.$/);
+    expect(gate).not.toHaveTextContent(/exit code|omo --mode rpc/);
     expect(gate).not.toHaveTextContent("An older failure");
   });
 });

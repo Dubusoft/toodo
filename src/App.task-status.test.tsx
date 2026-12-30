@@ -13,10 +13,12 @@ import {
   mocked,
   openDetails,
   openOptions,
+  pickTask,
   renderApp,
   renderWorkspace,
   row,
   setUpApp,
+  suggestedNumbers,
   task,
   taskList,
   toodo,
@@ -195,6 +197,49 @@ describe("App: task status and completion", () => {
     expect(screen.queryByRole("complementary", { name: "Lane details" })).toBeNull();
   });
 
+  it("asks autopilot to resume a paused task marked for it, which then waits to start", async () => {
+    const autopilot: Task = { ...paused, autopilot: true, autopilotAt: 1760000000, refs: ["lane:ap-1"] };
+    const waiting: Task = { ...autopilot, resumeRequestedAt: 1760300000 };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [autopilot] });
+    mocked.requestResume.mockResolvedValue({ status: "ok", data: waiting });
+    const starts = answerStarts();
+    await renderWorkspace();
+
+    const resume = await screen.findByRole("button", { name: "Resume #1" });
+    await waitFor(() => expect(isDisabled(resume)).toBe(false));
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [waiting] });
+    fireEvent.click(resume);
+
+    const waits = await screen.findByRole("button", { name: "#1 is waiting to start" });
+    expect(isDisabled(waits)).toBe(true);
+    expect(mocked.requestResume.mock.calls).toEqual([[1]]);
+    expect(mocked.startTask).not.toHaveBeenCalled();
+    expect(starts).toEqual([]);
+  });
+
+  it("keeps a task in progress and says why when its agent did not stop, and pauses it on the next try", async () => {
+    const working: Task = { ...lanePlanned, status: "in_progress", refs: ["lane:ap-1"] };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [working] });
+    mocked.pauseTask.mockResolvedValueOnce({ status: "error", error: { kind: "external", code: "laneUnreachable", message: "disconnected" } });
+    await renderWorkspace();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add login" }));
+    const details = await screen.findByRole("complementary", { name: "Task details" });
+    const pause = () => within(details).getByRole("button", { name: "Pause #1" });
+    await waitFor(() => expect(isDisabled(pause())).toBe(false));
+    fireEvent.click(pause());
+    expect(await within(details).findByText(/^The machine the agent works on is not connected/)).toHaveAttribute("role", "alert");
+
+    mocked.pauseTask.mockResolvedValue({ status: "ok", data: { ...paused, refs: working.refs } });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [{ ...paused, refs: working.refs }] });
+    await waitFor(() => expect(isDisabled(pause())).toBe(false));
+    fireEvent.click(pause());
+    expect((await screen.findAllByRole("button", { name: "Resume #1" })).length).toBeGreaterThan(0);
+    expect(within(details).queryByText(/^The machine the agent works on is not connected/)).toBeNull();
+  });
+
   it("starts only the status when the server runs no supervisor", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
@@ -275,6 +320,56 @@ describe("App: task status and completion", () => {
 
     await waitFor(() => expect(box()).not.toBeChecked());
     expect(mocked.checkCriterion).toHaveBeenLastCalledWith(1, 7, false, null);
+  });
+
+  describe("closing a note", () => {
+    const blocker = {
+      id: 5, kind: "blocker" as const, body: "Need a test account", at: 1760000000, author: "agent" as const,
+      decidedBy: null, closedAt: null, closedBy: null, closedNote: null,
+    };
+    const blocked = task(1, 1, "Add search", { status: "in_progress", notes: [blocker] });
+    const resolvedWith = (closedNote: string) => ({ ...blocked, notes: [{ ...blocker, closedAt: 1760000600, closedNote }] });
+
+    /** Opens the form that resolves the blocker, with `text` typed in. */
+    async function writeResolution(text: string) {
+      mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+      mocked.listTasks.mockResolvedValue({ status: "ok", data: [blocked] });
+      await renderWorkspace();
+      const details = await openDetails("Add search");
+      fireEvent.click(await within(details).findByRole("button", { name: "Resolve blocker: Need a test account" }));
+      fireEvent.change(within(details).getByLabelText("How it was resolved (optional)"), { target: { value: text } });
+      return details;
+    }
+
+    it("moves a resolved blocker to the folded group with what was written", async () => {
+      const details = await writeResolution(" The provider sent one ");
+      const resolved = resolvedWith("The provider sent one");
+      mocked.closeNote.mockResolvedValue({ status: "ok", data: resolved });
+      mocked.listTasks.mockResolvedValue({ status: "ok", data: [resolved] });
+      fireEvent.click(within(details).getByRole("button", { name: "Resolve blocker" }));
+
+      const folded = await within(details).findByText("Resolved blockers (1)");
+      expect(mocked.closeNote).toHaveBeenCalledWith(1, 5, "The provider sent one");
+      expect(folded.closest("details")).toHaveTextContent("The provider sent one");
+      expect(within(details).queryByRole("button", { name: /^Resolve blocker/ })).not.toBeInTheDocument();
+      expect(within(details).queryByText(/already resolved elsewhere/)).not.toBeInTheDocument();
+    });
+
+    it("shows the latest state and says why when the blocker was resolved elsewhere first", async () => {
+      const details = await writeResolution("Mine");
+      mocked.closeNote.mockResolvedValue({
+        status: "error",
+        error: { kind: "rejected", code: "rejected", message: "note 5 is already closed; use get_task 1" },
+      });
+      mocked.listTasks.mockResolvedValue({ status: "ok", data: [resolvedWith("Theirs")] });
+      fireEvent.click(within(details).getByRole("button", { name: "Resolve blocker" }));
+
+      expect(await within(details).findByText("This blocker was already resolved elsewhere")).toBeInTheDocument();
+      expect(within(details).getByText(/^What you wrote was not saved/)).toBeInTheDocument();
+      expect(within(details).getByText("Resolved blockers (1)").closest("details")).toHaveTextContent("Theirs");
+      expect(within(details).queryByText(/get_task/)).not.toBeInTheDocument();
+      expect(within(details).queryByRole("button", { name: /^Resolve blocker/ })).not.toBeInTheDocument();
+    });
   });
 
   it("marks a failed manual criterion as failed beside its checkbox", async () => {
@@ -358,6 +453,58 @@ describe("App: task status and completion", () => {
     expect(mocked.setCompletionNote).toHaveBeenCalledWith(1, "Cut sign-in time in half");
   });
 
+  it("shows a done task's conclusion first in its details, before what it set out to do", async () => {
+    const done = task(1, 1, "Speed up sign-in", {
+      status: "done",
+      resolution: "completed",
+      description: "Measure where sign-in spends its time.",
+      completionNote: "Sign-in takes half as long. The mobile app is not measured yet.",
+    });
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [done] });
+    await renderWorkspace();
+
+    fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
+    const details = await openDetails("Speed up sign-in");
+    const conclusion = within(details).getByRole("region", { name: "Conclusion" });
+    expect(within(conclusion).getByLabelText("Completion note of #1")).toHaveTextContent("Sign-in takes half as long.");
+    // The fold's line starts with the description too.
+    const [description, whole] = await within(details).findAllByText("Measure where sign-in spends its time.");
+    expect(whole.closest("details")).not.toHaveAttribute("open");
+    expect(conclusion.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("lists a task's documents in its details and opens one in the app", async () => {
+    const studied = task(1, 1, "Compare caches", { status: "in_progress" });
+    const report = {
+      id: 5,
+      taskId: 1,
+      name: "report.md",
+      source: "lane:cache-study",
+      revision: 1,
+      length: 27,
+      createdAt: 1_750_000_000,
+      updatedAt: 1_750_000_000,
+    };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [studied] });
+    mocked.listTaskDocuments.mockResolvedValue({ status: "ok", data: [report] });
+    mocked.getTaskDocument.mockResolvedValue({
+      status: "ok",
+      data: { document: report, text: "# Findings\n\nThe second cache wins", nextOffset: null },
+    });
+    await renderWorkspace();
+
+    const details = await openDetails("Compare caches");
+    const documents = await within(details).findByRole("list", { name: "Documents of #1" });
+    fireEvent.click(within(documents).getByRole("button", { name: /^report\.md/ }));
+    const viewer = await screen.findByRole("dialog", { name: "report.md" });
+    expect(await within(viewer).findByRole("heading", { name: "Findings" })).toBeInTheDocument();
+    expect(within(viewer).getByText("The second cache wins")).toBeInTheDocument();
+    expect(mocked.listTaskDocuments).toHaveBeenCalledWith(1);
+    expect(mocked.getTaskDocument).toHaveBeenCalledWith(5, 0, null);
+  });
+
   it("shows work completed without a pull request and its ready dependent", async () => {
     const shipped = task(1, 1, "Deploy configuration", {
       status: "done", resolution: "completed", completionNote: "Deployed directly",
@@ -373,7 +520,7 @@ describe("App: task status and completion", () => {
     expect(within(row("Verify configuration")).getByText("Ready")).toBeInTheDocument();
   });
 
-  it("concludes research without merging and keeps its dependents blocked", async () => {
+  it("concludes research without merging and releases its dependents", async () => {
     const research = task(1, 1, "Try a new cache", {
       taskType: "rnd",
       status: "in_review",
@@ -404,8 +551,8 @@ describe("App: task status and completion", () => {
     fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
     expect(mocked.concludeTask).toHaveBeenCalledWith(1, "Twice as slow as the current cache", "not_adopted", null);
     expect(within(row("Try a new cache")).getByText("Not adopted")).toBeInTheDocument();
-    expect(screen.getByRole("note", { name: "Blocked prerequisites of #2" })).toHaveTextContent("#1 not adopted");
-    expect(isDisabled(screen.getByRole("button", { name: "Start #2" }))).toBe(true);
+    expect(screen.queryByRole("note", { name: "Blocked prerequisites of #2" })).toBeNull();
+    expect(isDisabled(screen.getByRole("button", { name: "Start #2" }))).toBe(false);
     const details = await openDetails("Try a new cache");
     expect(within(details).getByLabelText("Completion note of #1")).toHaveTextContent(
       "Twice as slow as the current cache",
@@ -506,7 +653,7 @@ describe("App: task status and completion", () => {
     fireEvent.click(screen.getByRole("button", { name: "Complete #2 as shipped by another task" }));
     const shipper = screen.getByRole("combobox", { name: "Task that shipped #2" });
     // Only work that shipped can be named.
-    expect(within(openOptions(shipper)).queryByRole("option", { name: "#3 Add logout" })).not.toBeInTheDocument();
+    expect(suggestedNumbers(shipper, "add")).toEqual([1]);
 
     const done: Task = {
       ...extra,
@@ -517,7 +664,7 @@ describe("App: task status and completion", () => {
     };
     mocked.concludeTask.mockResolvedValue({ status: "ok", data: done });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [batch, done, planned] });
-    chooseOption(shipper, "#1 Add login");
+    pickTask(shipper, 1);
     fireEvent.change(screen.getByRole("textbox", { name: "Shipped note of #2" }), { target: { value: "Fixed in #1" } });
     fireEvent.click(screen.getByRole("button", { name: "Complete as shipped" }));
 
@@ -540,7 +687,7 @@ describe("App: task status and completion", () => {
 
     const details = await openDetails("Verify login");
     const add = within(details).getByRole("combobox", { name: "Add dependency to #2" });
-    chooseOption(add, "#1 Fix login");
+    pickTask(add, 1);
     const confirmation = await screen.findByRole("group", { name: "Confirm prerequisite of #2" });
     mocked.addDependency.mockResolvedValue({ status: "ok", data: "added" });
     mocked.listTasks.mockResolvedValue({
@@ -605,11 +752,14 @@ describe("App: task status and completion", () => {
     const bars = timeline.querySelector(".react-flow__nodes") as HTMLElement;
     fireEvent.click((await within(bars).findByText("Add login")).closest(".react-flow__node") as HTMLElement);
     const details = await within(timeline).findByRole("complementary", { name: "Task details" });
-    const notes = await within(details).findByRole("list", { name: "Notes of #1" });
+    // The open blocker stands above, never in the fold.
+    const blockers = await within(details).findByRole("list", { name: "Open blockers of #1" });
+    expect(blockers).toHaveTextContent("Need a test account for the provider");
+    expect(blockers.closest("details")).toBeNull();
+    const notes = within(details).getByRole("list", { name: "Notes of #1" });
     const items = within(notes).getAllByRole("listitem");
-    expect(items.map((item) => item.querySelector("[data-note-kind]")?.textContent)).toEqual(["Progress", "Blocker"]);
+    expect(items.map((item) => item.querySelector("[data-note-kind]")?.textContent)).toEqual(["Progress"]);
     expect(await within(items[0]).findByText("PKCE")).toBeInTheDocument();
-    expect(items[1]).toHaveTextContent("Need a test account for the provider");
     expect(within(notes).queryByText("Paused: Waiting for the provider")).not.toBeInTheDocument();
   });
 
@@ -633,7 +783,7 @@ describe("App: task status and completion", () => {
       ),
     ).toHaveClass("text-muted-foreground");
 
-    chooseOption(add(), "#1 Fix login");
+    pickTask(add(), 1);
     const confirmation = await within(linked).findByRole("group", { name: "Confirm prerequisite of #2" });
     expect(confirmation).toHaveTextContent("Adding #1 as a prerequisite pauses #2");
     // The question takes the place of the prerequisites; the rest of the section stays.
@@ -644,7 +794,7 @@ describe("App: task status and completion", () => {
     expect(screen.queryByRole("group", { name: "Confirm prerequisite of #2" })).not.toBeInTheDocument();
     expect(mocked.addDependency).not.toHaveBeenCalledWith(2, 1, true);
 
-    chooseOption(add(), "#1 Fix login");
+    pickTask(add(), 1);
     const again = await screen.findByRole("group", { name: "Confirm prerequisite of #2" });
     mocked.addDependency.mockResolvedValue({ status: "ok", data: "added" });
     fireEvent.click(within(again).getByRole("button", { name: "Pause and add" }));

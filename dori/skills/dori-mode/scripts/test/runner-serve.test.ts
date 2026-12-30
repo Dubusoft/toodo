@@ -11,15 +11,15 @@ import { Outbox } from "../src/runner/outbox.ts";
 import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queueRunnerAdmin, runnerAdminResult, serveRunner, trackedConnector } from "../src/runner/serve.ts";
 import {
   decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_PROMPT_ANSWER_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO,
-  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_DIR_FEATURE,
-  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
+  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_DIR_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
+  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_THINKING_TEXT_FEATURE,
   RUNNER_FEATURES, runnerControl, supervisorControl, validateFrame,
 } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import { connectUnix, controlSocketPath } from "../src/runner/unix-transport.ts";
-import { collectStatus, renderStatus } from "../src/status.ts";
+import { collectStatus, statusText } from "../src/status.ts";
 import { openRunnerHub } from "../src/supervise-hub.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -184,6 +184,15 @@ test("prompt answers are supported only while the live runner announces lane-pro
   }
 });
 
+test("an older runner that still announces the removed GitHub relay is admitted, told of no such field, and keeps its connection", async () => {
+  const w = silenceWorld();
+  const link = await w.link(1, [...RUNNER_FEATURES, "github-op-v1"]);
+  // `link` decodes hello.ok against the schema, which refuses the githubOps the runner waits for before it asks.
+  expect(link.replies).toEqual(["hello.ok"]);
+  link.heartbeat();
+  expect(w.accept.connected("box")).toBe(true);
+});
+
 test("a tool status ask goes only to the live runner that announced it", async () => {
   const w = silenceWorld();
   const plain = { key: "lane", qid: "read", after: 0 };
@@ -280,6 +289,57 @@ test("a thinking time ask goes only to the live runner that announced it", async
   expect(() => validateFrame(frame, "supervisor")).toThrow("body.thinkingTime");
 });
 
+test("an ask for outputs on demand goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read" };
+  const query = { ...plain, outputOnDemand: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_OLDER_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneToolOutputSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+});
+
+test("an ask whether a session can be forked goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read" };
+  const query = { ...plain, forkSource: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_OLDER_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneConversationForkSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+});
+
+test("an ask for the conversation's session goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read" };
+  const query = { ...plain, sessionId: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_OLDER_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneConversationSessionSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+});
+
 test("a session status ask goes only to the live runner that announced it", async () => {
   const w = silenceWorld();
   const plain = { key: "lane", qid: "read" };
@@ -318,6 +378,27 @@ test("an ask for the time the message being written thought goes only to the liv
   expect(RUNNER_FEATURES).toContain(LANE_CONVERSATION_LIVE_THOUGHT_FEATURE);
   const frame = supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "q.lane.conversation", { ...plain, liveThought: "yes" as never });
   expect(() => validateFrame(frame, "supervisor")).toThrow("body.liveThought");
+});
+
+test("an ask for what the assistant thought goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read", thinkingTime: true };
+  const query = { ...plain, thinkingText: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneConversationThinkingTextSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+  expect(RUNNER_FEATURES).toContain(LANE_CONVERSATION_THINKING_TEXT_FEATURE);
+  const bad = { ...plain, thinkingText: "yes" as never };
+  const frame = supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "q.lane.conversation", bad);
+  expect(() => validateFrame(frame, "supervisor")).toThrow("body.thinkingText");
 });
 
 test("a same-gen hello while the old link still looks open is a conflict, and admitted once the silence closed that link", async () => {
@@ -398,7 +479,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
   const status = await collectStatus(deps);
   expect(status.runners?.[0]).toMatchObject({ label: "local", state: "connected", proto: PROTO, gen: 1, heartbeatAgeSec: 0 });
   // The lane count is the registry's open lanes on the machine, not the hello inventory ("demo" is not in the registry).
-  expect(renderStatus(status)).toMatch(/^- local: 연결됨 · 레인 0개 · 미전달 이벤트 1개 \(가장 오래된 것 \d+초 전\)$/m);
+  expect(statusText(status)).toMatch(/^ {2}local connected undelivered-events=1 readings=none$/m);
 
   // Commands the runner settles after its hello leave the pending count at its next heartbeat, with no new hello.
   for (const seq of [1, 2]) {
@@ -421,7 +502,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
 
   // Past the stale threshold with no heartbeat the line reads stale; the runner stopping reads offline.
   clock.at += 61_000;
-  expect(renderStatus(await collectStatus(deps))).toMatch(/^- local: 응답 늦음 · 마지막 응답 1분 전 · /m);
+  expect(statusText(await collectStatus(deps))).toMatch(/^ {2}local stale heartbeat=1m ago /m);
   const gone = logged.when((line) => line === "RUNNER_DISCONNECTED runner=local");
   controller.abort();
   await serving;
@@ -429,7 +510,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
   expect(await pendingQuery).toMatchObject({ code: "RUNNER_UNAVAILABLE", why: "disconnected" });
   expect(hub.calls.pending()).toBe(0);
   expect(readRunnerRows(stateDir)[0]?.disconnectedAt).toBe(clock.at);
-  expect(renderStatus(await collectStatus(deps))).toMatch(/^- local: 오프라인 · /m);
+  expect(statusText(await collectStatus(deps))).toMatch(/^ {2}local offline /m);
 });
 
 test("without a runners section dori status still shows the local runner, offline until it says hello", async () => {
@@ -438,5 +519,5 @@ test("without a runners section dori status still shows the local runner, offlin
   const clock = fakeClock(Date.parse("2026-11-05T00:00:00Z"));
   const status = await collectStatus(depsFor(newWorld(), clock, state.dir));
   expect(status.runners?.map((r) => [r.label, r.state])).toEqual([["local", "offline"]]);
-  expect(renderStatus(status)).toContain("\n■ 머신 (1)\n- local: 오프라인 · 레인 0개\n  머신 샘플 없음\n");
+  expect(statusText(status)).toContain("\nmachines:\n  local offline");
 });

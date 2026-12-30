@@ -18,8 +18,10 @@ export const nativeNoMachine = `${nativeApp}#error=machine`;
 /** The same when the account has a server that is not online: the app then asks to bring that server back instead of
  * offering to install one. An app from before `server` was added reads it as {@link nativeNoMachine}. */
 export const nativeServerOffline = `${nativeNoMachine}&server=offline`;
-/** `GET /api/v1/account/open`, the only path a sign-in's `next` may name. */
+/** `GET /api/v1/account/open`, the native open link a sign-in's `next` may name. */
 const openPath = "/api/v1/account/open";
+/** `GET /api/v1/github/setup`, the GitHub App's Setup URL, the other path a sign-in's `next` may name. */
+const githubSetupBase = "/api/v1/github/setup";
 
 export async function issueLinkCode(store: Store, userId: number): Promise<LinkCodeReply> {
   await store.limit(`link:${userId}`, 30, 3600);
@@ -52,13 +54,30 @@ export function nativeOpenPath(host: string | null): string | null {
 }
 
 /**
- * The path a sign-in goes on to when the page that started it passed `next`: only a native open link on `origin`,
- * exactly as {@link nativeOpenPath} makes it, so a sign-in never redirects anywhere else. Null for anything else.
+ * The GitHub App's Setup URL request rebuilt as a canonical path, so a browser that has to sign in first can come back
+ * to it: `code`, a positive decimal `installation_id`, and `setup_action` when it is `install` or `update`. Null when
+ * a param does not fit, or without a `code` to bind with (as for `setup_action=request`).
+ */
+export function githubSetupPath(query: URLSearchParams): string | null {
+  const code = query.get("code");
+  const installation = query.get("installation_id");
+  const action = query.get("setup_action");
+  if (code === null || !/^[A-Za-z0-9_-]{1,100}$/.test(code)) return null;
+  if (installation === null || !/^[1-9][0-9]{0,14}$/.test(installation)) return null;
+  if (action !== null && action !== "install" && action !== "update") return null;
+  return `${githubSetupBase}?code=${code}&installation_id=${installation}${action === null ? "" : `&setup_action=${action}`}`;
+}
+
+/**
+ * The path a sign-in goes on to when the page that started it passed `next`: only a native open link or the GitHub
+ * App's Setup URL on `origin`, exactly as {@link nativeOpenPath} or {@link githubSetupPath} makes it, so a sign-in
+ * never redirects anywhere else. Null for anything else.
  */
 export function signInNext(next: string | null, origin: string): string | null {
   const url = next === null || next.length > 200 ? null : URL.parse(next, origin);
-  const path = url?.origin === origin ? nativeOpenPath(url.searchParams.get("host")) : null;
-  return path !== null && `${url?.pathname}${url?.search}${url?.hash}` === path ? path : null;
+  if (url?.origin !== origin) return null;
+  const path = url.pathname === githubSetupBase ? githubSetupPath(url.searchParams) : nativeOpenPath(url.searchParams.get("host"));
+  return path !== null && `${url.pathname}${url.search}${url.hash}` === path ? path : null;
 }
 
 /**

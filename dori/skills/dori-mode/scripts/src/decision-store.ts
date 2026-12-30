@@ -14,17 +14,21 @@ import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts
  */
 export const DECISIONS_FILE = "decisions.json";
 const NEXT_SEQ = "decisions.next_seq";
-/** Closed decisions are dropped this long after they closed; `dori decision list --all` shows the last DECISION_LIST_CLOSED_MS. */
+/** Closed decisions are dropped this long after they closed. */
 export const DECISION_KEEP_CLOSED_MS = 30 * 24 * 60 * 60_000;
-export const DECISION_LIST_CLOSED_MS = 7 * 24 * 60 * 60_000;
 /** A close text its lane did not take is tried this many times in all (the close's own try first), this far apart, before DECISION_RELAY_FAILED. */
 export const DECISION_RELAY_ATTEMPTS = 3;
 export const DECISION_RELAY_RETRY_MS = 60_000;
 
 export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
 
-/** A reply or a form answer. `submitted` distinguishes a normalized single submission from a typed reply for receipts. */
-export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string; readonly submitted?: true };
+/**
+ * A reply or a form answer. `submitted` distinguishes a normalized single submission from a typed reply for receipts;
+ * `note` is what the owner added to a form submission as a whole (absent for none), delivered with the answer.
+ */
+export type DecisionAnswerValue = {
+  readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string; readonly submitted?: true; readonly note?: string;
+};
 export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
   answer?.choice !== undefined || answer?.form !== undefined || !!answer?.text;
 
@@ -37,16 +41,10 @@ export type OwnerDecision = DecisionChoices & {
   readonly form?: QuestionForm;
   /** `d<n>`. */
   readonly id: string;
-  /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
-  readonly kind?: "request";
-  /** A request's non-secret file the owner puts there instead of replying in the thread. */
-  readonly file?: string;
-  /** A request's Dori secret name: the owner enters the value in Toodo Settings > Dori > Details > Work secret keys. */
-  readonly secret?: string;
   readonly state: OwnerDecisionState;
   readonly task?: number;
   readonly lane?: string;
-  /** The thread ref the question came from (a lane's `thread`, or `--thread`). */
+  /** The thread ref the question came from (a lane's `thread`). */
   readonly origin?: string;
   readonly source: "lead" | "lane";
   /** The lane report row a lane decision came from (the first row of a bundle). */
@@ -66,24 +64,16 @@ export type OwnerDecision = DecisionChoices & {
   readonly cancelled?: boolean;
   /** Closed by the supervisor on the recommendation the work already went ahead on (CloseOptions.proceeded). */
   readonly proceeded?: boolean;
-  /** The answer messages (`<channel>/<message>`) the close covers with a handled --reply receipt, set when it closes. */
-  readonly coveredAnswers?: readonly string[];
-  /** The close's `--tasks` (the task count each covered message is recorded with). */
-  readonly closeTasks?: number;
-  /** The covered answers whose handled receipt is recorded; a close of a closed decision records the rest. */
-  readonly handledAnswers?: readonly string[];
-  /** A lane decision's target when it opened: a direct answer goes to this lane session only (references/messaging.md). */
+  /**
+   * The target of a lane's question when it opened: a direct answer goes to this lane session only
+   * (references/messaging.md). Absent on a lead decision and on a record opened before targets were recorded.
+   */
   readonly target?: DecisionTarget;
   /** Direct answer revisions, oldest first (`rev` 1, 2, ...), each with its delivery intent. */
   readonly revisions?: readonly AnswerRevision[];
   /** The capped review job whose outcome is recorded when this decision closes. */
   readonly reviewCap?: ReviewCapDecision;
-  /**
-   * Set on a lead decision opened with `--relay-to` (always its `lane`): its close text goes to that lane like a lane's
-   * own question's (relaysToLane), instead of being left for the lead to hand over.
-   */
-  readonly relayTo?: string;
-  /** What `dori decision close` did with its text for the lane (decision-relay.ts); set when it closes, updated by retries. */
+  /** What became of the close text for the lane (decision-relay.ts); set when it closes, updated by retries. */
   readonly relay?: DecisionRelay;
   /**
    * Set once the supervisor dealt with the lane's goal after this blocking ask was answered (decision-resume.ts): `resumed`
@@ -92,20 +82,113 @@ export type OwnerDecision = DecisionChoices & {
   readonly goalResume?: { readonly at: number; readonly outcome: string };
   /** The decision's card in the Toodo chat (decision-toodo-cards.ts), set once it is posted there. */
   readonly toodo?: ToodoCard;
-  /** A lead decision's `--remind-at`: the owner gets no reminder of the card before this time (decision-toodo-cards.ts remindOwnerDecisions). */
-  readonly remindAt?: number;
-  /** A follow-up suggestion card: closeStaleDecisions never closes it; it waits for the owner's answer or the lead's close. */
-  readonly followUp?: true;
   /** When the owner was last reminded of the open card, and how many reminders it got so far. */
   readonly remindedAt?: number;
   readonly reminders?: number;
+  /**
+   * The owner closed the card's form without answering (the person's message `message` in `channel`): the supervisor
+   * closes the decision as cancelled and relays the close to its lane (decision-relay.ts closeDismissedDecisions).
+   */
+  readonly dismissed?: { readonly channel: string; readonly message: string; readonly at: number };
+  /**
+   * When the lane's question tool call that opened this decision closed in omo (dismissed with Esc, or answered there)
+   * while the decision still waited on the owner (markClosedInLane); closeStaleDecisions then closes it, unrelayed.
+   */
+  readonly closedInLane?: number;
+  /**
+   * When the lane's question tool call that opened this decision timed out in omo while the decision still waited on
+   * the owner (markTimedOutInLane). Its form stays open: a late answer is still delivered to the lane. Unset again once
+   * the lane asks the same question again (owner-decisions.ts openOwnerDecision).
+   */
+  readonly timedOutInLane?: number;
+  /** When the lane was seen still working after `timedOutInLane`, so without the answer (markWentAhead). */
+  readonly wentAheadAt?: number;
+};
+
+type AskedQuestions = Pick<OwnerDecision, "options" | "question" | "form">;
+
+/** The questions `d` asks with their options, in order: its own for one with options, else each item of its form. */
+const askedItems = (d: AskedQuestions): readonly { readonly question: string; readonly options: readonly string[] }[] =>
+  d.options.length ? [d] : d.form?.items ?? [];
+
+/** The question texts the lane's question tool call that opened `d` asked, in order, as the decision holds them. */
+export const decisionQuestions = (d: AskedQuestions): string[] => askedItems(d).map((item) => item.question);
+
+/** Whether `a` and `b` ask the same questions with the same options, in the same order. */
+export const sameQuestions = (a: AskedQuestions, b: AskedQuestions): boolean => {
+  const key = (d: AskedQuestions): string => JSON.stringify(askedItems(d).map((item) => [item.question, item.options]));
+  return key(a) === key(b);
+};
+
+/**
+ * Marks `field` on lane `lane`'s own questions that its question tool call asking `questions` (its question
+ * texts, in order) opened, once that call ended in omo: each decision from the lane question tool (doc `toolDoc`)
+ * that still waits on the owner (waitsOnOwner), was asked by the lane's current session and has neither `field` nor
+ * `closedInLane` yet. A call reported question by question marks each one. Returns the ids it marked.
+ */
+const markCallEnded = (field: "closedInLane" | "timedOutInLane") => (
+  stateDir: string, lane: TargetLane, questions: readonly string[], toolDoc: string, at: number,
+): string[] => {
+  const target = decisionTargetOf(lane);
+  const asked = (d: OwnerDecision): boolean => {
+    const own = decisionQuestions(d);
+    return own.length === questions.length ? own.every((q, i) => q === questions[i])
+      : own.length === 1 && questions.includes(own[0] ?? "");
+  };
+  const marks = (d: OwnerDecision): boolean => d.source === "lane" && d.lane === lane.key && d.doc === toolDoc
+    && waitsOnOwner(d) && d.closedInLane === undefined && d[field] === undefined
+    && d.target !== undefined && sameTarget(d.target, target) && asked(d);
+  return updateDecisions(stateDir, (file) => {
+    const ids = file.decisions.filter(marks).map((d) => d.id);
+    if (!ids.length) return { result: ids };
+    const decisions = file.decisions.map((d) => (ids.includes(d.id) ? { ...d, [field]: at } : d));
+    return { file: { ...file, decisions }, result: ids };
+  });
+};
+
+/** The call was dismissed or answered in the lane: nobody answers its form now, so closeStaleDecisions closes it. */
+export const markClosedInLane = markCallEnded("closedInLane");
+/** The call closed because nobody answered in time: its form stays open for a late answer. */
+export const markTimedOutInLane = markCallEnded("timedOutInLane");
+
+/**
+ * How long after its question timed out a lane may still be active without having gone ahead: a lane that parks still
+ * finishes its turn (as BLOCKED_ACTIVITY_GRACE_MS in lane-reports.ts, not imported: that module imports this one).
+ */
+const TIMED_OUT_ACTIVITY_GRACE_MS = 3 * 60_000;
+
+/**
+ * Records `wentAheadAt` on each decision still waiting on the owner after its question timed out, once its lane's live
+ * activity is past TIMED_OUT_ACTIVITY_GRACE_MS. `activities` (the open lanes' last activity) is read only when such a
+ * decision waits.
+ */
+export const markWentAhead = async (
+  stateDir: string, activities: () => Promise<ReadonlyMap<string, { readonly at: number }>>,
+): Promise<void> => {
+  const parked = (d: OwnerDecision): d is OwnerDecision & { readonly timedOutInLane: number } =>
+    waitsOnOwner(d) && d.timedOutInLane !== undefined && d.wentAheadAt === undefined;
+  const waiting = readDecisions(stateDir).decisions.filter(parked);
+  if (!waiting.length) return;
+  const seen = await activities();
+  for (const { id } of waiting) {
+    // Judged on the row as it is now: an answer or a repeated question may have come during the read above.
+    patchOne(stateDir, id, (d) => {
+      const at = d.lane === undefined ? undefined : seen.get(d.lane)?.at;
+      if (at === undefined || !parked(d) || at <= d.timedOutInLane + TIMED_OUT_ACTIVITY_GRACE_MS) return undefined;
+      return { ...d, wentAheadAt: at };
+    });
+  }
 };
 
 /**
  * A decision card and the last waiting mark recorded for its chat place; `actionsClosed` once its buttons were locked
  * (decision-toodo-cards.ts).
  */
-export type ToodoCard = { readonly place: string; readonly message: number; readonly awaiting?: boolean; readonly actionsClosed?: boolean };
+export type ToodoCard = {
+  readonly place: string; readonly message: number; readonly awaiting?: boolean; readonly actionsClosed?: boolean;
+  /** The notice last set on the card's form, unset for none. */
+  readonly notice?: string;
+};
 
 /** Whether owner messages in this chat place may answer the decision. */
 export const answersIn = (d: Pick<OwnerDecision, "thread" | "toodo">, channel: string): boolean =>
@@ -167,8 +250,7 @@ export type DecisionsFile = {
 };
 
 export class OwnerDecisionError extends Error {
-  /** Receipt lines printed before reporting that a decision was already closed. */
-  constructor(readonly code: string, message: string, readonly lines: readonly string[] = []) { super(message); }
+  constructor(readonly code: string, message: string) { super(message); }
 }
 
 const EMPTY: DecisionsFile = { nextSeq: 1, decisions: [] };
@@ -299,11 +381,12 @@ export const sameTarget = (a: DecisionTarget, b: DecisionTarget): boolean =>
 
 /**
  * Which lanes wait on the owner, for the sweeps that would otherwise wake or report them (freshness, milestone drift).
- * A lane waits while one of its own blocking questions or requests, asked in its current session, is not closed and no
+ * A lane waits while one of its own blocking questions, asked in its current session, is not closed and no
  * direct answer to it is queued or acked. Only the newest revision counts: a withdrawal (a revision without a choice)
  * opens the question again, so the lane waits again even once the withdrawal reached it. `resolvedAt` is when the lane's
  * last wait ended (a close, or a direct answer queued for it): its silence and milestone clocks count from there, not
- * from before it asked.
+ * from before it asked. A question that timed out in the lane still waits, since the lane may have parked on it, until
+ * the lane is seen working on without the answer: `wentAheadAt` then ends the wait.
  */
 export type LaneOwnerWait = { readonly waiting: ReadonlySet<string>; readonly resolvedAt: ReadonlyMap<string, number> };
 
@@ -312,16 +395,35 @@ export const directAnswer = (d: OwnerDecision): AnswerDelivery | undefined => {
   return r && hasAnswer(r) && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
 };
 
+/** Whether `d`'s newest direct answer could not be delivered to the session that asked: the lead holds that answer. */
+export const answerUndelivered = (d: OwnerDecision): boolean => {
+  const r = d.revisions?.at(-1);
+  return hasAnswer(r) && r?.delivery.state === "undelivered";
+};
+
 /**
- * The blocking decisions (questions or requests) among `decisions` that still wait on an answer: not closed, and no direct
+ * Whether `d` waits on the owner: open, with no direct answer on its way to the lane and none the lead holds because it
+ * could not be delivered (answerUndelivered): the next decision round closes that one (decisionDeliveryTick).
+ */
+export const waitsOnOwner = (d: OwnerDecision): boolean =>
+  d.state === "open" && directAnswer(d) === undefined && !answerUndelivered(d);
+
+/**
+ * The blocking decisions among `decisions` that still wait on an answer: not closed, and no direct
  * answer to them queued or acked. Work they block neither starts nor closes: a lane's done claim and its close are
  * refused while its own wait (`d.lane`), and an autopilot or `dori launch --task` start while its task's (`d.task`).
+ * One that timed out in its lane blocks nothing: the lane got no answer and may finish without it, and closing the lane
+ * then closes the form.
  */
 export const pendingBlockingDecisions = (decisions: readonly OwnerDecision[], match: { readonly lane?: string; readonly task?: number }): OwnerDecision[] =>
   decisions.filter((d) => d.blocking && d.state !== "closed" && directAnswer(d) === undefined
-    && (match.lane === undefined || d.lane === match.lane) && (match.task === undefined || d.task === match.task));
+    && d.timedOutInLane === undefined && (match.lane === undefined || d.lane === match.lane)
+    && (match.task === undefined || d.task === match.task));
 
-/** Whether lane decision `d` was asked by `lane`'s current session (a request has no target: asked after its last recovery). */
+/**
+ * Whether lane decision `d` was asked by `lane`'s current session: by its target, or, for a record opened before
+ * targets were recorded, by whether it opened after the lane's last recovery.
+ */
 export const askedThisSession = (d: OwnerDecision, lane: TargetLane): boolean =>
   d.target ? sameTarget(d.target, decisionTargetOf(lane)) : (lane.lastRecoveryAt ?? 0) <= d.openedAt;
 
@@ -338,6 +440,7 @@ export const laneOwnerWait = (decisions: readonly OwnerDecision[], lanes: readon
     const direct = directAnswer(d);
     if (d.state === "closed") { resolved(lane.key, d.closedAt); continue; }
     if (direct) { resolved(lane.key, direct.updatedAt); continue; }
+    if (d.wentAheadAt !== undefined) { resolved(lane.key, d.wentAheadAt); continue; }
     if (askedThisSession(d, lane)) waiting.add(lane.key);
   }
   return { waiting, resolvedAt };

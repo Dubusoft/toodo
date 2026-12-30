@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { CommandResults, SupervisorCommandBodies } from "./protocol.ts";
 
 /** The bundle every runner service starts (`<runnerDir>/bin/dori.js`: the systemd unit, the launchd plist, runner-task.ps1). */
-export const RUNNER_BUNDLE = "dori.js";
+const RUNNER_BUNDLE = "dori.js";
 const PART_SUFFIX = ".part";
 const SHA256 = /^[0-9a-f]{64}$/;
 

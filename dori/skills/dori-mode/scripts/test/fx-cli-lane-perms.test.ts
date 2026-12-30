@@ -60,9 +60,18 @@ test("the lead objects on any lane; the reason is still required", async () => {
   expect(asLead.err).toContain("--reason is required");
 });
 
-test("dori close with the supervisor down exits 2 RUNNER_UNAVAILABLE and leaves the lane open", async () => {
+test("a plain dori close is refused CLOSE_BY_SUPERVISOR with exit 2 and leaves the lane open", async () => {
   await new Registry(dir).write(lead("demo-lane"));
   const r = await cli(["close", "demo-lane"]);
+  expect(r.code).toBe(2);
+  expect(r.out).toStartWith("CLOSE_BY_SUPERVISOR demo-lane: the supervisor closes lanes: ");
+  expect(r.out).toContain("to give the lane up on the owner's word: dori close demo-lane --cancelled --reason TEXT");
+  expect(statusOf((await new Registry(dir).read("demo-lane")) as never)).toBe("working");
+});
+
+test("dori close --cancelled with the supervisor down exits 2 RUNNER_UNAVAILABLE and leaves the lane open", async () => {
+  await new Registry(dir).write(lead("demo-lane"));
+  const r = await cli(["close", "demo-lane", "--cancelled", "--reason", "owner cancelled"]);
   expect(r.code).toBe(2);
   expect(r.err).toStartWith("RUNNER_UNAVAILABLE runner=local disconnected: the supervisor is not running");
   expect(statusOf((await new Registry(dir).read("demo-lane")) as never)).toBe("working");

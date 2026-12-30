@@ -4,8 +4,9 @@ import { taskId, workspaceId } from "../domain/model.ts";
 import type { TaskId, TaskResolution, WorkspaceId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import type { Storage } from "./storage.ts";
-import { allTasks, requireTask, withDependencyErrors } from "./task-query.ts";
+import { allTasks, withDependencyErrors } from "./task-query.ts";
 import { invalidData, parseTaskStatus } from "./task-rows.ts";
+import { LIVE_PREREQUISITE } from "./task-sql.ts";
 
 export type StatusCursor = { readonly statusChange: number; readonly adoption: number };
 export type StatusChange = {
@@ -19,7 +20,8 @@ export type StatusChanges = {
   readonly changes: readonly StatusChange[]; readonly ready: readonly ReadyTask[]; readonly cursor: StatusCursor;
 };
 
-/** Records a move of a task to `status`; a move to done records the resolution it ended with. */
+/** Records a move of a task to `status`, which ends its wait and answers its resume request; a move to done records the
+ * resolution it ended with. */
 export function recordEvent(db: Database, event: {
   readonly task: TaskId; readonly status: TaskStatus; readonly at: number; readonly reason?: string | null;
   readonly resolution?: TaskResolution;
@@ -28,21 +30,36 @@ export function recordEvent(db: Database, event: {
     [event.task, event.status, event.resolution ?? null, event.at, event.reason ?? null]);
   db.run("UPDATE tasks SET wait_until = NULL, wait_status = NULL WHERE id = ?1 AND wait_until IS NOT NULL",
     [event.task]);
+  db.run("UPDATE tasks SET resume_requested_at = NULL WHERE id = ?1 AND resume_requested_at IS NOT NULL", [event.task]);
+  if (event.status === "in_progress" || event.status === "done") closeBlockers(db, event.task, event.at);
+  if (event.status === "done") closeDependencyBlockers(db, { prerequisite: event.task }, event.at);
 }
 
-export function recordAdoption(db: Database, task: TaskId, at: number): void {
-  db.run("INSERT INTO task_adoptions (task_id, at) VALUES (?1, ?2)", [task, at]);
+/** Resolves the open blockers of `task`, whose work goes on or is over. */
+export function closeBlockers(db: Database, task: TaskId, at: number): void {
+  db.run("UPDATE task_notes SET closed_at = ? WHERE task_id = ? AND kind = 'blocker' AND closed_at IS NULL", [at, task]);
 }
 
-export function setLatestEventReason(storage: Storage, id: TaskId, status: TaskStatus, reason: string) {
-  const { db } = storage;
-  return storage.transaction(() => {
-    const { changes } = db.run(`UPDATE task_events SET reason = ?3
-      WHERE id = (SELECT max(id) FROM task_events WHERE task_id = ?1) AND status = ?2`, [id, status, reason]);
-    const task = requireTask(db, id);
-    if (changes === 0) throw invalidData(`the latest status change of task ${id} is not a move to ${status}`);
-    return task;
-  }, "deferred");
+/** A server blocker records unmet prerequisites, including after a wait. For pre-92 notes require
+ * the matching pause event as well as its text: a person could have written the same words. */
+export function closeDependencyBlockers(
+  db: Database, affected: { prerequisite: TaskId } | { task: TaskId } | { archivedWorkspace: WorkspaceId }, at: number,
+): void {
+  const [condition, id] = "task" in affected
+    ? ["b.task_id = ?1", affected.task]
+    : "prerequisite" in affected
+      ? ["b.task_id IN (SELECT task_id FROM task_dependencies WHERE depends_on_id = ?1)", affected.prerequisite]
+      // The workspace's own tasks went with their prerequisites and come back with them, still waiting.
+      : [`b.task_id IN (SELECT e.task_id FROM task_dependencies e JOIN tasks t ON t.id = e.task_id
+          JOIN tasks p ON p.id = e.depends_on_id WHERE p.workspace_id = ?1 AND t.workspace_id <> ?1)`,
+        affected.archivedWorkspace];
+  db.run(`UPDATE task_notes AS b SET closed_at = ?2
+    WHERE ${condition} AND b.kind = 'blocker' AND b.closed_at IS NULL
+      AND (b.author = 'toodo' OR (b.author IS NULL AND EXISTS (
+        SELECT 1 FROM task_events e WHERE e.task_id = b.task_id AND e.at = b.at AND e.status = 'planned'
+          AND e.reason GLOB 'Waiting on *' AND b.body = 'Paused: w' || substr(e.reason, 2))))
+      AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks prerequisite ON prerequisite.id = d.depends_on_id
+        WHERE d.task_id = b.task_id AND prerequisite.status <> 'done' AND ${LIVE_PREREQUISITE})`, [id, at]);
 }
 
 export function statusCursor(storage: Storage): StatusCursor {
@@ -78,6 +95,8 @@ export function statusChangesAfter(storage: Storage, after: StatusCursor): Statu
       id, task: taskId(task_id), workspace: workspaceId(workspace_id),
       from: previous === null ? null : parseTaskStatus(previous), to: parseTaskStatus(status), at,
     }));
+    // No adoption is recorded anymore, since every resolution of a done task releases its dependents; the rows an
+    // older server recorded after `after` are still announced.
     const adoptions = db.query<AdoptionRow, [number]>(`
       SELECT id, task_id, at FROM task_adoptions WHERE id > ?1 ORDER BY id
     `).all(after.adoption);

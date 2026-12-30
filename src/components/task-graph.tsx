@@ -79,7 +79,6 @@ import {
   toneFill,
   toneMark,
   toneText,
-  type Tone,
 } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -93,9 +92,8 @@ type BarNode = Node<
     ready: boolean;
     workspace: string | null;
     dimmed: boolean;
-    /** Prerequisites the task waits on, and those concluded without merging that block it. */
+    /** Prerequisites the task waits on. */
     waitingOn: TaskId[];
-    notAdopted: TaskId[];
     /** Whether a dependency line leaves the bar's right end, whose stub a label after the bar keeps clear of. */
     hasDependents: boolean;
   },
@@ -271,8 +269,6 @@ export function TaskGraph({
             workspace: workspaceLabel(bar.task),
             dimmed: dimmed.has(bar.task.id) || (chain !== null && !chain.has(bar.task.id)),
             waitingOn: waitingPrerequisites(bar.task, byId),
-            notAdopted:
-              bar.task.status === "planned" ? bar.task.dependsOn.filter((id) => isNotAdopted(byId.get(id))) : [],
             hasDependents: prerequisites.has(bar.task.id),
           },
           selected: bar.task.id === selectedId,
@@ -992,7 +988,7 @@ function TimelineEdge({ sourceX, sourceY, targetX, targetY, markerEnd, style, in
 }
 
 function TimelineBarView({
-  data: { bar, statusLabel, statusStyle, ready, workspace, dimmed, waitingOn, notAdopted, hasDependents },
+  data: { bar, statusLabel, statusStyle, ready, workspace, dimmed, waitingOn, hasDependents },
   selected,
   positionAbsoluteX,
 }: NodeProps<BarNode>) {
@@ -1004,13 +1000,8 @@ function TimelineBarView({
   // How far the bar reaches left of the panel's edge.
   const offScreen = Math.max(0, leftEdge);
   const refs = (ids: TaskId[]) => ids.map((id) => `#${id}`).join(", ");
-  const warnings = [
-    notAdopted.length > 0 && m.details.graph.notAdopted(refs(notAdopted)),
-    waitingOn.length > 0 && m.details.graph.waitingOn(refs(waitingOn)),
-  ].filter((warning): warning is string => typeof warning === "string");
-  const severe = notAdopted.length > 0;
-  // Waiting alone is nothing to act on, so it stays neutral.
-  const warningTone: Tone = severe ? "danger" : "neutral";
+  // Waiting is nothing to act on, so its warning stays neutral.
+  const warnings = waitingOn.length > 0 ? [m.details.graph.waitingOn(refs(waitingOn))] : [];
   // A paused task whose new prerequisite is done is ready again and drawn like a ready one.
   const faded = isPaused(task) && !ready;
   const behindDue = dueState === "late" || dueState === "overdue";
@@ -1230,9 +1221,8 @@ function TimelineBarView({
           <TriangleAlert
             role="img"
             aria-label={m.details.graph.warnings(task.id, warnings.join("; "))}
-            data-severe={severe || undefined}
-            data-tone={warningTone}
-            className={cn("size-3.5 shrink-0", toneText[warningTone])}
+            data-tone="neutral"
+            className={cn("size-3.5 shrink-0", toneText.neutral)}
           >
             <title>{warnings.join("\n")}</title>
           </TriangleAlert>

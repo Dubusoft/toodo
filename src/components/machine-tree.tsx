@@ -11,20 +11,21 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { MoreMenu } from "@/components/more-menu";
-import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
+import { laneRuns, laneStatus, LaneStatusBadge, laneTones, laneWaits } from "@/components/lane-status";
 import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";
 import type { Task, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { useCollapsedMachines } from "@/lib/collapsed-machines";
-import { useMessages } from "@/lib/i18n";
+import { type Locale, useI18n, useMessages } from "@/lib/i18n";
 import { HOST_MACHINE, MACHINE_NAME_LIMIT } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
 import { useChatThreads, useTasks } from "@/lib/queries";
 import { toneChip, toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorLaneActivity, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { lanesAwaitingAnswer } from "@/lib/task-chats";
+import { formatMessageTime } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { useRenameMachine, useRevokeMachine, useSavedMachineNames } from "@/web/machines";
@@ -43,7 +44,7 @@ export function MachineIcon({ label, className }: { label: string; className?: s
 }
 
 /** One machine with its lanes, grouped by the workspace of each lane's task. */
-export type MachineNode = {
+type MachineNode = {
   readonly label: string;
   /**
    * `null` for a machine only a lane or a workspace names, which Dori has no runner for, and
@@ -57,7 +58,7 @@ export type MachineNode = {
 };
 
 /** The machines with their workspaces, and the workspaces of no machine. */
-export type MachineTreeData = {
+type MachineTreeData = {
   readonly machines: readonly MachineNode[];
   /** The workspaces with no machine set that no lane works in, in the workspace list's order. */
   readonly unassigned: readonly Workspace[];
@@ -83,7 +84,7 @@ export function machineTree(
   if (!labels.includes(SERVER_RUNNER)) labels.unshift(SERVER_RUNNER);
   const workspaceOf = (lane: SupervisorLane): WorkspaceId | undefined => {
     const task = lane.task === null ? undefined : tasks.get(lane.task as TaskId);
-    return workspaces.find((workspace) => workspace.id === task?.workspaceId)?.id;
+    return workspaces.find((workspace) => workspace.id === (task?.workspaceId ?? lane.workspace))?.id;
   };
   const worked = new Set(allLanes.map(workspaceOf));
   return {
@@ -103,8 +104,8 @@ export function machineTree(
 }
 
 /** How many of `lanes` are working. */
-export const workingCount = (lanes: readonly SupervisorLane[]): number =>
-  lanes.filter((lane) => laneStatus(lane) === "working").length;
+const workingCount = (lanes: readonly SupervisorLane[]): number =>
+  lanes.filter(laneRuns).length;
 
 /** What the app is showing: a lane's live screen, or a task's details (which a lane with that task opens). */
 export type Viewing = { readonly lane: string } | { readonly task: TaskId };
@@ -194,32 +195,32 @@ const textOf = (texts: Readonly<Record<string, string>>, key: string | undefined
 
 /**
  * The line a lane shows under its name, in the app's language `t`: its latest report as the status line Dori sets for
- * it (by its kind, or for a result by its post's stage, and for an open pull request by its checks), else the report's
- * own text, as Dori wrote it, for a kind or stage this app does not know; else its last progress line.
+ * it (by its kind, or for a result by how the lane ended), else the report's own text, as Dori wrote it, for a kind or
+ * stage this app does not know; else its last progress line.
  */
 export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: LaneReportMessages): string | null => {
   const report = lane.report;
   if (report === undefined) return lane.progress;
   const stage = report.kind === "result" ? report.state?.stage : undefined;
-  const local =
-    stage === undefined
-      ? textOf(t.kinds, report.kind)
-      : stage === "pr-open"
-        ? textOf(t.checks, report.state?.checks ?? "pending")
-        : textOf(t.stages, stage);
-  return local ?? report.text;
+  return (stage === undefined ? textOf(t.kinds, report.kind) : textOf(t.stages, stage)) ?? report.text;
 };
 
 /**
  * The line an open lane shows in the app's language `m`: its latest report's line (`laneLine`), except for a lane that
  * does not simply work while that report is a plain progress report, whose line says it is working and so contradicts
  * its chip. That lane (`answer`: it waits on the owner's answer; or paused, objected to as not done, or claimed as
- * done) shows the prompt it waits on, else that it waits on the owner's answer; the line Dori writes for a paused or
- * claimed lane; and what the chip of any other lane means. The sidebar and the Agents card share it, so a lane reads
- * the same in both.
+ * done) shows the prompt it waits on, else that it waits on the owner's answer; the app's line for a paused or
+ * claimed lane; and what the chip of any other lane means. A lane a failed model call stopped always says so, and one
+ * whose work is done (`laneWaits`) until when the owner can write to it, at the time format of `locale`. The
+ * sidebar and the Agents card share it, so a lane reads the same in both.
  */
-export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages): string | null => {
+export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages, locale?: Locale): string | null => {
   const status = laneStatus(lane);
+  if (!answer && laneWaits(lane)) {
+    const { laneWaitsUntil, laneWaitsSoon } = m.app.machines;
+    return lane.closesAt > Date.now() ? laneWaitsUntil(formatMessageTime(lane.closesAt / 1000, locale)) : laneWaitsSoon;
+  }
+  if (!answer && status === "working" && lane.modelStop !== undefined) return m.app.machines.modelStopHint[lane.modelStop];
   if (lane.report?.kind !== "progress" || (!answer && status === "working")) {
     return laneLine(lane, m.app.machines.laneReport);
   }
@@ -267,12 +268,13 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   needsAnswer: boolean;
   onShowLane: (lane: SupervisorLane) => void;
 }) {
-  const m = useMessages();
+  const { locale, m } = useI18n();
   const t = m.app.machines;
-  const working = laneStatus(lane) === "working";
+  const working = laneRuns(lane);
   const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
-  // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
-  const line = activity === undefined ? openLaneLine(lane, needsAnswer, m) : activityLine(activity, m);
+  // A lane is named by its task, one opened in a workspace without a task as such; the lane key, also in the tooltip,
+  // names any other.
+  const line = activity === undefined ? openLaneLine(lane, needsAnswer, m, locale) : activityLine(activity, m);
   const hint = (
     <>
       {taskTitle !== undefined && <span className="block break-words-keep">{breakAtHyphens(`#${lane.task} ${taskTitle}`)}</span>}
@@ -305,7 +307,7 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
             )}
           />
           <span className={cn("min-w-0 flex-1 truncate", working || needsAnswer ? "font-medium" : "text-muted-foreground")}>
-            {lane.task === null ? lane.key : `#${lane.task}`}
+            {lane.task !== null ? `#${lane.task}` : lane.workspace !== undefined ? m.app.openLane.lane : lane.key}
             {taskTitle !== undefined && <span data-lane-title className="font-normal">{` ${taskTitle}`}</span>}
           </span>
           {needsAnswer ? (

@@ -3,7 +3,7 @@ import { secretsSupported, SECRET_PROTO } from "./protocol.ts";
 import { secretGranter, type SecretGranterDeps } from "./secret-grant.ts";
 import { secretCommandRunner, type SecretRunnerDeps, type SecretRunResult } from "./secret-run.ts";
 import { SECRET_ANSWER_TYPE, type SecretFrame, type SecretReplyContext } from "./serve.ts";
-import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
+import { LANE_TOODO_OPS, laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
 
 export type LaneGranter = (key: string, names: readonly string[]) => Promise<SecretGrant>;
 export type LaneCommandRunner = (key: string, op: string) => Promise<SecretRunResult>;
@@ -14,12 +14,6 @@ export type SupervisorSecretDeps = {
   readonly commandRunner?: (label: string, repo: string | undefined) => LaneCommandRunner;
   /** Answers a remote lane's `toodo.read` (toodo-lane-read.ts); absent: RUNNER_SECRET_UNSUPPORTED. */
   readonly toodoReader?: LaneToodoReader;
-  /**
-   * App mode (the supervisor has GitHub App access): every `secret.value` says `githubApp: true`, so the remote runner
-   * withholds GitHub tokens too and gives its next lanes the git credential helper (remote-secrets.ts). The granter
-   * leaves the GitHub token names out itself.
-   */
-  readonly githubApp?: boolean;
   readonly log: (line: string) => void;
 };
 
@@ -42,8 +36,8 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
     }
     if (frame.type === "toodo.read") {
       if (!deps.toodoReader) { refuse("RUNNER_SECRET_UNSUPPORTED", "this supervisor does not serve Toodo reads"); return; }
-      const request = laneToodoRequest(frame.body.op, frame.body.id, frame.body.query);
-      if (!request) { refuse("TOODO_LANE_BAD_REQUEST", "toodo.read needs op get [id], search with a query, or guidelines"); return; }
+      const request = laneToodoRequest(frame.body.op, frame.body.id, frame.body.query, frame.body.offset);
+      if (!request) { refuse("TOODO_LANE_BAD_REQUEST", `toodo.read needs ${LANE_TOODO_OPS}`); return; }
       const result = await deps.toodoReader(key, request);
       if (!result.ok) { refuse(result.code, result.detail); return; }
       ctx.reply(type, { rid, ok: true, sealed: session.sealSecret("s2r", { ...ctx.head, type, rid }, JSON.stringify({ text: result.text, truncated: result.truncated })) });
@@ -63,7 +57,7 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
     }
     const grant = await deps.granter(label, frame.body.repo)(key, frame.body.names);
     if (!grant.ok) { refuse(grant.code, grant.detail); return; }
-    const plaintext = JSON.stringify({ values: grant.values, ...(deps.githubApp ? { githubApp: true } : {}) });
+    const plaintext = JSON.stringify({ values: grant.values });
     const sealed = session.sealSecret("s2r", { ...ctx.head, type, rid }, plaintext);
     ctx.reply(type, { rid, ok: true, sealed });
   } catch (e) {
@@ -74,7 +68,7 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
 
 export const supervisorGranter = (deps: SecretGranterDeps) => (_label: string, _repo: string | undefined): LaneGranter => secretGranter(deps);
 
-export type SupervisorCommandRunnerDeps = Omit<SecretRunnerDeps, "laneRepo">;
+type SupervisorCommandRunnerDeps = Omit<SecretRunnerDeps, "laneRepo">;
 export const supervisorCommandRunner = (deps: SupervisorCommandRunnerDeps) => (label: string, repo: string | undefined): LaneCommandRunner => {
   const runOp = secretCommandRunner({ ...deps, log: (line) => { deps.log(line.replace(/^(\S+) /, `$1 runner=${label} `)); } });
   return (key, op) => runOp(key, op, repo);

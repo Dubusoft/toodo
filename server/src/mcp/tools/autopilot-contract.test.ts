@@ -53,8 +53,8 @@ test("Owner refs of the Toodo chat must name the owner's message where they say"
   const other = createChatChannel(db, "other", 100);
   const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Plan", task: null }, 100);
   const empty = createChatThread(db, { channel: FIRST_CHANNEL, title: "Quiet", task: null }, 100);
-  const asked = postUserMessage(db, { place: general, body: "Go", clientId: "c1", attachments: [] }, 100);
-  const inThread = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Go", clientId: "c2", attachments: [] }, 100);
+  const asked = postUserMessage(db, { place: general, body: "Go", clientId: "c1", attachments: [], replyTo: null }, 100);
+  const inThread = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Go", clientId: "c2", attachments: [], replyTo: null }, 100);
   const answer = postAgentMessage(db, {
     place: general, body: "Sure", handles: [], actions: [], changeable: false, form: null, attachments: [],
   }, 100);

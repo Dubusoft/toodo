@@ -1,13 +1,19 @@
-import type { TaskId } from "@/lib/bindings";
+import type { TaskId, WorkspaceId } from "@/lib/bindings";
 
 /**
  * A request to show lane `laneKey` on the Agents page's lane screen, the one place a lane's work shows: from a task's
  * details (Open work, a Start from this app, or a request to show the task's thread), where `task` is the lane's task,
  * named so that the screen can head the lane with it before the Dori status lists the lane, or once it no longer does.
  * `start` marks a lane a Start from this app just opened: the screen says it is starting until the status lists it
- * working, then takes control of its terminal once, as Take control does.
+ * working, then takes control of its terminal once, as Take control does. `workspace` is the workspace of a lane the
+ * owner just opened to work in without a task: its conversation shows at once, ready to type in.
  */
-export type LaneScreenRequest = { readonly laneKey: string; readonly task: TaskId | null; readonly start: boolean };
+export type LaneScreenRequest = {
+  readonly laneKey: string;
+  readonly task: TaskId | null;
+  readonly start: boolean;
+  readonly workspace?: WorkspaceId;
+};
 
 const listeners = new Set<(request: LaneScreenRequest) => void>();
 /** The requests not yet settled by the lane screen, by lane, so that the screen reads them after the move. */

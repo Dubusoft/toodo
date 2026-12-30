@@ -178,6 +178,19 @@ export async function failureMessage(response: Response): Promise<string> {
   return (await failure(response)).message;
 }
 
+/**
+ * Reads a view only the host serves at `path`, signed in: `null` while signed out or on a server without the host, which
+ * answers 404; other failures throw with the server's message.
+ */
+export async function readHostView<T>(path: string): Promise<T | null> {
+  const signedIn = credentials();
+  if (signedIn === null) return null;
+  const response = await serverFetch(path, { headers: signedIn });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await failureMessage(response));
+  return (await response.json()) as T;
+}
+
 async function failure(response: Response): Promise<{ message: string; code: string | null }> {
   const text = await response.text();
   let message = text || `${response.status} ${response.statusText}`;

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultConfig } from "../src/config.ts";
+import { assignConfig, defaultConfig } from "../src/config.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { applyConfigPatch, configReloader } from "../src/config-watch.ts";
+import { configReloader } from "../src/config-watch.ts";
 import { pendingLeadRestart, requestLeadRestart } from "../src/lead-restart.ts";
 import { withState, readJournal, writeJournal } from "./fakes.ts";
 import { cleanups, fixture, isTyped, quiet } from "./supervise-fixture.ts";
@@ -71,7 +71,7 @@ test("a config.json lead model change clears a pinned model, so the next restart
   const reload = configReloader({
     path, current: () => f.deps.config,
     // As the supervisor loop wires it.
-    apply: (patch) => { applyConfigPatch([f.deps.config, supervisor.config], patch); supervisor.configChanged(Object.keys(patch)); },
+    apply: (patch) => { assignConfig(f.deps.config, patch); supervisor.configChanged(Object.keys(patch)); },
     enqueue: () => {}, log: () => {},
     load: async () => ({ ...f.deps.config, leadModel: "edited/lead" }),
   });
@@ -82,7 +82,7 @@ test("a config.json lead model change clears a pinned model, so the next restart
   expect(lines[0]).toStartWith("LEAD_MODEL_OVERRIDE_CLEARED leadModel ");
   expect(readJournal(f.state.dir).models).toBeUndefined();
   f.cold();
-  supervisor.enqueue("after-edit", "INBOUND after edit");
+  supervisor.enqueue("after-edit", "WAIT_DONE after edit");
   await quiet(() => supervisor.flush());
   expect(typedTexts(f)).toContain("/model edited/lead");
   expect(typedTexts(f).some((text) => text?.includes("pinned/model"))).toBe(false);

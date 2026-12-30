@@ -48,11 +48,10 @@ const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web termina
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
 const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
-  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
+  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[system] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? ["  A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must."] : []),
   ...(hasPrSignal(lane.done) ? ["  A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead."] : []),
-  // config autoReport (done-flow.ts): the supervisor may post a clean claim's done text to the owner as the lane's report.
-  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the thread's status line and a result post Dori builds from verified facts (the task, its PR and checks). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it to report for you.",
+  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the lane's status, and its result on the task once the lane closes (the completion note, the report and the review files). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it when it checks your claim.",
 ];
 
 export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [
@@ -94,7 +93,8 @@ const worktreeLine = (root: string, key: string): string =>
 const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
   ? "- Sandbox permissions: reads (all but the hidden paths below), writes, and socket and network connects are open. "
     + "Deleting and renaming away work only in the deletable set: the cwd and its git dir, DORI_LANE_OUT, "
-    + "the runner's worktree root and each .git under its repos root (not its hooks), TMPDIR, /tmp, ~/.omo, "
+    + "the runner's worktree root and each .git under its repos root (not its hooks), TMPDIR, /tmp, "
+    + "/var/tmp on macOS, ~/.omo, "
     + "~/.cache and the package caches, the Toodo root's work dirs (research and heavy), write grants, and the agent "
     + "and build tool state in ~/.claude, ~/.codex, ~/.local/state/claude, ~/.gradle, ~/.android and ~/.swiftpm. "
     + "Anywhere else rm, rmdir, moving a file away and saving by rename over a file are refused, while plain writes "

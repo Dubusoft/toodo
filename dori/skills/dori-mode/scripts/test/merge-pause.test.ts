@@ -7,12 +7,13 @@ import type { OpenPull } from "../src/github-events.ts";
 import { MERGE_PAUSE_FILE, mergePauseHolds, mergePauseMain, readMergePause } from "../src/merge-pause.ts";
 import type { Lane } from "../src/registry.ts";
 import { type PrInfo, ReviewGate, type ReviewGateIo } from "../src/review-gate.ts";
-import type { Ran, Runner } from "../src/run.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { withReviewHold } from "../src/supervise-loop.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 /**
- * The merge rollback switch (merge-pause.ts): `dori merge pause` stops every `gh pr merge` of CI follow-up while the
+ * The merge rollback switch (merge-pause.ts): `dori merge pause` stops every CI merge while the
  * review gate keeps running, and `dori merge resume` lets merges go on only through the full gate. CiFollowUp and a real
  * ReviewGate over a fake GitHub, as in review-merge-gate.test.ts, on a temp stateDir with a fake clock.
  */
@@ -26,9 +27,11 @@ const REASON = "rollout check of the review gate";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-const greenView = (head: string, patch: Record<string, unknown> = {}): Record<string, unknown> => ({
-  state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-  statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null, ...patch,
+type View = GitHubPull & { readonly statusCheckRollup: readonly GitHubRollupItem[] };
+const greenView = (n: number, head: string, patch: Partial<View> = {}): View => ({
+  url: `https://github.com/${REPO}/pull/${n}`, headRefName: `feat-${n}`, title: `PR ${n}`, body: "", createdAt: "",
+  number: n, state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+  statusCheckRollup: [{ __typename: "CheckRun", name: "ci", workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null, ...patch,
 });
 
 const harness = async () => {
@@ -38,22 +41,25 @@ const harness = async () => {
   const clock = fakeClock(T0);
   const world = newWorld();
   const prs = new Map<number, PrInfo>([[7, { state: "OPEN", baseRef: "dev", headSha: H7, title: "Add thing", body: "body" }]]);
-  const views = new Map<number, Record<string, unknown>>([[7, greenView(H7)]]);
+  const views = new Map<number, View>([[7, greenView(7, H7)]]);
   const gh = { baseTip: sha("b"), mergeBase: sha("c"), diff: "diff --git a/x b/x\n+1\n", files: new Map<string, string>() };
-  const merges: string[][] = [];
-  const base = fakeRunner(world);
-  const run: Runner = async (argv, opts): Promise<Ran> => {
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, out: JSON.stringify(views.get(Number(argv[3]))), err: "" };
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
-      merges.push([...argv]);
-      const n = Number(argv[3]);
-      views.set(n, { ...views.get(n), state: "MERGED", mergeCommit: { oid: sha("f") } });
-      prs.set(n, { ...prs.get(n)!, state: "MERGED" });
-      return { code: 0, out: "", err: "" };
-    }
-    return base(argv, opts);
-  };
-  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), run };
+  const merges: [string, number, string][] = [];
+  const github = fakeGitHubApi({
+    pull: async (_repo, n) => {
+      const value = views.get(n);
+      return value ? { ok: true, value } : { ok: false, code: 1, status: 404, error: `no PR ${n}` };
+    },
+    mergePull: async (repo, n, head) => {
+      merges.push([repo, n, head]);
+      const view = views.get(n), pr = prs.get(n);
+      if (!view || !pr) throw new Error(`no PR ${n}`);
+      const oid = sha("f");
+      views.set(n, { ...view, state: "MERGED", mergeCommit: { oid } });
+      prs.set(n, { ...pr, state: "MERGED" });
+      return { ok: true, value: { merged: true, sha: oid, message: "merged" } };
+    },
+  });
+  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), github };
   const launches: string[] = [];
   let n = 0;
   const home = join(dir, "home");
@@ -153,9 +159,9 @@ const docsOnly = (h: Harness): void => {
   h.gh.files.set(`${H7}:README.md`, "# App\n\nThe fix.\n");
 };
 
-const MERGED_AT_H7 = ["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7];
+const MERGED_AT_H7: [string, number, string] = [REPO, 7, H7];
 
-test("paused: the review runs and its pass receipt is stored, but no gh pr merge; the lane stays held", async () => {
+test("paused: the review runs and its pass receipt is stored, but no merge; the lane stays held", async () => {
   const h = await harness();
   expect(h.cli("pause", "--reason", REASON)).toBe(0);
   const jobId = await h.approve();
@@ -195,7 +201,7 @@ test("head moved during the pause: after resume the stale pass never merges; the
   const first = await h.approve();
   await h.poll();
   // The author pushes H9 and claims again at it while merges are paused.
-  h.views.set(7, greenView(H9));
+  h.views.set(7, greenView(7, H9));
   h.prs.set(7, { ...h.prs.get(7)!, headSha: H9 });
   await h.deps.registry.update("author", () => h.author(H9));
   h.cli("resume");
@@ -209,7 +215,7 @@ test("head moved during the pause: after resume the stale pass never merges; the
   expect(h.merges).toEqual([]);
   await h.pass(running[0]!.job.jobId);
   await h.poll([h.pull(H9)]);
-  expect(h.merges).toEqual([["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H9]]);
+  expect(h.merges).toEqual([[REPO, 7, H9]]);
 });
 
 test("merge base moved during the pause: after resume the approval is stale and a fresh review runs before any merge", async () => {

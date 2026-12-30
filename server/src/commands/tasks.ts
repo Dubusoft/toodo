@@ -1,6 +1,7 @@
 // Commands for tasks, their dependency DAG, and their related links.
 
 import type * as B from "../../../src/lib/api.ts";
+import { plainMarkdown } from "../../../src/lib/markdown-text.ts";
 import { criterionId, type CheckedBy, type Criterion, type NewCriterion } from "../domain/criteria.ts";
 import { taskId, workspaceId, type Task, type TaskId, type TaskResolution } from "../domain/model.ts";
 import { transitionTo, TransitionError } from "../domain/status.ts";
@@ -8,8 +9,11 @@ import { milestones } from "../domain/timeline.ts";
 import { trim } from "../domain/rust.ts";
 import type { CriterionEdit } from "../storage/criteria.ts";
 import { StorageError } from "../storage/errors.ts";
+import type { DocumentMatch } from "../storage/search.ts";
 import type { Storage } from "../storage/storage.ts";
+import { MAX_DOCUMENT_BYTES } from "../storage/task-documents.ts";
 import { command, invalidInput, notFound, rejected } from "./errors.ts";
+import { MATCH_CHARS, passage } from "./excerpt.ts";
 import {
   DEFAULT_SEARCH_LIMIT,
   dueDate,
@@ -25,7 +29,7 @@ import {
   type Command,
 } from "./types.ts";
 
-function storedTask(storage: Storage, id: number): Task {
+export function storedTask(storage: Storage, id: number): Task {
   const found = storage.getTask(taskId(id));
   if (found === null) throw new StorageError({ kind: "task_not_found", task: id });
   return found;
@@ -44,19 +48,31 @@ function trimmedOrNull(text: string | null): string | null {
 export const listTasks: Command<"listTasks"> = command((storage, filter) =>
   storage.queryTasks(taskQuery(filter)).map(task));
 
-/** IDs of the live tasks the full-text search finds in every workspace, best match first, at most `limit`
- * (the default and the cap of MCP's search_tasks). A blank query finds none. */
-export const searchTasks: Command<"searchTasks"> = command((storage, query, limit) =>
+function documentHit(storage: Storage, task: TaskId, match: DocumentMatch): B.TaskDocumentHit {
+  const { document, text } = storage.readDocument(match.id, 0, MAX_DOCUMENT_BYTES);
+  const { title } = storedTask(storage, task);
+  const plain = passage(plainMarkdown(text), match.words, title, MATCH_CHARS);
+  // Plain text leaves out link addresses, which can be all that has the words.
+  return { document, passage: (plain.held > 0 ? plain : passage(text, match.words, title, MATCH_CHARS)).text };
+}
+
+/** The live tasks the full-text search finds in every workspace, or only in `workspace`, best match first, at
+ * most `limit` (20 when `null`, never more than 100). A blank query finds none. Each is its ID, or with
+ * `documents` the hit of the document that adds words to it. */
+export const searchTasks: Command<"searchTasks"> = command((storage, query, limit, workspace, documents) =>
   trim(query) === ""
     ? []
-    : storage.searchTasks({
+    : storage.searchTaskHits({
       query,
-      workspace: null,
+      workspace: workspace === undefined || workspace === null ? null : workspaceId(workspace),
       status: null,
       limit: Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT),
-    }));
+    }).map(({ task, document }) => (documents && document !== null ? documentHit(storage, task, document) : task)));
 
-export const getTask: Command<"getTask"> = command((storage, id) => task(storedTask(storage, id)));
+export const getTask: Command<"getTask"> = command((storage, id) => {
+  const found = storedTask(storage, id);
+  return { ...task(found), documents: storage.listDocuments(found.id) };
+});
 
 /** Creates a `planned` task without dependencies, with its completion criteria. */
 export const createTask: Command<"createTask"> = command((storage, input) => {
@@ -229,13 +245,22 @@ export function criterionOwner(storage: Storage, task_: number | null, criterion
   return owner;
 }
 
-/** Pauses an `in_progress` or `in_review` task by returning it to `planned`. */
+/** Resolves an open blocker or withdraws a decision in force, keeping how or why; a blank `note` is none. */
+export const closeNote: Command<"closeNote"> = command((storage, task_, noteId, note) => {
+  storage.closeTaskNote(taskId(task_), noteId, trimmedOrNull(note));
+  return task(storedTask(storage, task_));
+});
+
+/** Pauses an `in_progress` or `in_review` task by returning it to `planned`, or a paused one waiting to be resumed by
+ * dropping that request. */
 export const pauseTask: Command<"pauseTask"> = command((storage, id) => pause(storage, id, null));
 
 /** [`pauseTask`], recording `reason`, why the work stops, in the task's status history. */
 export function pause(storage: Storage, id: number, reason: string | null): B.Task {
   const current = storedTask(storage, id);
-  if (current.status === "planned") throw rejected(`task ${current.id} is not being worked on`);
+  if (current.status === "planned" && current.resumeRequestedAt === null) {
+    throw rejected(`task ${current.id} is not being worked on`);
+  }
   return task(storage.pauseTask(current.id, reason));
 }
 
@@ -322,7 +347,7 @@ export function reopenNote(storage: Storage, id: number, rawReason: string): str
 
 /** Corrects how a `done` task ended without reopening it: `resolution` replaces its
  * resolution and `note`, required, its completion note; the earlier outcome is kept as a
- * progress note. Not adopted keeps its dependents waiting. */
+ * progress note. Every outcome of a done task releases its dependents alike. */
 export const setTaskOutcome: Command<"setTaskOutcome"> = command((storage, id, resolution, rawNote) => {
   const note = trim(rawNote);
   if (note === "") throw invalidInput("say why the outcome changes; the note becomes the task's completion note");
@@ -411,6 +436,18 @@ export const addTaskRelation: Command<"addTaskRelation"> = command((storage, tas
 export const removeTaskRelation: Command<"removeTaskRelation"> = command((storage, task_, related) => {
   storage.removeRelated(taskId(task_), taskId(related));
   return null;
+});
+
+/** Asks autopilot to run a paused task marked for it again. A task that is already being worked on is left as it is, so a
+ * second request that arrives after the first was answered changes nothing. */
+export const requestResume: Command<"requestResume"> = command((storage, id) => {
+  const current = storedTask(storage, id);
+  if (current.status === "in_progress" || current.status === "in_review") return task(current);
+  if (current.autopilotAt === null) throw rejected(`task ${current.id} is not marked for autopilot; call start_task to start it`);
+  if (!current.timeline.some((event) => event.status === "in_progress")) {
+    throw rejected(`task ${current.id} was never started, so there is nothing to resume`);
+  }
+  return task(storage.requestResume(current.id));
 });
 
 /** Starts a ready task and records the supplied reason and references. */

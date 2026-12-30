@@ -45,7 +45,9 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - [bun](https://bun.sh) 1.3 或更新版本，以及 git
 - hc(herdr-core):主控和各条 lane 运行的无界面终端运行时(`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - 能加载技能的编程智能体(按 [OmO](https://github.com/code-yeongyu/oh-my-openagent) 设计，启动命令可以在配置里改)
-- 用来确认 PR 合并和 issue 关闭的 `gh`(GitHub CLI),以及确认已发布版本的 `npm`
+- Toodo 主机上已登录的 [gh](https://cli.github.com)(`gh auth login`、`gh auth setup-git`):supervisor 用它创建、读取和合并 pull request 并关闭 issue,因此这些操作显示为该账号
+- 每台运行 lane 的机器上的 GitHub git 和 gh 登录(`gh auth login`、`gh auth setup-git`):lane 使用该机器的登录,直接用 `git` 和 `gh` 进行 push、fetch 并创建 pull request;`dori doctor` 会检查这两种登录
+- 安装在你的仓库上的 toodo.dev GitHub App:只投递 webhook(PR 和 CI 更新),以及确认已发布版本的 `npm`
 
 主机监控在 macOS 上功能完整。在 Linux 上只看负载和磁盘，内存和 swap 显示为未知。
 
@@ -57,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 2. **安装 hc**,然后运行上面的一行安装命令。
 3. **检查安装**:`dori doctor` 逐项显示 OK、WARN 或 FAIL,失败的项目会给出具体的修复方法。
 4. **开启**:在 `dori-lead` 窗格里启动编程智能体，说一句 "Dori mode"。Dori 会问你怎么称呼它，在 Toodo 聊天里跟你打招呼，并提议做 onboarding。
-5. **交给它一件工作**:在 Toodo 聊天里写，比如 "修一下 acme/app README 里的错别字并开个 PR"。它会在 hc 里开一条 lane,在任务帖子里汇报进度，PR 合并后关闭这条 lane。
+5. **交给它一件工作**:在 Toodo 聊天里写，比如 "修一下 acme/app README 里的错别字并开个 PR"。它会在 hc 里开一条 lane,在应用里显示进度，PR 合并后把结果留在任务上并关闭这条 lane。
 
 包括监控和开机自启在内的完整设置说明见 [`references/setup.md`](skills/dori-mode/references/setup.md)。
 
@@ -118,7 +120,7 @@ Dori 收到 `LANE_DONE_CLAIMED`,lane 会被告知 5 分钟后关闭。这期间�
 dori object-done fix-login --reason "缺少 changelog 条目"
 ```
 
-理由会原样发给 lane,lane 修好后再次声明完成。如果没人反对，时间一到 `dori watch` 就会关闭这条 lane。关闭前它会重新实时读取每个 `Done =` 信号；如果 worktree 里还有没推到远端的提交或未提交的改动，它就不关闭，声明会带着原因退回 not-done。重启 watcher 不会让 5 分钟重新计时。
+理由会原样发给 lane,lane 修好后再次声明完成。如果没人反对，时间一到 `dori watch` 就会关闭这条 lane。关闭前它会重新实时读取每个 `Done =` 信号；如果 worktree 里还有没推到远端的提交或未提交的改动，它就不关闭，声明会带着原因退回 not-done。你直接给 lane 发消息也会撤回它的完成声明，在它回复并再次声明完成之前，既不合并也不关闭。重启 watcher 不会让 5 分钟重新计时。
 
 ### 怎样才算完成
 
@@ -146,7 +148,7 @@ Done = command ["bun","test"] stdout~" 0 fail"; file qa/report.json json:.passed
 | `dori watch` | 自动关闭的 watcher,作为常驻监控运行 |
 | `dori freshness [--loop MIN]` | 提醒变安静的 lane,提醒后仍无动静就上报给 lead,再把它最后一条汇报发到线程里 |
 | `dori dead-panes [--loop MIN]` | 报告已停止的智能体 pane |
-| `dori guard [--loop MIN]` | 负载、内存、磁盘和 pane 数量告警，也按 runner 机器 (基于 runner 采样，`dori status` 中显示) |
+| `dori guard [--loop MIN]` | 负载、内存、磁盘和 pane 数量告警，也按 runner 机器 (基于 runner 采样，告警在 `dori status` 中显示) |
 | `dori heavy <label> -- <cmd>` | 只在有空闲槽位且负载低时运行构建、测试或模拟器 (每台机器一个) |
 
 发给 pane 的文字总是作为一个参数传入，从不经过 shell 字符串，并把每次发送报告为已送达或未确认。
@@ -172,7 +174,7 @@ CI 只做类型检查,测试在本地运行:
 ```sh
 cd skills/dori-mode/scripts
 bun install
-bun test           # 用假的 hc、git、gh 验证行为
+bun test           # 用假的 hc、git、GitHub API 验证行为
 bunx tsgo --noEmit # 类型检查
 ```
 

@@ -48,7 +48,7 @@ export function isPrivateNetwork(address: string): boolean {
 }
 
 /** The address relayed requests share when the uplink forwards none. */
-export const UNKNOWN_REMOTE_CLIENT = "remote";
+const UNKNOWN_REMOTE_CLIENT = "remote";
 
 /**
  * The client a relayed request comes from: `CF-Connecting-IP`, set by the host's relay uplink,

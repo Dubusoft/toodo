@@ -44,7 +44,6 @@ function task(id: number, dependsOn: number[] = []): Task {
     description: "",
     status: "planned",
     dependsOn,
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],
@@ -56,6 +55,7 @@ function task(id: number, dependsOn: number[] = []): Task {
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     timeline: [],
     milestones: {
       plannedAt: null,

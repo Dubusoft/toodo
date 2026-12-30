@@ -2,7 +2,7 @@
 // and topological order. The DAG spans all workspaces: a task may depend on a task of
 // another workspace, such as a library change that an application change needs first.
 
-import type { Task, TaskId, TaskResolution } from "./model.ts";
+import type { Task, TaskId } from "./model.ts";
 import type { TaskStatus } from "./status.ts";
 
 /** Why an edge or a stored graph is rejected. In a `cycle`, `path` holds the tasks along
@@ -113,26 +113,25 @@ export class DependencyGraph {
   }
 }
 
-/** A dependency that keeps a task from starting. */
+/** A dependency that keeps a task from starting: one that is not done yet. */
 export type BlockingDependency = {
   readonly id: TaskId;
   readonly status: TaskStatus;
-  readonly resolution: TaskResolution | null;
 };
+
+/** Whether `dependency` keeps the tasks that depend on it from starting: it is not done yet. Done work releases
+ * them whatever its resolution, also work concluded as not adopted, which was found not to be needed. This is the
+ * one readiness rule; every check of what blocks a task goes through it. */
+export function blocksDependents(dependency: { readonly status: TaskStatus }): boolean {
+  return dependency.status !== "done";
+}
 
 function blocking(byId: ReadonlyMap<TaskId, Task>, task: Task): BlockingDependency[] {
   const blockers: BlockingDependency[] = [];
   for (const id of ascending(task.dependsOn)) {
     const dependency = byId.get(id);
     if (dependency === undefined) throw new DependencyError({ kind: "unknown_task", id });
-    // Merged and completed work can be built on; work not adopted cannot.
-    if (dependency.status !== "done" || dependency.resolution === "not_adopted") {
-      blockers.push({
-        id: dependency.id,
-        status: dependency.status,
-        resolution: dependency.resolution,
-      });
-    }
+    if (blocksDependents(dependency)) blockers.push({ id: dependency.id, status: dependency.status });
   }
   return blockers;
 }
@@ -143,15 +142,13 @@ function find(byId: ReadonlyMap<TaskId, Task>, id: TaskId): Task {
   return task;
 }
 
-/** The dependencies of `task` that keep it from starting: not done, or done as not adopted.
- * Empty when the task is ready. */
+/** The dependencies of `task` that keep it from starting: those not done yet. Empty when the task is ready. */
 export function blockingDependencies(tasks: readonly Task[], task: TaskId): BlockingDependency[] {
   const byId = index(tasks);
   return blocking(byId, find(byId, task));
 }
 
-/** Whether all dependencies of `task` are done and none of them was concluded without being
- * adopted, so it can be started. */
+/** Whether all dependencies of `task` are done, whatever their resolution, so it can be started. */
 export function isReady(tasks: readonly Task[], task: TaskId): boolean {
   return blockingDependencies(tasks, task).length === 0;
 }

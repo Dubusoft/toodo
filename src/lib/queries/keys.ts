@@ -4,9 +4,10 @@ import type {
   ChatAttachmentId,
   ChatPlace,
   ChatThreadFilter,
+  DocumentId,
   ReviewSnapshotId,
+  ReviewSummaryRequest,
   TaskId,
-  WorkspaceId,
 } from "@/lib/bindings";
 
 /** The query of the Dori config, shared with the Settings page that edits it. */
@@ -19,6 +20,9 @@ export const updateCheckKey = ["update-check"];
 
 export const appInfoKey = ["app-info"];
 
+/** The version check of the server the app is signed in to (`checkServer`), which `ServerCompatBanner` shows. */
+export const serverCheckKey = ["server-check"];
+
 export const signInPasswordKey = ["sign-in-password"];
 
 export const hostSupervisorKey = ["host-supervisor"];
@@ -27,14 +31,6 @@ export const machineAddressesKey = ["machines", "addresses"] as const;
 
 export const queryKeys = {
   workspaces: ["workspaces"] as const,
-  /**
-   * The guidelines the tasks of a workspace follow, the global ones with its own; with null, the
-   * global ones alone. Refetched on the workspace's guidelines-changed events, and with every
-   * other list on those of a global guideline (see `invalidateGuidelines`).
-   */
-  guidelines: (workspaceId: WorkspaceId | null) => ["guidelines", workspaceId] as const,
-  /** Every list of guidelines: the global one and each workspace's, which holds the global ones too. */
-  allGuidelines: ["guidelines"] as const,
   /**
    * Tasks of every workspace, loaded in pages (see `useTasks`): dependencies cross workspaces,
    * so they are loaded together. Not `["task-list"]` alone, which held one plain list before.
@@ -46,6 +42,13 @@ export const queryKeys = {
   archive: ["tasks", "archive"] as const,
   /** The files attached to a task; under "tasks", so a tasks-changed event refetches them. */
   taskAttachments: (task: TaskId | null) => ["tasks", "attachments", task] as const,
+  /** The documents of a task, without their text; under "tasks", so a tasks-changed event refetches them. */
+  taskDocuments: (task: TaskId) => ["tasks", "documents", task] as const,
+  /**
+   * The text of a document as of one revision, read in parts. Not under "tasks": a revision never changes, and a new
+   * one shows in the task's documents.
+   */
+  taskDocumentText: (document: DocumentId, revision: number) => ["task-document", document, revision] as const,
   backups: ["backups"] as const,
   backupSettings: ["backup-settings"] as const,
   backupStatus: ["backup-status"] as const,
@@ -53,6 +56,13 @@ export const queryKeys = {
   review: (from: string, to: string) => ["review", from, to] as const,
   /** Under "review", so changing it refetches every review. */
   reviewTimeZone: ["review", "time-zone"] as const,
+  /**
+   * The summaries agents wrote of reviewed periods, and whether Dori's lead was asked for one: under "review", so a
+   * tasks-changed event refetches them, as `review-summary-changed` does.
+   */
+  reviewSummaries: ["review", "summary"] as const,
+  reviewSummary: (request: ReviewSummaryRequest) => ["review", "summary", "text", request] as const,
+  reviewSummaryStatus: (request: ReviewSummaryRequest) => ["review", "summary", "status", request] as const,
   /** Not under "review": saved reviews never change with the tasks. */
   reviewSnapshots: ["review-snapshots"] as const,
   reviewSnapshot: (id: ReviewSnapshotId) => ["review-snapshots", id] as const,
@@ -70,9 +80,4 @@ export const queryKeys = {
   chatAttachment: (id: ChatAttachmentId) => ["chat-attachment", id] as const,
   /** The text of an attachment, such as a Markdown file the app shows. */
   chatAttachmentText: (id: ChatAttachmentId) => ["chat-attachment", id, "text"] as const,
-  /** Every list of sticky notes, refetched on sticky-notes-changed events. */
-  stickyNotes: ["sticky-notes"] as const,
-  openStickyNotes: ["sticky-notes", "open"] as const,
-  /** The closed notes, loaded in pages back from the latest. */
-  closedStickyNotes: ["sticky-notes", "closed"] as const,
 };

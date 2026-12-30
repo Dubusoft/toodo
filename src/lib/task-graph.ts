@@ -13,25 +13,19 @@ export type DependencyEdge = { id: string; source: TaskId; target: TaskId };
  */
 export const dependencyEditableStatuses: TaskStatus[] = ["planned", "in_progress", "in_review"];
 
-/** Whether `task` was concluded without merging, so tasks that depend on it cannot build on it. */
+/** Whether `task` was concluded as not adopted: done, with the work found not needed. */
 export function isNotAdopted(task: Task | undefined): boolean {
   return task?.resolution === "not_adopted";
 }
 
-/** Whether every dependency of `task` is done and adopted, so it can be started. */
+/** Whether every dependency of `task` is done, whatever its resolution, so it can be started. */
 export function dependenciesDone(task: Task, byId: ReadonlyMap<TaskId, Task>): boolean {
-  return task.dependsOn.every((id) => {
-    const dependency = byId.get(id);
-    return dependency?.status === "done" && !isNotAdopted(dependency);
-  });
+  return task.dependsOn.every((id) => byId.get(id)?.status === "done");
 }
 
-/**
- * Prerequisites a planned task waits on before it can start (or resume): those not done yet.
- * Empty when a prerequisite was not adopted, which blocks the task instead.
- */
+/** Prerequisites a planned task waits on before it can start (or resume): those not done yet. */
 export function waitingPrerequisites(task: Task, byId: ReadonlyMap<TaskId, Task>): TaskId[] {
-  if (task.status !== "planned" || task.dependsOn.some((id) => isNotAdopted(byId.get(id)))) {
+  if (task.status !== "planned") {
     return [];
   }
   return task.dependsOn.filter((id) => byId.get(id)?.status !== "done");
@@ -44,15 +38,21 @@ export function isPaused(task: Task): boolean {
 
 /**
  * Whether paused `task` was paused by a new prerequisite: the server records the prerequisites
- * it waits on as a blocker note at the time of the pause.
+ * it waits on as a blocker note at the time of the pause, and closes it once they no longer block
+ * the task. A server too old to send `closedAt` tells neither that nor who wrote the note.
  */
 function pausedByPrerequisite(task: Task, pausedAt: Timestamp): boolean {
-  return task.notes.some((note) => note.kind === "blocker" && note.at === pausedAt);
+  return task.notes.some(
+    (note) =>
+      note.kind === "blocker" &&
+      note.at === pausedAt &&
+      (note.closedAt === undefined || (note.closedAt !== null && note.author !== "agent")),
+  );
 }
 
 /**
  * Whether paused `task` waited on prerequisites that no longer block it: every prerequisite is
- * now done and adopted, and the pause came from a new prerequisite, which was completed since
+ * now done, and the pause came from a new prerequisite, which was completed since
  * or removed. A task paused by hand had its prerequisites done before it started.
  */
 export function prerequisitesResolved(task: Task, byId: ReadonlyMap<TaskId, Task>): boolean {
@@ -80,14 +80,11 @@ function resumeAt(task: Task, now: Timestamp): Timestamp | null {
 }
 
 /**
- * When the last dependency of `task` was completed, if all of them are done and adopted; null
- * without dependencies or when one is not done, not adopted, or not in `byId`.
+ * When the last dependency of `task` was completed, if all of them are done; null without
+ * dependencies or when one is not done or not in `byId`.
  */
 function readyAt(task: Task, byId: ReadonlyMap<TaskId, Task>): Timestamp | null {
-  const completed = task.dependsOn.map((id) => {
-    const dependency = byId.get(id);
-    return isNotAdopted(dependency) ? null : (dependency?.milestones.completedAt ?? null);
-  });
+  const completed = task.dependsOn.map((id) => byId.get(id)?.milestones.completedAt ?? null);
   return completed.length === 0 || completed.includes(null) ? null : Math.max(...(completed as Timestamp[]));
 }
 
@@ -214,13 +211,13 @@ export const pixelsPerDay: Record<TimelineScale, number> = { hour: 960, day: 48,
  * Width of the bar of a task that has not started and has no estimate: it has no duration yet,
  * only a place in line. An estimated one is as long as its estimate, but never narrower.
  */
-export const timelinePendingWidth = 28;
+const timelinePendingWidth = 28;
 /** Room kept at the right end of the axis for the label of a narrow bar, which spills past it. */
 const timelineLabelRoom = 120;
 /** Narrowest bar drawn for a task that has started, so a short task stays visible. */
-export const timelineBarMinWidth = 4;
+const timelineBarMinWidth = 4;
 /** Horizontal space kept between a prerequisite's bar and a waiting dependent's bar. */
-export const timelineBarGap = 16;
+const timelineBarGap = 16;
 /** Length of the straight runs where a dependency line leaves a bar and enters the next one. */
 export const timelineEdgeStub = 8;
 
@@ -274,7 +271,7 @@ export type Period = { start: Timestamp; end: Timestamp };
 export type TimelinePhase = "in_progress" | "in_review";
 
 /** Narrowest pause, in pixels, that cuts a bar in two; a shorter one stays inside its block. */
-export const timelinePauseMinWidth = 6;
+const timelinePauseMinWidth = 6;
 
 /** A horizontal stretch of a bar, relative to the bar's `x`. */
 export type TimelineSpan = { x: number; width: number };
@@ -319,10 +316,10 @@ export type TimelineLead = {
   readyX: number | null;
 };
 
-export type TimelineTick = { at: Timestamp; x: number; label: string };
+type TimelineTick = { at: Timestamp; x: number; label: string };
 
 /** A coarse tick and the right end of the unit it labels. */
-export type TimelineMajorTick = TimelineTick & { right: number };
+type TimelineMajorTick = TimelineTick & { right: number };
 
 export type TimelineLayout = {
   bars: TimelineBar[];
@@ -347,7 +344,7 @@ const day = 24 * 60 * 60;
  * `startedAt` to `now`; a done or paused task ends at `completedAt` or `pausedAt`. Null when
  * a started task lacks the milestones to place it.
  */
-export function taskInterval(task: Task, now: Timestamp): Period | null {
+function taskInterval(task: Task, now: Timestamp): Period | null {
   const { plannedAt, startedAt, reviewAt, completedAt, pausedAt } = task.milestones;
   if (isPending(task)) {
     const at = Math.max(task.wait?.until ?? now, now);
@@ -505,7 +502,7 @@ function dependencyOrder(placed: Placed[]): Placed[] {
     if (!isActive(item.task)) continue;
     for (const id of item.task.dependsOn) {
       const prerequisite = byId.get(id)?.task;
-      if (prerequisite?.status !== "done" || isNotAdopted(prerequisite)) continue;
+      if (prerequisite?.status !== "done") continue;
       const current = sortedAs.get(id);
       if (current === undefined || byStart(item, current) < 0) sortedAs.set(id, item);
     }
@@ -764,7 +761,7 @@ export function layoutTimeline(
       const after = task.dependsOn.flatMap((id) => {
         // A finished prerequisite no longer holds the task back, so it stays at `now`.
         const dependency = byId.get(id);
-        if (dependency?.status === "done" && !isNotAdopted(dependency)) {
+        if (dependency?.status === "done") {
           return [];
         }
         const edge = rightEdges.get(id);

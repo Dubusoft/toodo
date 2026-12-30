@@ -15,7 +15,7 @@ import { errLine } from "./line-text.ts";
 export const MACHINE_GUARD_STATE_FILE = "machine-guard.json";
 
 /** A lane lighter than this is never told it uses the most memory. */
-export const LANE_WARN_MIN_KB = 1_048_576;
+const LANE_WARN_MIN_KB = 1_048_576;
 
 /** A lane warned in its pane is not warned again for this long. */
 export const WARN_COOLDOWN_MS = 30 * 60_000;
@@ -117,7 +117,7 @@ const notReached = (failed: readonly string[]): string => failed.length ? `; cou
 const machineTag = (label: string): string => `machine=${label.replace(/\s/g, "_")}`;
 
 /** Whose critical stage: this host (its local runner) or one worker machine. */
-export type CriticalScope = { readonly kind: "local" } | { readonly kind: "machine"; readonly machine: GuardMachine };
+type CriticalScope = { readonly kind: "local" } | { readonly kind: "machine"; readonly machine: GuardMachine };
 
 /** The open lanes with a pane in `scope`: local lanes, or lanes naming the machine by label. */
 const lanesIn = (scope: CriticalScope, open: readonly Lane[]): Lane[] => open.filter((l) => l.pane && (scope.kind === "local"

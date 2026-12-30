@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { claudeCliUsageRead, omoClaudeCliAccounts, withClaudeCliReads } from "./claude-cli-quota.ts";
+import { omoClaudeCliAccounts } from "./claude-cli-accounts.ts";
+import { claudeCliUsageRead, withClaudeCliReads } from "./claude-cli-quota.ts";
 import { omoQuotaLookup, type QuotaResult, quotaText, type UsageLookup } from "./claude-quota.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
@@ -36,7 +37,7 @@ export const DEFAULT_BACKOFF_SEC = 300;
  */
 export const STALE_READ_MAX_MS = 30 * 60_000;
 
-export const quotaCachePath = (stateDir: string): string => join(stateDir, "quota-cache.json");
+const quotaCachePath = (stateDir: string): string => join(stateDir, "quota-cache.json");
 
 type Stamped = { readonly at: number; readonly result: QuotaResult };
 
@@ -115,7 +116,7 @@ const serve = (file: CacheFile, now: number, ttlMs: number, refreshed: boolean) 
   return { results, text: quotaText(results, now), cache };
 };
 
-export type QuotaCacheOptions = { readonly path: string; readonly ttlMs: number; readonly now: () => number };
+type QuotaCacheOptions = { readonly path: string; readonly ttlMs: number; readonly now: () => number };
 
 /** `lookup` behind the shared cache file at `path` (see the module comment). */
 export const cachedQuotaLookup = (lookup: UsageLookup, { path, ttlMs, now }: QuotaCacheOptions): UsageLookup => async (signal) => {

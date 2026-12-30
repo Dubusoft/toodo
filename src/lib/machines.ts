@@ -1,14 +1,13 @@
-// Settings > Dori's work computers: the server host and the runner machines Dori knows, each
-// runner's runner-config.json, the jobs that install or update hc and omo on the host or a
-// runner or sign the provider accounts omo uses in there, and adding another computer as a runner: over ssh from the host, or by a
-// one-line command pasted on the new computer (`/runner-enroll/...`). The web app calls the core (`GET /api/machines`, `GET
-// /api/machines/<label>/config`, `POST /api/machines`, and the job stream `GET
-// /api/machines/jobs`); the core hands each request to the host and the host to the supervisor
-// Worker, which runs every command. The core runs none and keeps only the latest jobs in memory.
+// Settings > Agent's work computers: the server host and the runner machines Dori knows, the jobs that install or
+// update hc and omo on the host or a runner or sign the provider accounts omo uses in there, and adding another
+// computer as a runner: over ssh from the host, or by a one-line command pasted on the new computer
+// (`/runner-enroll/...`). The web app calls the core (`GET /api/machines`, `GET /api/machines/<label>/omo`,
+// `POST /api/machines`, and the job stream `GET /api/machines/jobs`); the core hands each request to the
+// host and the host to the supervisor Worker, which runs every command. The core runs none and keeps only the latest
+// jobs in memory.
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/`
 // all import this file.
 
-import type { DoriConfigEntry } from "./dori-config.ts";
 import type { SupervisorMachine } from "./supervisor-status.ts";
 
 /** The tools a job installs, updates, or signs in. */
@@ -21,8 +20,15 @@ export const HOST_MACHINE = "local";
 /** A tool's version on a machine; `null` when it is not installed there. */
 export type MachineTools = { readonly hc: string | null; readonly omo: string | null };
 
-/** git and gh on a machine: their versions (`null`: not installed) and whether gh is signed in to GitHub (`gh auth status` exits 0; `null` when gh is not installed). Lanes commit, push and open pull requests with them. */
-export type MachineGit = { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
+/**
+ * git and gh on a machine: their versions (`null`: not installed) and GitHub sign-ins, which its lanes work with.
+ * `pushAuth` says whether git has a sign-in for https (`null`: unknown; absent from an older runner, which does not
+ * check gh either), `ghAuth` whether gh is signed in (`null`: gh is missing or GitHub could not be asked). Dori itself
+ * reads and merges pull requests with gh on the server host.
+ */
+export type MachineGit = {
+  readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null; readonly pushAuth?: boolean | null;
+};
 
 /** How omo signs a provider in: an OAuth sign-in on the provider's page, or an API key. */
 export const PROVIDER_AUTH_TYPES = ["oauth", "api_key"] as const;
@@ -36,11 +42,29 @@ export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
  * page without the code to enter there (`device-code-hidden`), or the sign-in returns only to
  * a browser on that machine and offers no field to paste its address into (`browser-only`).
  */
-export const SIGN_IN_BLOCKS = ["device-code-hidden", "browser-only"] as const;
+const SIGN_IN_BLOCKS = ["device-code-hidden", "browser-only"] as const;
 export type SignInBlock = (typeof SIGN_IN_BLOCKS)[number];
 
 /** The provider account a sign-in is for: omo's provider id, its name, and how it signs in. */
 export type MachineProvider = { readonly id: string; readonly name: string; readonly authType: ProviderAuthType };
+
+/**
+ * One account omo holds for a provider on a machine, as `omo auth check` lists it: `name`, which never changes, names
+ * it to omo; `displayName` is the name its owner gave it, `email` and `plan` (the subscription) what the provider said
+ * of it, each `null` when omo reports none. `state` is `needs-sign-in` when its sign-in expired or the provider
+ * rejected it, and `limited` while omo passes over it for now, as at a usage limit. `environment` marks one set by an
+ * environment variable on that machine, which omo can neither sign in again nor remove.
+ */
+export type SignedInAccount = {
+  readonly name: string;
+  readonly displayName: string | null;
+  readonly email: string | null;
+  readonly plan: string | null;
+  readonly state: "ready" | "needs-sign-in" | "limited";
+  readonly environment: boolean;
+  /** When the sign-in ends for good (epoch ms); absent where the machine cannot tell and from an older runner. */
+  readonly endsAt?: number;
+};
 
 /**
  * One provider omo can sign in on a machine, as omo lists it (`get_auth_providers`): whether it
@@ -48,8 +72,9 @@ export type MachineProvider = { readonly id: string; readonly name: string; read
  * `environment` for a key in its environment, named by `envName`), how many accounts
  * `omo auth check` reports for it (`null` while it is not signed in), which of them omo says must
  * sign in again because their sign-in expired or the provider rejected it (`needsSignIn`, absent
- * from a runner older than this list), and why it cannot be signed in from here (`blocked`, `null`
- * when it can).
+ * from a runner older than this list), each of its accounts (`signedIn`, absent while none is known and from a
+ * runner older than this list, which only counts them), and why it cannot be signed in from here (`blocked`,
+ * `null` when it can).
  */
 export type MachineAccount = MachineProvider & {
   readonly configured: boolean;
@@ -57,6 +82,12 @@ export type MachineAccount = MachineProvider & {
   readonly envName: string | null;
   readonly accounts: number | null;
   readonly needsSignIn?: readonly string[];
+  readonly signedIn?: readonly SignedInAccount[];
+  /**
+   * Whether a sign-in can add one more account beside those in `signedIn` (a `login` with `add`); absent while its
+   * accounts are not known and from a runner that does not take `add` yet, which could renew an account instead.
+   */
+  readonly canAdd?: boolean;
   readonly blocked: SignInBlock | null;
 };
 
@@ -94,7 +125,7 @@ export type MachineRow = {
   /** hc and omo on that machine; `null` when it could not be asked, with `toolsError` saying why. */
   readonly tools: MachineTools | null;
   readonly toolsError: string | null;
-  /** git and gh there; `null` when the machine could not be asked or its runner predates this field. */
+  /** git there; `null` when the machine could not be asked or its runner predates this field. */
   readonly git: MachineGit | null;
   /** Why its tools cannot be installed or updated from here; `null` when they can (once `tools` is known). */
   readonly jobsUnavailable: MachineJobsUnavailable | null;
@@ -103,23 +134,12 @@ export type MachineRow = {
    * could not be asked, or the runner predates this list (its tools can still be shown).
    */
   readonly accounts: readonly MachineAccount[] | null;
-  /** Whether the host can read its runner-config.json: the host's own, or a runner it reaches over ssh. */
-  readonly config: boolean;
   /**
    * Whether its omo category models can be read and changed from here (`omo-models`, `omo-model-set`): the host's own,
    * a connected runner that edits its omo.jsonc itself (a runner older than that cannot), or a runner the host reaches
    * over ssh.
    */
   readonly omo: boolean;
-};
-
-/** A runner's runner-config.json, its keys in the shape of the Dori config entries. */
-export type RunnerConfigView = {
-  readonly machine: string;
-  /** Where the file is (a path on the host, `label:~/.dori/runner/...` for another machine). */
-  readonly where: string;
-  readonly present: boolean;
-  readonly entries: readonly DoriConfigEntry[];
 };
 
 /** omo's built-in categories (omo 5.1.108), shown on every machine; a file may add others under `categories`. */
@@ -239,7 +259,7 @@ const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'
 const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
 /** Where toodo.dev serves the bootstrap that enrolls through the relay (site/public/runner-enroll.sh and .ps1). */
-export const PUBLIC_ENROLL_ORIGIN = "https://toodo.dev";
+const PUBLIC_ENROLL_ORIGIN = "https://toodo.dev";
 
 /**
  * Where the new computer reaches the server: through the relay at the server's host id, from toodo.dev's bootstrap,
@@ -271,13 +291,16 @@ export type MachineJob = {
   readonly id: string;
   /**
    * `install` installs a missing tool or updates an installed one; `login` signs a provider's
-   * account in inside omo (with an OAuth sign-in or an API key); `runner` adds a computer over ssh.
+   * account in inside omo (with an OAuth sign-in or an API key); `account-remove` removes one of a
+   * provider's accounts from omo; `runner` adds a computer over ssh.
    */
-  readonly kind: "install" | "login" | "runner";
-  /** The tool an install is for (`omo` for a sign-in, which runs in it); `null` for a runner install. */
+  readonly kind: "install" | "login" | "account-remove" | "runner";
+  /** The tool an install is for (`omo` for a sign-in or a removal, which run in it); `null` for a runner install. */
   readonly tool: MachineTool | null;
-  /** The account a sign-in is for; `null` for any other job. */
+  /** The provider a sign-in or a removal is for; `null` for any other job. */
   readonly provider: MachineProvider | null;
+  /** The account (`SignedInAccount.name`) a sign-in signs in again or a removal removes; `null` when none is named. */
+  readonly account: string | null;
   /** Where it runs: the host, a runner's machine, or the computer a runner install adds. */
   readonly machine: string;
   readonly state: MachineJobState;
@@ -302,9 +325,12 @@ export const MACHINE_JOB_LOG_LIMIT = 32 * 1024;
 /** The event the job stream sends with each job's latest state. */
 export const MACHINE_JOB_EVENT = "job";
 
+/** The job updates a new stream replays, so it catches up on the jobs that ran last. */
+export const MACHINE_JOB_KEPT_UPDATES = 64;
+
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
-  "list", "config", "config-set", "omo-models", "omo-model-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
+  "list", "omo-models", "omo-model-set", "install", "login", "login-answer", "account-remove", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
 ] as const;
 
 /**
@@ -336,9 +362,6 @@ export type EnrollRequest =
 export type MachineRequest =
   | EnrollRequest
   | { readonly op: "list" }
-  | { readonly op: "config"; readonly machine: string }
-  /** One key's new value as text, "" to unset it. */
-  | { readonly op: "config-set"; readonly machine: string; readonly key: string; readonly value: string }
   /** `machine`'s ~/.omo/omo.jsonc categories and the models omo there can run; read where `MachineRow.omo` is true. */
   | { readonly op: "omo-models"; readonly machine: string }
   /**
@@ -349,10 +372,18 @@ export type MachineRequest =
   /** `machine`: the host (`HOST_MACHINE`) or a runner's label. */
   | { readonly op: "install"; readonly machine: string; readonly tool: MachineTool }
   /**
-   * Signs omo provider `provider` in on `machine` the way `authType` names: an OAuth sign-in
-   * (Claude signs its first account in again, or a first one), or an API key the job then asks for.
+   * Signs omo provider `provider` in on `machine` the way `authType` names: an OAuth sign-in, or an
+   * API key the job then asks for. `account` (`SignedInAccount.name`) signs that account alone in again,
+   * a new API key taking its key's place; `add` adds one more account and leaves the others as they are, where
+   * `MachineAccount.canAdd` is true. With neither, Claude signs its first account in again, or a first one; no request
+   * has both.
    */
-  | { readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType }
+  | {
+    readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType;
+    readonly account?: string; readonly add?: true;
+  }
+  /** Removes `account` (`SignedInAccount.name`) of `provider` from omo on `machine`; its other accounts stay. */
+  | { readonly op: "account-remove"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType; readonly account: string }
   /** Answers what sign-in `job` asks (`SignInPrompt.ask`); the answer is passed on to omo and never kept or logged. */
   | { readonly op: "login-answer"; readonly job: string; readonly value: string }
   | { readonly op: "cancel"; readonly job: string }
@@ -380,13 +411,12 @@ export type MachineOp = MachineRequest["op"];
 /** What each request answers with. */
 export type MachineResults = {
   readonly list: { readonly machines: readonly MachineRow[]; readonly jobs: readonly MachineJob[] };
-  readonly config: { readonly config: RunnerConfigView };
-  readonly "config-set": { readonly config: RunnerConfigView };
   readonly "omo-models": { readonly omo: OmoModelsView };
   readonly "omo-model-set": { readonly omo: OmoModelsView };
   readonly install: { readonly job: MachineJob };
   readonly login: { readonly job: MachineJob };
   readonly "login-answer": { readonly job: MachineJob };
+  readonly "account-remove": { readonly job: MachineJob };
   readonly cancel: { readonly job: MachineJob };
   readonly precheck: { readonly precheck: RunnerPrecheck };
   readonly "add-ssh": { readonly job: MachineJob };

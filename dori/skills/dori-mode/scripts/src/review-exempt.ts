@@ -15,8 +15,8 @@ import { saveJsonFile } from "./store.ts";
 
 /** Bumped whenever a rule below changes: every earlier exemption is then classified again. */
 export const EXEMPT_POLICY_VERSION = "t6-1";
-export const EXEMPT_MAX_FILES = 3;
-export const EXEMPT_MAX_LINES = 80;
+const EXEMPT_MAX_FILES = 3;
+const EXEMPT_MAX_LINES = 80;
 
 /** The allowlist: rule id and the paths it admits. Each also requires `.md` and passes the deny rules. */
 const PATH_RULES: readonly { readonly id: string; readonly match: (p: string) => boolean }[] = [
@@ -39,9 +39,9 @@ const SENSITIVE = /install|deploy|permission|auth|token|secret|password|credenti
 type HunkLine = { readonly kind: " " | "+" | "-"; readonly text: string };
 type Hunk = { readonly oldStart: number; readonly newStart: number; readonly lines: readonly HunkLine[] };
 /** One file of a parsed diff that is a plain in-place modification of a regular file. */
-export type DiffFile = { readonly path: string; readonly hunks: readonly Hunk[]; readonly additions: number; readonly deletions: number };
+type DiffFile = { readonly path: string; readonly hunks: readonly Hunk[]; readonly additions: number; readonly deletions: number };
 
-export type ParsedDiff = { readonly ok: true; readonly files: readonly DiffFile[] } | { readonly ok: false; readonly reason: string };
+type ParsedDiff = { readonly ok: true; readonly files: readonly DiffFile[] } | { readonly ok: false; readonly reason: string };
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const INDEX_REGULAR = /^index [0-9a-f]{7,64}\.\.[0-9a-f]{7,64} 100644$/;
@@ -104,7 +104,7 @@ export const parseModifyOnlyDiff = (diff: string): ParsedDiff => {
 };
 
 /** The allowlist rule id of `path`, or undefined when it is not allowlisted or a deny rule applies. */
-export const exemptPathRule = (path: string): string | undefined => {
+const exemptPathRule = (path: string): string | undefined => {
   const segs = path.split("/");
   if (segs.some((s) => DENY_SEGMENTS.has(s) || s.startsWith("."))) return undefined;
   if (DENY_NAMES.has(segs.at(-1)!.toLowerCase())) return undefined;
@@ -157,7 +157,7 @@ const lineProblem = (text: string): string | undefined => {
   return undefined;
 };
 
-export type ExemptClassification =
+type ExemptClassification =
   | {
       readonly exempt: true;
       readonly ruleIds: readonly string[];

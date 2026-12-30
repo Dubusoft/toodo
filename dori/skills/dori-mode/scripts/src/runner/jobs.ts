@@ -1,6 +1,7 @@
 import type { Runner } from "../run.ts";
 import { fetchHttp } from "../messenger/http.ts";
 import { checkSignal } from "../signals.ts";
+import { yieldTurn } from "./client.ts";
 import type { AnySupervisorCommand, CommandResults, RunnerEventBodies, RunnerEventType } from "./protocol.ts";
 
 /**
@@ -9,9 +10,9 @@ import type { AnySupervisorCommand, CommandResults, RunnerEventBodies, RunnerEve
  */
 
 /** One wait check is bounded the same way a local check is (src/waits.ts WAIT_CHECK_MS); not imported, to keep supervisor state out of the runner bundle. */
-export const RUNNER_WAIT_CHECK_MS = 10_000;
-export const JOB_OUTPUT_CAP_BYTES = 65_536;
-export const JOB_ERR_CAP_BYTES = 4_096;
+const RUNNER_WAIT_CHECK_MS = 10_000;
+const JOB_OUTPUT_CAP_BYTES = 65_536;
+const JOB_ERR_CAP_BYTES = 4_096;
 const DETAIL_CAP = 500;
 
 type Publish = <T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]) => void;
@@ -50,12 +51,31 @@ export const waitCheckEffect = (deps: { readonly run: Runner; readonly publish: 
     }
   };
 
-export const jobRunEffect = (deps: { readonly run: Runner; readonly publish: Publish }) =>
+type JobRunDeps = {
+  readonly run: Runner; readonly publish: Publish;
+  /** Records the command's process and when its timeout ends it, for the boot after a restart (durability.ts). */
+  readonly started?: (cmdId: string, job: { readonly pid: number; readonly until: number }) => void;
+  readonly now?: () => number;
+  /** Whether this runner is stopping. */
+  readonly stopping?: () => boolean;
+};
+
+export const jobRunEffect = (deps: JobRunDeps) =>
   async (command: Cmd<"job.run">): Promise<Out<"job.run">> => {
     const { body } = command;
     if (body.heavy === true) throw new Error("heavy jobs are not supported on a runner yet");
-    const ran = await deps.run(body.command, { cwd: body.cwd, timeoutMs: body.timeoutSec * 1000 });
+    const { started, now = Date.now } = deps;
+    const ran = await deps.run(body.command, {
+      cwd: body.cwd, timeoutMs: body.timeoutSec * 1000,
+      ...(started ? { onStart: (pid: number) => { started(body.cmdId, { pid, until: now() + body.timeoutSec * 1000 }); } } : {}),
+    });
     const timedOut = ran.timedOut === true;
+    if (ran.code !== 0 && !timedOut) {
+      // systemd signals the runner and its commands together: a failure during a stop is the stop's. Left unanswered,
+      // the command stays at intent and the next boot settles it as interrupted.
+      await yieldTurn();
+      if (deps.stopping?.()) return new Promise<never>(() => {});
+    }
     const output = capBytes(ran.out, JOB_OUTPUT_CAP_BYTES);
     deps.publish("job.result", { opKey: body.opKey, state: ran.code === 0 ? "verified" : "failed", exitCode: ran.code, output });
     return {

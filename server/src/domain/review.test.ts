@@ -16,7 +16,6 @@ function task(id: number, history: readonly (readonly [TaskStatus, number])[]): 
     status: history[history.length - 1]?.[0] ?? "planned",
     resolution: null,
     dependsOn: new Set(),
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],
@@ -27,6 +26,7 @@ function task(id: number, history: readonly (readonly [TaskStatus, number])[]): 
     criteria: [],
     wait: null,
     autopilotAt: null,
+    resumeRequestedAt: null,
   };
 }
 

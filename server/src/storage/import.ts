@@ -3,9 +3,8 @@
 // Workspaces and tasks with their history are added next to the data already here.
 // Imported rows get IDs after every ID this database has used, so nothing here changes;
 // references between imported rows move along. Devices, push subscriptions, connected
-// OAuth apps, settings, saved reviews, the chat, the sticky notes, and the global guidelines
-// of the other database are not imported: they belong to the server that kept them. A
-// sticky note's tasks come over as tasks, which name it in their refs.
+// OAuth apps, settings, saved reviews, review summaries, and the chat of the other database
+// are not imported: they belong to the server that kept them.
 
 import type { Database } from "bun:sqlite";
 
@@ -23,34 +22,35 @@ const SOURCE = "import_source";
 
 /**
  * How a column of an imported table gets its value: the expression to select, in which
- * `{w}` and `{t}` are the workspace and task ID offsets, or `null` to leave it to its
+ * `{w}`, `{t}` and `{n}` are the workspace, task and note ID offsets, or `null` to leave it to its
  * default (a new row ID, for example).
  */
 type Columns = Record<string, string | null>;
 
-/** The imported tables in the order they are inserted, with the columns not copied as they
- * are and, for a table of which only some rows are imported, the condition they meet. */
-export const IMPORTED_TABLES: readonly (readonly [string, Columns, string?])[] = [
+/** The imported tables in the order they are inserted, with the columns not copied as they are. */
+export const IMPORTED_TABLES: readonly (readonly [string, Columns])[] = [
   ["workspaces", { id: "id + {w}" }],
-  ["workspace_guidelines", { id: null, workspace_id: "workspace_id + {w}" }, "workspace_id IS NOT NULL"],
   ["tasks", { id: "id + {t}", workspace_id: "workspace_id + {w}" }],
   ["task_dependencies", { task_id: "task_id + {t}", depends_on_id: "depends_on_id + {t}" }],
   ["task_events", { id: null, task_id: "task_id + {t}" }],
-  ["task_notes", { id: null, task_id: "task_id + {t}" }],
+  ["task_notes", { id: "id + {n}", task_id: "task_id + {t}", closed_by: "closed_by + {n}" }],
   ["task_relations", { task_id: "task_id + {t}", related_id: "related_id + {t}" }],
   ["task_criteria", { id: null, task_id: "task_id + {t}" }],
   ["task_labels", { task_id: "task_id + {t}" }],
   ["task_refs", { task_id: "task_id + {t}" }],
+  ["task_documents", { id: null, task_id: "task_id + {t}" }],
 ];
 
 /**
- * Tables that are deliberately left out, see the module comment. `task_search` is filled
- * by the triggers on the imported tables.
+ * Tables that are deliberately left out, see the module comment. `task_search` and
+ * `task_document_search` are filled by the triggers on the imported tables.
  */
 export const SKIPPED_TABLES: readonly string[] = [
   "devices",
   "push_subscriptions",
   "native_push_devices",
+  "native_push_removals",
+  "decision_alerts",
   "oauth_clients",
   "oauth_grants",
   "oauth_tokens",
@@ -64,13 +64,15 @@ export const SKIPPED_TABLES: readonly string[] = [
   "chat_attachments",
   "chat_deleted_messages",
   "chat_search",
-  "sticky_notes",
-  "sticky_note_tasks",
   "task_search",
+  "task_document_search",
   "settings",
   "review_snapshots",
+  "review_summaries",
   // Adoptions only drive the ready announcements of the server that recorded them.
   "task_adoptions",
+  // Nothing reads or writes its rows.
+  "workspace_guidelines",
 ];
 
 /** Adds the workspaces and tasks of `staged` to `db` in one transaction. */
@@ -84,15 +86,15 @@ function merge(db: Database): ImportSummary {
   db.run("PRAGMA defer_foreign_keys = ON");
   const w = offset(db, "workspaces");
   const t = offset(db, "tasks");
+  const n = offset(db, "task_notes");
   const count = (table: string) =>
     db.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${SOURCE}.${table}`).get()?.n ?? 0;
   const summary = { workspaces: count("workspaces"), tasks: count("tasks"), taskIdOffset: t };
-  for (const [table, columns, condition] of IMPORTED_TABLES) {
+  for (const [table, columns] of IMPORTED_TABLES) {
     const all = db
       .query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)")
       .all(table)
       .map((row) => row.name);
-    const where = condition === undefined ? "" : ` WHERE ${condition}`;
     // Rows without an ID of their own get new ones in their original order.
     const order = all.includes("id") ? " ORDER BY id" : "";
     const names: string[] = [];
@@ -103,10 +105,10 @@ function merge(db: Database): ImportSummary {
         continue;
       }
       names.push(name);
-      values.push(value.replaceAll("{w}", String(w)).replaceAll("{t}", String(t)));
+      values.push(value.replaceAll("{w}", String(w)).replaceAll("{t}", String(t)).replaceAll("{n}", String(n)));
     }
     db.run(
-      `INSERT INTO main.${table} (${names.join(", ")}) SELECT ${values.join(", ")} FROM ${SOURCE}.${table}${where}${order}`,
+      `INSERT INTO main.${table} (${names.join(", ")}) SELECT ${values.join(", ")} FROM ${SOURCE}.${table}${order}`,
     );
   }
   moveTaskRefs(db, t);

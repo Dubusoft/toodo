@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { blockingDependencies, DependencyError, DependencyGraph, topologicalOrder } from "../domain/dag.ts";
 import { taskId } from "../domain/model.ts";
-import type { Task, TaskId, WorkspaceId } from "../domain/model.ts";
+import type { Task, TaskId, TaskNote, WorkspaceId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import { loadCriteria } from "./criteria.ts";
 import { StorageError } from "./errors.ts";
@@ -13,7 +13,7 @@ import type { TaskFilter } from "./task-sql.ts";
 
 type Edge = { readonly task_id: number; readonly depends_on_id: number };
 type Event = { readonly task_id: number; readonly status: string; readonly at: number; readonly reason: string | null };
-type Note = { readonly task_id: number; readonly kind: string; readonly body: string; readonly at: number };
+type Note = TaskNote & { readonly task_id: number };
 type Label = { readonly task_id: number; readonly label: string };
 type Ref = { readonly task_id: number; readonly ref: string };
 const EVERY_TASK = { condition: "1 = 1", parameters: [] } as const;
@@ -45,9 +45,11 @@ export function loadTasks(db: Database, filter: TaskFilter, scope: "live" | "all
     WHERE ${condition} ORDER BY e.id
   `).all(...p), ({ status, at, reason }) => ({ status: parseTaskStatus(status), at, reason }));
   const notes = groupRows(db.query<Note, number[]>(`
-    SELECT n.task_id, n.kind, n.body, n.at FROM task_notes n JOIN tasks t ON t.id = n.task_id
+    SELECT n.task_id, n.id, n.kind, n.body, n.at, n.author, n.decided_by AS decidedBy,
+      n.closed_at AS closedAt, n.closed_by AS closedBy, n.closed_note AS closedNote
+    FROM task_notes n JOIN tasks t ON t.id = n.task_id
     WHERE ${condition} ORDER BY n.id
-  `).all(...p), ({ kind, body, at }) => ({ kind: parseNoteKind(kind), body, at }));
+  `).all(...p), ({ task_id, kind, ...note }) => ({ ...note, kind: parseNoteKind(kind) }));
   const criteria = loadCriteria(db, { condition, parameters: p });
   const labels = groupRows(db.query<Label, number[]>(`
     SELECT l.task_id, l.label FROM task_labels l JOIN tasks t ON t.id = l.task_id

@@ -1,28 +1,35 @@
 import { readFileSync } from "node:fs";
 
+import type { GitHubView } from "../../../../../src/lib/remote-access.ts";
 import { isRecord } from "./guards.ts";
 import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
+import type { TaskContext } from "./task-context.ts";
 
 /**
- * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `list_guidelines` over `POST <url>/api/rpc/<command>` with
- * the bearer token read from `tokenFile` (the same url and token file as the toodo event stream). A read that gets no
- * answer (network error, timeout) or a 429 or 5xx is sent again after TOODO_RETRY_DELAY_MS, TOODO_READ_ATTEMPTS times in
- * all: every command is a read, so repeating one is safe. Every failure left (token file missing or empty, the last
- * attempt failing, another non-200, a reply that is not a task list) throws ToodoUnreadable, so a caller maps any of
- * them to `toodo-unreadable`. A missing task on `get_task` (404) is undefined, not an error. In a task list, a task not
- * marked for autopilot whose shape the predicate cannot read is left out with a TOODO_TASK_SKIPPED log line instead (it
- * reads as absent, and an absent prerequisite is not satisfied); a marked one still throws.
+ * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `get_workspace` over
+ * `POST <url>/api/rpc/<command>` with the bearer token read from `tokenFile` (the same url and token file as the toodo
+ * event stream). A read that gets no answer (network error, timeout) or a 429 or 5xx is sent again after
+ * TOODO_RETRY_DELAY_MS, TOODO_READ_ATTEMPTS times in all: every command is a read, so repeating one is safe. Every
+ * failure left (token file missing or empty, the last attempt failing, another non-200, a reply that is not a task
+ * list) throws ToodoUnreadable, so a caller maps any of them to `toodo-unreadable`. A missing task on `get_task` (404)
+ * is undefined, not an error. In a task list, a task not marked for autopilot whose shape the predicate cannot read is
+ * left out with a TOODO_TASK_SKIPPED log line instead (it reads as absent, and an absent prerequisite is not
+ * satisfied); a marked one still throws.
  * ToodoWriter (below) writes to a task over the MCP endpoint and reads every write back.
  */
 
 export const TOODO_TIMEOUT_MS = 10_000;
 /** A chat attachment's upload or download: files run to toodo-server's 25 MB limit, so they get longer than a tool call. */
-export const TOODO_FILE_TIMEOUT_MS = 120_000;
+const TOODO_FILE_TIMEOUT_MS = 120_000;
 /** Kept small: the autopilot executor reads under the launch lock, so every retry holds it longer. */
-export const TOODO_READ_ATTEMPTS = 2;
-export const TOODO_RETRY_DELAY_MS = 500;
+const TOODO_READ_ATTEMPTS = 2;
+const TOODO_RETRY_DELAY_MS = 500;
+/** The GitHub App check of `dori repos add` waits this long for the server. */
+const GITHUB_VIEW_TIMEOUT_MS = 5_000;
 /** list_tasks takes at most this many ids per call. */
-export const TOODO_MAX_IDS = 500;
+const TOODO_MAX_IDS = 500;
+/** The most characters get_task_context answers with; a smaller reply cuts the prerequisites a brief takes. */
+const TOODO_CONTEXT_CHARS = 24_000;
 /** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
 export const TOODO_PAGE_SIZE = 500;
 
@@ -31,14 +38,18 @@ export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
 export type ToodoReadCommand =
-  | "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
+  | "list_tasks" | "search_tasks" | "get_task" | "get_task_context" | "get_task_document" | "get_workspace"
+  | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly unknownCommand = false) {
     super(message);
     this.name = "ToodoUnreadable";
   }
 }
+
+/** Whether toodo-server is too old to know a command (ToodoClient.raw answers undefined for a missing record). */
+export const isUnknownCommand = (e: unknown): boolean => e instanceof ToodoUnreadable && e.unknownCommand;
 
 /** The token in `tokenFile`; `fail` builds the error for a file that cannot be read or is empty. */
 export const readToken = (tokenFile: string, fail: (message: string) => Error): string => {
@@ -50,14 +61,53 @@ export const readToken = (tokenFile: string, fail: (message: string) => Error): 
   return token;
 };
 
+/**
+ * The account's GitHub App state as the Toodo server reports it (`GET <url>/api/github`), read once with a short
+ * timeout and no retry: a caller that only advises (`dori repos add`) must not wait on it. Every failure (token file,
+ * request, a status other than 200, a reply that is not a GitHubView) throws ToodoUnreadable; a server without the
+ * route answers 404, which the error carries as its status.
+ */
+export const readGitHubView = async (
+  config: ToodoClientConfig,
+  deps: { readonly fetch?: ToodoFetch; readonly timeoutMs?: number } = {},
+): Promise<GitHubView> => {
+  const token = readToken(config.tokenFile, (message) => new ToodoUnreadable(message));
+  const url = `${config.url.replace(/\/+$/, "")}/api/github`;
+  let response: Response;
+  let text: string;
+  try {
+    response = await (deps.fetch ?? ((u, init) => fetch(u, init)))(url, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(deps.timeoutMs ?? GITHUB_VIEW_TIMEOUT_MS),
+    });
+    text = await response.text();
+  } catch (e) {
+    throw new ToodoUnreadable(`toodo-server GET ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (response.status !== 200) throw new ToodoUnreadable(`toodo-server GET ${url} answered HTTP ${response.status}`, response.status);
+  let reply: unknown;
+  try { reply = JSON.parse(text); } catch { throw new ToodoUnreadable(`toodo-server GET ${url} answered non-JSON`); }
+  if (isRecord(reply) && reply.state === "signed-out") return { state: "signed-out" };
+  if (!isRecord(reply) || reply.state !== "connected" || !Array.isArray(reply.installations)
+    || !(reply.installUrl === null || typeof reply.installUrl === "string")) {
+    throw new ToodoUnreadable(`toodo-server GET ${url} answered an unreadable GitHub state`);
+  }
+  return reply as GitHubView;
+};
+
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const STATUSES = new Set(["planned", "in_progress", "in_review", "done"]);
 const RESOLUTIONS = new Set(["merged", "completed", "not_adopted"]);
 /** The progress note toodo-server records with `wait_task` (`Waiting until <time>`, or `Wait changed: waiting until <time>`). */
 const WAIT_SET_NOTE = /^(Waiting until |Wait changed: waiting until )/;
 
-/** The predicate's fields of one task as toodo-server returns it; ToodoUnreadable on a shape the predicate cannot read. */
-const toTask = (raw: unknown): ToodoTask => {
+type TimelineEntry = { readonly status: ToodoTask["status"]; readonly reason?: string | null };
+
+/**
+ * The predicate's fields of one task as toodo-server returns it, with its status moves, oldest first; ToodoUnreadable on a
+ * shape the predicate cannot read.
+ */
+const readTask = (raw: unknown): { readonly task: ToodoTask; readonly timeline: readonly TimelineEntry[] } => {
   const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a task with ${what}`); };
   if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
   const id = raw.id;
@@ -71,11 +121,16 @@ const toTask = (raw: unknown): ToodoTask => {
   const refs = raw.refs ?? [];
   if (!Array.isArray(refs) || !refs.every((r) => typeof r === "string")) return bad(`unreadable refs (#${id})`);
   const criteria = raw.criteria ?? [];
-  if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && typeof c.text === "string" && typeof c.kind === "string")) return bad(`unreadable criteria (#${id})`);
+  if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && isId(c.id) && typeof c.text === "string"
+    && typeof c.kind === "string" && (c.target == null || typeof c.target === "string"))) return bad(`unreadable criteria (#${id})`);
   const wait = raw.wait ?? null;
   if (wait !== null && (!isRecord(wait) || typeof wait.until !== "number" || typeof wait.status !== "string")) return bad(`unreadable wait (#${id})`);
   const autopilot = raw.autopilot ?? false;
   if (typeof autopilot !== "boolean") return bad(`unreadable autopilot (#${id})`);
+  const autopilotAt = raw.autopilotAt ?? null;
+  if (autopilotAt !== null && typeof autopilotAt !== "number") return bad(`unreadable autopilotAt (#${id})`);
+  const resumeRequestedAt = raw.resumeRequestedAt ?? null;
+  if (resumeRequestedAt !== null && typeof resumeRequestedAt !== "number") return bad(`unreadable resumeRequestedAt (#${id})`);
   const dueDate = raw.dueDate ?? null;
   if (dueDate !== null && typeof dueDate !== "string") return bad(`unreadable dueDate (#${id})`);
   const milestones = raw.milestones ?? null;
@@ -84,21 +139,37 @@ const toTask = (raw: unknown): ToodoTask => {
   if (pausedAt !== null && typeof pausedAt !== "number") return bad(`unreadable milestones.pausedAt (#${id})`);
   const completedAt = milestones?.completedAt ?? null;
   if (completedAt !== null && typeof completedAt !== "number") return bad(`unreadable milestones.completedAt (#${id})`);
+  const completionNote = raw.completionNote ?? null;
+  if (completionNote !== null && typeof completionNote !== "string") return bad(`unreadable completionNote (#${id})`);
   const notes = raw.notes ?? [];
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string" && typeof n.at === "number")) return bad(`unreadable notes (#${id})`);
+  const timeline = raw.timeline ?? [];
+  if (!Array.isArray(timeline) || !timeline.every((e) => isRecord(e) && typeof e.status === "string" && STATUSES.has(e.status)
+    && (e.reason === undefined || e.reason === null || typeof e.reason === "string"))) return bad(`unreadable timeline (#${id})`);
+  const moves = timeline as TimelineEntry[];
+  const pausedReason = pausedAt === null ? undefined : moves.findLast((e) => e.status === "planned")?.reason;
   const waitSet = (notes as { kind: string; body: string; at: number }[]).filter((n) => n.kind === "progress" && WAIT_SET_NOTE.test(n.body)).map((n) => n.at);
-  return {
+  const task: ToodoTask = {
     id, workspaceId: raw.workspaceId, title: raw.title, description: raw.description, status: raw.status as ToodoTask["status"],
     resolution: resolution as ToodoTask["resolution"], dependsOn: dependsOn as number[], refs: refs as string[],
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
-      text: c.text as string, kind: c.kind as string, ...(typeof c.target === "string" ? { target: c.target } : {}),
+      id: c.id as number, text: c.text as string, kind: c.kind as string, ...(typeof c.target === "string" ? { target: c.target } : {}),
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
+    ...(pausedReason ? { pausedReason } : {}),
+    ...(autopilotAt !== null ? { autopilotAt } : {}),
+    ...(resumeRequestedAt !== null ? { resumeRequestedAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
-    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
+    ...(completionNote ? { completionNote } : {}),
+    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({
+      kind: n.kind as string, body: n.body as string, ...(typeof n.closedAt === "number" ? { closed: true as const } : {}), ...(n.decidedBy === "owner" ? { byOwner: true as const } : {}),
+    })) } : {}),
   };
+  return { task, timeline: moves };
 };
+
+const toTask = (raw: unknown): ToodoTask => readTask(raw).task;
 
 /** A task with its first start and its latest status move, as `get_task` shows them (`milestones.startedAt`, the last `timeline` entry). */
 export type ToodoTaskMoves = {
@@ -110,20 +181,29 @@ export type ToodoTaskMoves = {
 };
 
 const toTaskMoves = (raw: unknown): ToodoTaskMoves => {
-  const task = toTask(raw);
+  const { task, timeline } = readTask(raw);
   const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a task with ${what} (#${task.id})`); };
   const record = raw as Record<string, unknown>;
   const milestones = record.milestones ?? null;
   const startedAt = isRecord(milestones) ? milestones.startedAt ?? null : null;
   if (startedAt !== null && typeof startedAt !== "number") return bad("unreadable milestones.startedAt");
-  const timeline = record.timeline ?? [];
-  if (!Array.isArray(timeline) || !timeline.every((e) => isRecord(e) && typeof e.status === "string" && STATUSES.has(e.status)
-    && (e.reason === undefined || e.reason === null || typeof e.reason === "string"))) return bad("unreadable timeline");
-  const last = timeline.at(-1) as Record<string, unknown> | undefined;
+  const last = timeline.at(-1);
   return {
     task, startedAt,
-    latest: last === undefined ? null : { status: last.status as ToodoTask["status"], reason: (last.reason as string | null | undefined) ?? null },
+    latest: last === undefined ? null : { status: last.status, reason: last.reason ?? null },
   };
+};
+
+const isTextOrNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+const toTaskContext = (raw: unknown): TaskContext => {
+  const prerequisites = isRecord(raw) ? raw.prerequisites : undefined;
+  if (!Array.isArray(prerequisites) || !prerequisites.every((p) => isRecord(p) && isId(p.id) && typeof p.title === "string"
+    && typeof p.status === "string" && isTextOrNull(p.resolution) && isTextOrNull(p.conclusion)
+    && Array.isArray(p.decisions) && p.decisions.every((d) => typeof d === "string"))) {
+    throw new ToodoUnreadable("toodo-server get_task_context answered unreadable prerequisites");
+  }
+  return { prerequisites };
 };
 
 /** The tasks of a `list_tasks` reply; one that toTask cannot read is skipped and logged unless it is (or may be) marked for autopilot. */
@@ -136,33 +216,6 @@ const toTasks = (reply: readonly unknown[], log: (line: string) => void): ToodoT
     }
   }
   return out;
-};
-
-/** A workspace guideline as `list_guidelines` returns it: a `rule` agents follow or a `memory` recorded for the workspace. */
-export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
-
-export type ToodoGuideline = {
-  readonly id: number;
-  readonly workspaceId: number;
-  readonly kind: "rule" | "memory";
-  /** How the memory worked out; a server that predates effects reads as `unrated`. */
-  readonly effect: GuidelineEffect;
-  /** Markdown. */
-  readonly body: string;
-  /** Seconds since the epoch. */
-  readonly updatedAt: number;
-};
-
-const toGuideline = (raw: unknown): ToodoGuideline => {
-  const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a guideline with ${what}`); };
-  if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
-  if (!isId(raw.workspaceId)) return bad(`no workspaceId (${raw.id})`);
-  if (raw.kind !== "rule" && raw.kind !== "memory") return bad(`kind ${JSON.stringify(raw.kind)} (${raw.id})`);
-  const effect = raw.effect ?? "unrated";
-  if (effect !== "unrated" && effect !== "helped" && effect !== "no_effect" && effect !== "harmful") return bad(`effect ${JSON.stringify(effect)} (${raw.id})`);
-  if (typeof raw.body !== "string") return bad(`no body (${raw.id})`);
-  if (typeof raw.updatedAt !== "number") return bad(`no updatedAt (${raw.id})`);
-  return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, effect, body: raw.body, updatedAt: raw.updatedAt };
 };
 
 /** A chat message of `get_chat_message` or `list_chat`, as an owner ref check reads it. */
@@ -221,7 +274,7 @@ export class ToodoClient {
       // An older toodo-server answers an unknown command 404 as well; that is no missing record.
       if (allow404 && response.status === 404 && !text.includes(`"unknownCommand"`)) return undefined;
       if (response.status === 404 && text.includes(`"unknownCommand"`)) {
-        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404);
+        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404, true);
       }
       if (!last && (response.status === 429 || response.status >= 500)) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
       if (response.status !== 200) throw new ToodoUnreadable(`toodo-server ${command} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}${tried}`, response.status);
@@ -260,10 +313,11 @@ export class ToodoClient {
   }
 
   /**
-   * Every task with one of `statuses`, of one workspace or of all, read in pages of TOODO_PAGE_SIZE: toodo-server answers
-   * the highest ids first, and each next page asks for the ids below the lowest one read, until a page comes back short.
+   * Every task with one of `statuses`, of one workspace or of all, and completed since `completedSince` (seconds) when
+   * given, read in pages of TOODO_PAGE_SIZE: toodo-server answers the highest ids first, and each next page asks for
+   * the ids below the lowest one read, until a page comes back short.
    */
-  async tasksWhere(filter: { readonly workspaceId?: number; readonly statuses: readonly ToodoTask["status"][] }): Promise<ToodoTask[]> {
+  async tasksWhere(filter: { readonly workspaceId?: number; readonly statuses: readonly ToodoTask["status"][]; readonly completedSince?: number }): Promise<ToodoTask[]> {
     const out: ToodoTask[] = [];
     let before: number | undefined;
     for (;;) {
@@ -280,6 +334,21 @@ export class ToodoClient {
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTask(reply);
+  }
+
+  /**
+   * What a brief takes of task `id`'s context (task-context.ts), or undefined when toodo-server is older than
+   * `get_task_context`. It only adds to a brief, so any other failure is logged and undefined too.
+   */
+  async taskContext(id: number): Promise<TaskContext | undefined> {
+    try {
+      const reply = await this.call("get_task_context", { id, limit: TOODO_CONTEXT_CHARS });
+      return toTaskContext(reply);
+    } catch (e) {
+      if (!(e instanceof ToodoUnreadable)) throw e;
+      if (!isUnknownCommand(e)) this.log(`TOODO_CONTEXT_SKIPPED #${id} the brief goes without its prerequisites' records: ${e.message}`);
+      return undefined;
+    }
   }
 
   /** One task with its start and latest status move (ToodoTaskMoves), or undefined when toodo-server has no such task. */
@@ -329,13 +398,6 @@ export class ToodoClient {
     }
   }
 
-  /** The guidelines (rules and memories) of one workspace, for the autopilot contract's snapshot. */
-  async guidelines(workspaceId: number): Promise<ToodoGuideline[]> {
-    const reply = await this.call("list_guidelines", { workspaceId });
-    if (!Array.isArray(reply)) throw new ToodoUnreadable("toodo-server list_guidelines did not answer a guideline list");
-    return reply.map(toGuideline);
-  }
-
   /**
    * A workspace's optional `repository` (free text toodo does not interpret), the default repo of its autopilot tasks;
    * null when it has none or toodo-server has no such workspace.
@@ -377,16 +439,33 @@ export type ToodoTaskRecord = {
   readonly status: ToodoTask["status"];
   readonly resolution: ToodoTask["resolution"];
   readonly refs: readonly string[];
+  /** Whether the owner's Resume waits for a lane (`resumeRequestedAt`). */
+  readonly resumeRequested?: true;
   /** Oldest first; `kind` is `progress`, `decision` or `blocker`. */
   readonly notes: readonly { readonly kind: string; readonly body: string }[];
   /** `state` is `pending`, `met` or `failed`; `text` is empty when toodo sent none. */
-  readonly criteria: readonly { readonly id: number; readonly text: string; readonly kind: string; readonly state: string; readonly evidence: string | null }[];
+  readonly criteria: readonly {
+    readonly id: number; readonly text: string; readonly kind: string; readonly target?: string | null;
+    readonly state: string; readonly evidence: string | null;
+  }[];
+};
+
+/** A decision a lane handed in, with the texts it gets on a newer and on an older server. */
+export type LaneDecision = {
+  /** The decision and why, without who took it unless `decidedBy` cannot say it. */
+  readonly text: string;
+  readonly decidedBy: "owner" | "agent";
+  /** `text` with who took it, for a server whose decisions have no field for it. */
+  readonly signed: string;
 };
 
 /** A confirmed write: `wrote` is false when the task already was in the wanted state and nothing was sent. */
 export type ToodoWrite = { readonly wrote: boolean; readonly task: ToodoTaskRecord };
 
-/** The task of a `get_task` reply: toodo-server's MCP wraps it with its links (`{task, dependsOn, dependents, related, guidelines, ...}`); a bare task is read as is. */
+/**
+ * The task of a `get_task` reply: toodo-server's MCP wraps it with its links (`{task, dependsOn, dependents, related,
+ * ...}`); a bare task is read as is.
+ */
 const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
   const raw = isRecord(reply) && isRecord(reply.task) ? reply.task : reply;
   const bad = (what: string): never => { throw new ToodoWriteFailed(`toodo-server get_task returned a task with ${what}`); };
@@ -401,12 +480,15 @@ const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string")) return bad(`unreadable notes (#${id})`);
   const criteria = raw.criteria ?? [];
   if (!Array.isArray(criteria) || !criteria.every((c) => isRecord(c) && isId(c.id) && typeof c.kind === "string" && typeof c.state === "string"
+    && (c.target == null || typeof c.target === "string")
     && (c.evidence === undefined || c.evidence === null || typeof c.evidence === "string"))) return bad(`unreadable criteria (#${id})`);
   return {
     id, status: raw.status as ToodoTask["status"], resolution: resolution as ToodoTask["resolution"], refs: refs as string[],
+    ...(typeof raw.resumeRequestedAt === "number" ? { resumeRequested: true as const } : {}),
     notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })),
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
       id: c.id as number, text: typeof c.text === "string" ? c.text : "", kind: c.kind as string, state: c.state as string, evidence: (c.evidence as string | null | undefined) ?? null,
+      ...(typeof c.target === "string" ? { target: c.target } : {}),
     })),
   };
 };
@@ -430,13 +512,18 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
  * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
  * `decided` is `close_chat_actions` `decided_key`: the lock of a card the lead settled records its choice and answer.
  * `form` is `reply_in_chat` `form`: a message can carry a chat form, so a lane's questions can be bundled into one.
+ * `formNotice` is the tool `set_form_notice`: an open form can show a notice. `taskDocuments` is the tool
+ * `put_task_document`. `keyedDecisions` is `add_progress_note` with both `decided_by` and `effect_key`.
  */
 export type ToodoCapabilities = {
   readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean; readonly decided: boolean;
-  readonly form: boolean;
+  readonly form: boolean; readonly formNotice: boolean; readonly taskDocuments: boolean; readonly keyedDecisions: boolean;
 };
 
-export const NO_CAPABILITIES: ToodoCapabilities = { effectKey: false, statusLine: false, takeIds: false, decided: false, form: false };
+export const NO_CAPABILITIES: ToodoCapabilities = {
+  effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false,
+  taskDocuments: false, keyedDecisions: false,
+};
 
 /**
  * The last probe's answer per server URL, shared by every ToodoMcp of this process (callers build one per pass). A
@@ -547,30 +634,37 @@ export class ToodoMcp {
     return reply;
   }
 
+  /** What probeCapabilities answers, or every capability false when the probe fails; it is asked again next time. */
+  async capabilities(): Promise<ToodoCapabilities> {
+    try { return await this.probeCapabilities(); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      return NO_CAPABILITIES;
+    }
+  }
+
   /**
    * What the server's tools take (MCP `tools/list`, read-only), cached per server URL (`capabilityCache`). A failed probe
-   * answers every capability false and is asked again next time.
+   * throws, for a caller that must not take a server that did not answer for an older one.
    */
-  async capabilities(): Promise<ToodoCapabilities> {
+  async probeCapabilities(): Promise<ToodoCapabilities> {
     const url = this.url("/mcp");
     const cached = capabilityCache.get(url);
     if (cached) return cached;
     for (const other of [...capabilityCache.keys()]) if (other !== url) capabilityCache.delete(other);
-    let tools: unknown;
-    try {
-      const result = (await this.rpc("tools/list", "tools/list", {})).result;
-      tools = isRecord(result) ? result.tools : undefined;
-    } catch (e) {
-      if (!(e instanceof ToodoWriteFailed)) throw e;
-      return NO_CAPABILITIES;
-    }
+    const result = (await this.rpc("tools/list", "tools/list", {})).result;
+    const tools = isRecord(result) ? result.tools : undefined;
     if (!Array.isArray(tools)) return NO_CAPABILITIES;
+    const has = (name: string): boolean => tools.some((tool) => isRecord(tool) && tool.name === name);
+    const noteArguments = argumentsOf(tools, "add_progress_note");
     const found: ToodoCapabilities = {
       effectKey: argumentsOf(tools, "reply_in_chat").includes("effect_key"),
       statusLine: argumentsOf(tools, "update_thread").includes("status_line"),
       takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
       decided: argumentsOf(tools, "close_chat_actions").includes("decided_key"),
       form: argumentsOf(tools, "reply_in_chat").includes("form"),
+      formNotice: has("set_form_notice"),
+      taskDocuments: has("put_task_document"),
+      keyedDecisions: noteArguments.includes("decided_by") && noteArguments.includes("effect_key"),
     };
     capabilityCache.set(url, found);
     return found;
@@ -629,9 +723,10 @@ export class ToodoWriter {
   private async write(
     id: number, written: (task: ToodoTaskRecord) => boolean, name: string,
     args: Record<string, unknown> | ((before: ToodoTaskRecord) => Record<string, unknown>),
+    allow?: (before: ToodoTaskRecord) => boolean,
   ): Promise<ToodoWrite> {
     const before = await this.read(id);
-    if (written(before)) return { wrote: false, task: before };
+    if (written(before) || (allow && !allow(before))) return { wrote: false, task: before };
     let failure: ToodoWriteFailed | undefined;
     try { await this.tool(name, typeof args === "function" ? args(before) : args); } catch (e) {
       if (!(e instanceof ToodoWriteFailed)) throw e;
@@ -666,6 +761,14 @@ export class ToodoWriter {
     return this.write(id, (t) => t.status === "planned", "pause_task", { id, reason: reason.trim() });
   }
 
+  /**
+   * Pauses a paused task again whose Resume (`resumeRequestedAt`) could not be answered: toodo-server drops the request
+   * and records `reason`; already written when the task has none.
+   */
+  withdrawResume(id: number, reason: string): Promise<ToodoWrite> {
+    return this.write(id, (t) => !t.resumeRequested, "pause_task", { id, reason: reason.trim() });
+  }
+
   /** Resumes a paused (started, `planned`) task: toodo-server starts it again (`in_progress`); already written when in progress. */
   resume(id: number, note?: string): Promise<ToodoWrite> {
     return this.write(id, (t) => t.status === "in_progress", "resume_task", { id, ...(note === undefined ? {} : { note: note.trim() }) });
@@ -686,6 +789,24 @@ export class ToodoWriter {
     return this.write(taskId, (t) => t.notes.some((n) => n.kind === kind && n.body === body), "add_progress_note", { task_id: taskId, note: body, kind });
   }
 
+  /**
+   * Adds a decision note once per `key` in the task, also when the same words stand there already or its note was closed
+   * since. The server's answer confirms it, and a write without one is sent again: the key makes that safe. An older
+   * server gets the `signed` text by addProgressNote's rule. A server that does not say which it is throws, as each
+   * rule would add its own note.
+   */
+  async addDecision(taskId: number, decision: LaneDecision, key: string): Promise<void> {
+    if (!(await this.mcp.probeCapabilities()).keyedDecisions) {
+      await this.addProgressNote(taskId, decision.signed, "decision");
+      return;
+    }
+    const args = { task_id: taskId, note: decision.text, kind: "decision", decided_by: decision.decidedBy, effect_key: key };
+    try { await this.tool("add_progress_note", args); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      await this.tool("add_progress_note", args);
+    }
+  }
+
   /** Records what blocks the task (a `blocker` note; the status stays). */
   reportBlocker(taskId: number, note: string): Promise<ToodoWrite> {
     const body = note.trim();
@@ -693,20 +814,22 @@ export class ToodoWriter {
   }
 
   /** Checks a manual criterion with its evidence (`met` false unchecks it); already written when it shows that state and evidence. */
-  checkCriterion(taskId: number, criterionId: number, evidence: string, met = true): Promise<ToodoWrite> {
+  checkCriterion(taskId: number, criterionId: number, evidence: string, met = true,
+    allow?: (before: ToodoTaskRecord) => boolean): Promise<ToodoWrite> {
     const shown = evidence.trim();
     return this.write(taskId, (t) => {
       const c = t.criteria.find((x) => x.id === criterionId);
       return c !== undefined && (met ? c.state === "met" && c.evidence === shown : c.state === "pending");
-    }, "check_criterion", { task_id: taskId, criterion_id: criterionId, met, evidence: shown });
+    }, "check_criterion", { task_id: taskId, criterion_id: criterionId, met, evidence: shown }, allow);
   }
 
   /** Completes the task (`done`, `completed`) and appends `refs`; toodo refuses while a criterion is not met. */
-  completeTask(id: number, opts: { readonly note?: string; readonly refs?: readonly string[] } = {}): Promise<ToodoWrite> {
+  completeTask(id: number, opts: { readonly note?: string; readonly refs?: readonly string[];
+    readonly allow?: (before: ToodoTaskRecord) => boolean } = {}): Promise<ToodoWrite> {
     const refs = (opts.refs ?? []).map((r) => r.trim());
     return this.write(id, (t) => t.status === "done" && t.resolution === "completed" && hasRefs(t, refs), "complete_task", {
       id, refs, ...(opts.note === undefined ? {} : { note: opts.note }),
-    });
+    }, opts.allow);
   }
 
   /** Concludes the task not adopted (`done`, `not_adopted`) with its required note; already written when it reads so. */

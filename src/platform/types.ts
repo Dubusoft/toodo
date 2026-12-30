@@ -48,6 +48,8 @@ export type PushRegistration =
       readonly publicKey: string;
       /** The APNs environment the token belongs to; absent for FCM. */
       readonly environment?: "sandbox" | "production";
+      /** Present when the app handles the server's silent signal to take a notification out of the tray. */
+      readonly clears?: true;
     };
 
 /** Whether the person allowed notifications, refused them, or has not been asked yet. */
@@ -151,6 +153,12 @@ export interface Platform {
    * notification tray (see `readChatNotification`). Best effort: never rejects, and a failure leaves them shown.
    */
   clearChatNotifications(place: ChatPlace, upTo: ChatMessageId): Promise<void>;
+  /**
+   * Takes the notifications of decisions that are over out of this device's notification tray: `settled` answers which
+   * of the tags of the shown ones are, and is not called while none may ask for a decision. Best effort like
+   * `clearChatNotifications`.
+   */
+  clearSettledNotifications(settled: (tags: readonly string[]) => Promise<readonly string[]>): Promise<void>;
   /**
    * Calls `cb` on each press of the Android back button or gesture, with whether the web view has an entry to go
    * back to. While anything listens the shell no longer goes back by itself, so `cb` has to. Never calls outside the

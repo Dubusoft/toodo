@@ -22,7 +22,7 @@ const PREFIX = "relay:";
 /** Output the peer has not taken yet, past which `drained` makes a burst wait. */
 const OUTPUT_HIGH_WATER = 256 * 1024;
 
-export type RelayEndpoint = { readonly hostId: string; readonly relay: string };
+type RelayEndpoint = { readonly hostId: string; readonly relay: string };
 
 /** `relay:<hostId>` (through relay.toodo.dev) or `relay:<hostId>@<ws or wss origin>`. */
 export const parseRelayEndpoint = (endpoint: string): RelayEndpoint | undefined => {
@@ -175,7 +175,7 @@ export const relayListener = (): Listener & { readonly forward: Forward } => {
  * What `dori runner relay-link` keeps: the toodo.dev machine token the runner's uplink proves its link with, and the
  * relay it uplinks to (absent in a link from before it was kept: relay.toodo.dev).
  */
-export type RelayLink = { readonly service: string; readonly machineToken: string; readonly handle: string; readonly relay?: string };
+type RelayLink = { readonly service: string; readonly machineToken: string; readonly handle: string; readonly relay?: string };
 
 const isRelayLink = (value: unknown): value is RelayLink =>
   typeof value === "object" && value !== null
@@ -214,14 +214,14 @@ export const startRelayRunner = async (runnerDir: string, relay: string | undefi
   };
 };
 
-export type RelayLinkDeps = {
+type RelayLinkDeps = {
   readonly fetch?: typeof fetch;
   readonly log: (line: string) => void;
   readonly sleep?: (ms: number) => Promise<void>;
 };
 
 /** How a runner machine links: the relay it uplinks to, and a link code that approves it at once (no code to approve). */
-export type RelayLinkOptions = { readonly relay?: string; readonly linkCode?: string };
+type RelayLinkOptions = { readonly relay?: string; readonly linkCode?: string };
 
 /**
  * Links this runner machine to the owner's toodo.dev account with the device flow, as Toodo's remote access does: it

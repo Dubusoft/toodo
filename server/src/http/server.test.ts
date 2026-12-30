@@ -4,7 +4,10 @@ import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { FIRST_CHANNEL } from "../domain/chat.ts";
 import { AppDevice, Browser } from "../push/testing.ts";
+import { createChatThread } from "../storage/chat-threads.ts";
+import { queuedNativeRemovals } from "../storage/push.ts";
 import { toBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
@@ -286,6 +289,7 @@ test("the app registers a device at the push gateway in place of its web subscri
     { ...registration, environment: "staging" },
     { ...registration, publicKey: toBase64Url(new Uint8Array(31)) },
     { platform: "apns", token: "x" },
+    { ...registration, clears: 1 },
   ]) {
     expect((await server.send("PUT", "/api/push/native", token, body)).status).toBe(400);
   }
@@ -307,6 +311,7 @@ test("the app registers a device at the push gateway in place of its web subscri
   expect(saved.body.device).toBe(true);
   expect(saved.body.native).toEqual({
     platform: "apns",
+    clears: false,
     createdAt: expect.any(Number),
     settings: { completion: false, messages: true, important: true, started: true, finished: false },
     lastFailure: null,
@@ -315,8 +320,12 @@ test("the app registers a device at the push gateway in place of its web subscri
   expect(JSON.stringify(saved.body)).not.toContain([...server.gateway.handles.values()][0]!);
   expect((await server.send("GET", "/api/push", token, undefined)).body).toEqual(saved.body);
 
+  // An app that handles the clear signal says so when it registers.
+  const clearing = await server.send("PUT", "/api/push/native", token, { ...registration, clears: true });
+  expect(clearing.body.native).toEqual({ ...saved.body.native, clears: true, createdAt: expect.any(Number) });
+
   const chosen = await server.send("PUT", "/api/push/settings", token, { completion: true, messages: false });
-  expect(chosen.body.platform).toBe("apns");
+  expect(chosen.body).toMatchObject({ platform: "apns", clears: true });
   expect(chosen.body.settings).toMatchObject({ completion: true, messages: false });
 
   expect((await server.send("POST", "/api/push/test", token, {})).status).toBe(200);
@@ -330,14 +339,56 @@ test("the app registers a device at the push gateway in place of its web subscri
 
   // Back to the web app: the gateway forgets the handle.
   expect((await server.send("PUT", "/api/push/subscription", token, browser.json("https://push.example/send/1"))).status).toBe(200);
+  await server.services.nativeRegistrations.idle();
   expect(server.gateway.handles.size).toBe(0);
   expect((await server.send("GET", "/api/push", token, undefined)).body.native).toBeNull();
   expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(200);
   expect((await server.send("DELETE", "/api/push/native", token, {})).status).toBe(200);
+  await server.services.nativeRegistrations.idle();
   expect(server.gateway.handles.size).toBe(0);
   const after = (await server.send("GET", "/api/push", token, undefined)).body;
   expect([after.native, after.subscription]).toEqual([null, null]);
   expect((await server.send("POST", "/api/push/test", token, {})).status).toBe(404);
+});
+
+/** Signs a phone in and registers its app; resolves with its device id. */
+async function registeredPhone(server: TestServer): Promise<number> {
+  const { device, token } = (await signInDevice(server, { label: "Phone" })).body as { device: { id: number }; token: string };
+  const registration = { platform: "fcm", token: "t", publicKey: toBase64Url(new AppDevice().publicKey) };
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(200);
+  return device.id;
+}
+
+test("revoking a phone deletes its token at the push gateway", async () => {
+  const server = await start();
+  const phone = await registeredPhone(server);
+  expect(server.gateway.handles.size).toBe(1);
+  expect((await server.send("POST", `/api/devices/${phone}/revoke`, WEB, {})).status).toBe(200);
+  await server.services.nativeRegistrations.idle();
+  expect(server.gateway.handles.size).toBe(0);
+  expect(queuedNativeRemovals(server.services.storage.db)).toEqual([]);
+});
+
+test("signing in again deletes the phone's earlier token at the push gateway", async () => {
+  const server = await start();
+  await registeredPhone(server);
+  expect((await signInDevice(server, { label: "Phone" })).status).toBe(201);
+  await server.services.nativeRegistrations.idle();
+  expect(server.gateway.handles.size).toBe(0);
+});
+
+test("revoking a phone does not wait for a push gateway that never answers", async () => {
+  const server = await start();
+  const phone = await registeredPhone(server);
+  const asked = Promise.withResolvers<void>();
+  server.gateway.beforeDelete = () => {
+    asked.resolve();
+    return new Promise(() => {});
+  };
+  expect((await server.send("POST", `/api/devices/${phone}/revoke`, WEB, {})).status).toBe(200);
+  await asked.promise;
+  expect(queuedNativeRemovals(server.services.storage.db)).toEqual([...server.gateway.handles.values()]);
+  expect(server.gateway.handles.size).toBe(1);
 });
 
 test("the native push routes are gone while TOODO_PUSH_GATEWAY is off", async () => {
@@ -423,5 +474,74 @@ test("devices subscribe to push notifications and get a test one", async () => {
     { client: "tab-1", active: true, place: { channel: 1, thread: 1.5 } },
   ]) {
     expect((await server.send("PUT", "/api/push/activity", token, body)).status).toBe(400);
+  }
+});
+
+test("ending a decision over the app or MCP clears its notification, and an app can ask which are over", async () => {
+  const server = await start({ notify: true });
+  const { token } = (await signInDevice(server, { label: "Phone" })).body as { token: string };
+  const app = new AppDevice();
+  const registration = { platform: "fcm", token: "t", publicKey: toBase64Url(app.publicKey), clears: true };
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(200);
+
+  const tool = async (name: string, args: unknown) => {
+    const response = await server.fetch("POST", "/mcp", {
+      token: AGENT,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    });
+    const { result } = (await response.json()) as { result: { isError: boolean; content: [{ text: string }] } };
+    expect(result.isError).toBe(false);
+    return JSON.parse(result.content[0].text);
+  };
+  const rpc = async (command: string, args: unknown) => {
+    const answered = await server.send("POST", `/api/rpc/${command}`, token, args);
+    expect(answered.status).toBe(200);
+    return answered.body;
+  };
+  /** The payloads the phone was sent since the last call. */
+  let seen = 0;
+  const received = async () => {
+    await server.services.pushWorker!.idle();
+    const messages = server.gateway.messages.slice(seen);
+    seen += messages.length;
+    return Promise.all(messages.map((message) => app.open(message)));
+  };
+  const actions = [{ key: "yes", label: "Yes" }];
+  const form = { title: "Release", items: [{ id: "D1", question: "Which build?", options: ["Beta", "Stable"] }] };
+
+  const open = `chat-${(await tool("reply_in_chat", { body: "Still open", actions })).id}`;
+  const chosen = (await tool("reply_in_chat", { body: "Ship?", actions })).id;
+  const submitted = (await tool("reply_in_chat", { body: "Ship?", form })).id;
+  const dismissed = (await tool("reply_in_chat", { body: "Ship?", form })).id;
+  const closed = (await tool("reply_in_chat", { body: "Ship?", actions })).id;
+  const thread = createChatThread(server.services.storage.db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100).id;
+  await tool("update_thread", { id: thread, awaiting: true });
+  const endings: [tag: string, end: () => Promise<unknown>][] = [
+    [`chat-${chosen}`, () => rpc("choose_chat_action", { messageId: chosen, key: "yes", clientId: "c1" })],
+    [
+      `chat-${submitted}`,
+      () => rpc("submit_chat_form", { messageId: submitted, answers: [{ item: "D1", choice: 1, text: null }], clientId: "c2", note: null }),
+    ],
+    [`chat-${dismissed}`, () => rpc("dismiss_chat_form", { messageId: dismissed, clientId: "c3" })],
+    [`chat-${closed}`, () => tool("close_chat_actions", { id: closed })],
+    [`thread-${thread}-awaiting`, () => tool("update_thread", { id: thread, awaiting: false })],
+  ];
+  const tags = endings.map(([tag]) => tag);
+  expect((await received()).map((payload) => (payload as { tag: string }).tag)).toEqual([open, ...tags]);
+
+  const settled = async (asked: unknown, as = token) => server.send("POST", "/api/push/settled", as, asked);
+  expect(await settled({ tags: [open, ...tags] })).toEqual({ status: 200, body: { tags: [] } });
+  for (const [tag, end] of endings) {
+    await end();
+    expect(await received()).toEqual([{ clear: true, tag }]);
+    expect((await settled({ tags: [open, tag, "test", "chat-999"] })).body).toEqual({ tags: [tag] });
+  }
+
+  // Any signed-in browser may ask, with or without a device of its own.
+  expect((await settled({ tags: [open, ...tags] }, WEB)).body.tags.toSorted()).toEqual(tags.toSorted());
+  expect((await settled({ tags: Array.from({ length: 200 }, () => "x".repeat(64)) })).body).toEqual({ tags: [] });
+  for (const body of [[], {}, { tags: "chat-1" }, { tags: [1] }, { tags: ["x".repeat(65)] }, { tags: new Array(201).fill("x") }]) {
+    expect((await settled(body)).status).toBe(400);
   }
 });

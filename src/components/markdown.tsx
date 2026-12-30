@@ -1,6 +1,6 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
-import type { Parent, Root, RootContent } from "mdast";
+import type { List, Paragraph, Parent, Root, RootContent } from "mdast";
 import { Children, memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -175,13 +175,29 @@ const components: Components = {
   h5: ({ children }) => <h6 className={heading}>{children}</h6>,
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
   p: ({ children }) => <p>{breakable(children)}</p>,
-  li: ({ className, children }) => <li className={className}>{breakable(children)}</li>,
+  li: ({ className, value, children }) => (
+    <li className={className} value={value}>
+      {breakable(children)}
+    </li>
+  ),
   a: ({ href, children }) => <Link href={href}>{breakable(children)}</Link>,
   img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-5", className === "contains-task-list" && "list-none pl-0.5")}>{children}</ul>
   ),
-  ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
+  ol: ({ node, start, children }) => {
+    // The numbers hang in the left padding, which holds one digit; `remarkListNumbers` counts the digits.
+    const extra = Number(node?.properties.dataNumberDigits ?? 1) - 1;
+    return (
+      <ol
+        start={start}
+        className="list-decimal pl-5"
+        style={extra > 0 ? { paddingLeft: `calc(var(--spacing) * 5 + ${extra}ch)` } : undefined}
+      >
+        {children}
+      </ol>
+    );
+  },
   input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
   blockquote: ({ children }) => (
     // Its paragraphs take its muted color rather than the color the theme gives every paragraph.
@@ -278,6 +294,144 @@ function remarkPathBackslashes() {
   return (tree: Root, file: { value: unknown }) => keepPathBackslashes(tree, String(file.value));
 }
 
+const writtenNumber = (item: List["children"][number], source: string) =>
+  parseInt(source.slice(item.position?.start.offset), 10);
+
+/**
+ * Cuts a paragraph of a list item before its first line that is not indented past `column`, the column of the list's
+ * marker. Null when it has none, or only inside other markup, such as bold text that spans lines.
+ */
+function cutAtUnindentedLine(paragraph: Paragraph, column: number, lines: string[]): [Paragraph, Paragraph] | null {
+  const { children } = paragraph;
+  const cut = (before: Paragraph["children"], after: Paragraph["children"]): [Paragraph, Paragraph] => [
+    { ...paragraph, children: before },
+    { type: "paragraph", children: after },
+  ];
+  // The `>` of a quote around the list stands before the line's own indentation.
+  const unindented = (line: number) => {
+    const [margin] = /^[\s>]*/.exec(lines[line - 1] ?? "") ?? [""];
+    return margin.replaceAll("\t", "    ").length < column;
+  };
+  let line = paragraph.position?.start.line ?? 0;
+  for (const [index, child] of children.entries()) {
+    if (child.type === "text") {
+      const parts = child.value.split("\n");
+      for (let part = 1; part < parts.length; part++) {
+        if (!unindented(++line)) continue;
+        return cut(
+          [...children.slice(0, index), { type: "text", value: parts.slice(0, part).join("\n") }],
+          [{ type: "text", value: parts.slice(part).join("\n") }, ...children.slice(index + 1)],
+        );
+      }
+    } else if (child.type === "break") {
+      if (unindented(++line)) return cut(children.slice(0, index), children.slice(index + 1));
+    } else if (child.position) {
+      line += child.position.end.line - child.position.start.line;
+    }
+  }
+  return null;
+}
+
+/** The blocks to show for `list`: itself, or its parts with the un-indented lines between them as paragraphs. */
+function splitList(list: List, column: number, source: string, lines: string[]): RootContent[] {
+  const blocks: RootContent[] = [];
+  let items: List["children"] = [];
+  const endPart = () => {
+    if (items.length === 0) return;
+    const start = list.ordered ? writtenNumber(items[0], source) : list.start;
+    blocks.push({ ...list, start, children: items });
+    items = [];
+  };
+  for (const item of list.children) {
+    let kept = item;
+    let after: RootContent[] = [];
+    for (const [index, child] of item.children.entries()) {
+      const parts: RootContent[] =
+        child.type === "paragraph"
+          ? (cutAtUnindentedLine(child, column, lines) ?? [child])
+          : child.type === "list"
+            ? splitList(child, column, source, lines)
+            : [child];
+      if (parts.length === 1) continue;
+      // The first part is of the child's own type; the rest of the item follows the line out of the list.
+      kept = { ...item, children: [...item.children.slice(0, index), parts[0] as typeof child] };
+      after = [...parts.slice(1), ...item.children.slice(index + 1)];
+      break;
+    }
+    items.push(kept);
+    if (after.length === 0) continue;
+    endPart();
+    blocks.push(...after.flatMap((block) => (block.type === "list" ? splitList(block, column, source, lines) : [block])));
+  }
+  endPart();
+  return blocks;
+}
+
+function endListsAtUnindentedLines(parent: Parent, source: string, lines: string[]) {
+  parent.children = parent.children.flatMap((child): RootContent[] => {
+    if (child.type === "list") return splitList(child, child.position?.start.column ?? 1, source, lines);
+    if ("children" in child) endListsAtUnindentedLines(child, source, lines);
+    return [child];
+  }) as Parent["children"];
+}
+
+/**
+ * Ends a list at a line written right after an item without indentation. CommonMark reads such a line as more of the
+ * item's paragraph, which in a chat runs the next question into the last choice of the one before it.
+ */
+function remarkUnindentedLines() {
+  return (tree: Root, file: { value: unknown }) => {
+    const source = String(file.value);
+    endListsAtUnindentedLines(tree, source, source.split(/\r\n|\r|\n/));
+  };
+}
+
+function breakAtNewlines(parent: Parent) {
+  parent.children = parent.children.flatMap((child): RootContent[] => {
+    if (child.type === "text") {
+      return child.value
+        .split(/\r\n|\r|\n/)
+        .flatMap((value, index): RootContent[] => [...(index > 0 ? [{ type: "break" as const }] : []), { type: "text", value }]);
+    }
+    if ("children" in child) breakAtNewlines(child);
+    return [child];
+  }) as Parent["children"];
+}
+
+/**
+ * Starts a new line wherever the text does. CommonMark shows a single newline as a space, which in a chat runs lines
+ * their writer kept apart into one.
+ */
+function remarkLineBreaks() {
+  return breakAtNewlines;
+}
+
+function keepListNumbers(parent: Parent, source: string) {
+  for (const child of parent.children) {
+    if (child.type === "list" && child.ordered) {
+      const written = child.children.map((item) => writtenNumber(item, source));
+      // Repeating one number ("1. 1. 1.") is Markdown's way to ask for automatic numbering.
+      const automatic = written.every((number) => number === written[0]);
+      if (!automatic) {
+        child.children.forEach((item, index) => {
+          item.data = { ...item.data, hProperties: { value: String(written[index]) } };
+        });
+      }
+      const widest = automatic ? (child.start ?? 1) + written.length - 1 : Math.max(...written);
+      child.data = { ...child.data, hProperties: { dataNumberDigits: String(widest).length } };
+    }
+    if ("children" in child) keepListNumbers(child, source);
+  }
+}
+
+/**
+ * Shows the items of an ordered list under the numbers written for them: a list may resume at 2 after a paragraph,
+ * and CommonMark merges un-indented lists that each start at 1 into one that would count straight through.
+ */
+function remarkListNumbers() {
+  return (tree: Root, file: { value: unknown }) => keepListNumbers(tree, String(file.value));
+}
+
 // A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
 // levels stand out as a document's, and its web images show, requested without the app's address
 // as the referrer and, on an https page, over https (see `DocumentImage`). Raw HTML stays text here too.
@@ -300,19 +454,25 @@ const documentComponents: Components = {
 // Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
 // and ranges (10~20), and remark-gfm's default strikes everything between two of them.
 // The plugin lists are constants, so react-markdown keeps its processor between renders. Backslashes go back
-// before task numbers split the text, while its nodes still point into the source.
-const gfmPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkPathBackslashes];
-const gfmTaskNumberPlugins: Options["remarkPlugins"] = [
-  [remarkGfm, { singleTilde: false }],
-  remarkPathBackslashes,
-  remarkTaskNumbers,
-];
+// before un-indented lines, line breaks, and task numbers split the text, while its nodes still point into the source,
+// and lists are numbered once they are split.
+const gfm: NonNullable<Options["remarkPlugins"]> = [[remarkGfm, { singleTilde: false }], remarkPathBackslashes];
+const textPlugins = [...gfm, remarkListNumbers];
+const chatPlugins = [...gfm, remarkUnindentedLines, remarkListNumbers, remarkLineBreaks];
+const plugins = { text: textPlugins, document: textPlugins, chat: chatPlugins };
+const taskNumberPlugins = {
+  text: [...textPlugins, remarkTaskNumbers],
+  document: [...textPlugins, remarkTaskNumbers],
+  chat: [...chatPlugins, remarkTaskNumbers],
+};
 
 /**
- * GitHub-flavored Markdown: a task description, note, or message, or with `variant="document"` a
- * Markdown file read on its own. With `onShowTask`, each task number in its text (`#12`) of a task
- * that exists links to that task. Where the app provides a chat, each chat message's token (`msg:1485`)
- * and this app's own address of a message link to that message (see `ShowMessageInChat`).
+ * GitHub-flavored Markdown: a task description or note, with `variant="document"` a Markdown file read on its own,
+ * or with `variant="chat"` a message, where each line of a paragraph starts a new line and an un-indented line right
+ * after a list item stands outside the list. Elsewhere such lines run on, as text wrapped at a fixed width means them
+ * to. With `onShowTask`, each task number in its text (`#12`) of a task that exists links to that task. Where the app
+ * provides a chat, each chat message's token (`msg:1485`) and this app's own address of a message link to that message
+ * (see `ShowMessageInChat`).
  */
 export default memo(function Markdown({
   source,
@@ -322,7 +482,7 @@ export default memo(function Markdown({
 }: {
   source: string;
   className?: string;
-  variant?: "text" | "document";
+  variant?: "text" | "document" | "chat";
   onShowTask?: (id: TaskId) => void;
 }) {
   const linksMessages = useContext(ShowMessageInChat) !== null;
@@ -333,7 +493,7 @@ export default memo(function Markdown({
   const markdown = (
     <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
       <ReactMarkdown
-        remarkPlugins={linked ? gfmTaskNumberPlugins : gfmPlugins}
+        remarkPlugins={(linked ? taskNumberPlugins : plugins)[variant]}
         components={variant === "document" ? documentComponents : components}
       >
         {source}

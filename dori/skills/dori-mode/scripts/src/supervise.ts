@@ -11,11 +11,11 @@ import { LaunchPromiseTracking } from "./launch-promise.ts";
 import { DecisionTracking } from "./decision-obligations.ts";
 
 export {
-  type EventMeta, type Journal, type JournalEvent, type OutboxItem, type Restart, RETAIN_EVERY_MS,
+  type EventMeta, type Journal, type JournalEvent, type OutboxItem, type Restart,
   SuperviseError, TransientSuperviseError,
 } from "./supervise-journal.ts";
 export {
-  OUTBOX_ATTEMPTS, OUTBOX_RETRY_MS, type SupervisorHooks,
+  type SupervisorHooks,
 } from "./supervise-owner-tracking.ts";
 export {
   LEAD_SKILL,
@@ -43,9 +43,9 @@ export class Supervisor {
     this.eventLog = this.core.eventLog;
     const enqueue = (id: string, line: string): void => { this.enqueue(id, line); };
     this.outbox = new AnnouncementOutbox(this.core, hooks);
-    this.outcomes = new OutcomeTracking(this.core, enqueue);
+    this.outcomes = new OutcomeTracking(this.core);
     this.decisions = new DecisionTracking(this.core, enqueue);
-    this.lead = new LeadLifecycle(this.core, this.outbox, hooks, enqueue, () => { this.outcomes.publish(); this.decisions.publish(); });
+    this.lead = new LeadLifecycle(this.core, this.outbox, hooks, enqueue, () => { this.decisions.publish(); });
     this.delivery = new Delivery(this.core, this.outbox, this.lead, this.outcomes, new LaunchPromiseTracking(this.core, enqueue));
     const { tail, cursor } = this.core.recoverLog();
     this.core.initInbox();
@@ -53,20 +53,11 @@ export class Supervisor {
     if (cursor !== this.core.store.logCursor()) this.core.store.recordDeliveries(tail, cursor, deps.clock.now());
     // Announcements a previous run could not post (or crashed before posting) go out now.
     this.outbox.drainOutbox();
-    this.outcomes.publish();
     this.decisions.publish();
   }
 
-  /** The lead pane in use now: repairLeadPane replaces the configured one when it recreates the pane. */
-  get leadPane(): string { return this.core.deps.config.leadPane; }
-
   /** The lead's current omo session for the chat activity observer. */
   leadSessionId(): Promise<string | undefined> { return this.lead.sessionId(); }
-
-  get leadQuestions() { return this.delivery.leadQuestions; }
-
-  /** The config object the supervisor core reads now (a recreated lead pane replaces it with a copy). */
-  get config(): FlowDeps["config"] { return this.core.deps.config; }
 
   /** Releases the store (tests and shutdown); the supervisor must not be used afterwards. */
   close(): void { this.core.close(); }
@@ -112,8 +103,10 @@ export class Supervisor {
   /** Event `id` is journaled, or was and left a dedupe tombstone: a scheduled run's read-back. */
   journaled(id: string): boolean { return this.core.known(id); }
 
-  /** Consumes `dori reported` receipts and enqueues UNREPORTED for finished lanes the owner was not told about in time. */
-  reportTick(): Promise<void> {
+  /**
+   * Keeps the journal: consumed takes, retention, due announcements, and the lanes' finish records (lane-outcomes.ts).
+   */
+  journalTick(): Promise<void> {
     // Due outbox lines (a retried announcement) go out on this pass too, even while lead delivery is backing off.
     this.core.consumeTakes();
     this.core.retain(this.core.deps.clock.now());
@@ -121,16 +114,22 @@ export class Supervisor {
     this.core.store.sync();
     this.lead.refreshCarried();
     this.outbox.drainOutbox();
-    return this.outcomes.tick(this.core.deps.registry);
+    return this.outcomes.prune(this.core.deps.registry);
   }
 
   /** Consumes `dori resolved` receipts and enqueues UNRESOLVED for decision events the lead left open past resolveTimeoutMin. */
   resolveTick(): void { this.decisions.tick(); }
 
+  /** Notices a lead whose model calls keep failing or that is stuck: restarts it once, or tells the owner why not. */
+  leadCheckTick(): Promise<void> { return this.lead.check(); }
+
   /** Only a recorded resolution counts. An event not yet tracked is not a closed obligation. */
   resolved(id: string): boolean {
     return this.core.journal.pending?.some((item) => item.id === id && item.resolvedAt !== undefined) ?? false;
   }
+
+  /** Tells the owner `text` in the main channel, retried until it is posted (AnnouncementOutbox.announce). */
+  announce(id: string, text: string): void { this.outbox.announce(id, text); }
 
   announcementsSettled(): Promise<void> { return this.outbox.settled(); }
 

@@ -159,6 +159,9 @@ test("recovers a missing pane through its runner with persisted attempt and orig
   expect(control.attempted).toBe(1);
   expect(opsOf(world, "recover", "start", "close").map((e) => e.op)).toEqual(["recover"]);
   expect(await deps.registry.read(lane.key)).toMatchObject({ pane: "new:p1", tab: "new:t1", model: lane.model, brief: lane.brief, cwd: lane.cwd, openedAt: lane.openedAt, recoveryAttempts: 1, lastRecoveryAt: 0 });
+  const recovered = await deps.registry.read(lane.key);
+  expect(recovered?.fileRun).toBeDefined();
+  expect(recovered?.resultBrief).toBeUndefined();
   // A recovery is a lead event only: nothing is posted to the owner's thread for it.
   expect(world.calls.filter((call) => call[0] === "notify")).toEqual([]);
 });
@@ -334,7 +337,7 @@ test("before its runner's hello a lane is held without an error or a spent attem
   const { deps, world, lane } = await fixture();
   // Right after a supervisor restart: the local runner has not said hello yet (the sweep's pane view may still answer).
   let hello = false;
-  const restarted = { ...deps, ops: { ...deps.ops, connected: () => hello } };
+  const restarted = { ...deps, ops: { ...deps.ops, connected: async () => hello } };
   for (let round = 0; round < RECOVERY_LIMIT + 1; round++) expect(await recoverLanes(restarted)).toEqual([]);
   expect(opsOf(world, "recover", "start")).toEqual([]);
   expect((await deps.registry.read(lane.key))?.recoveryAttempts).toBeUndefined();
@@ -357,7 +360,7 @@ test("a held lane resumes its own session once its runner says hello", async () 
   const { deps, world, lane } = await fixture();
   await deps.registry.write({ ...lane, pane: undefined, tab: undefined, machine: "worker-a", runner: "worker-a", cwd: undefined, remoteCwd: "/w/app", session: "ses_1" });
   let hello = false;
-  const restarted = { ...deps, ops: { ...deps.ops, connected: () => hello } };
+  const restarted = { ...deps, ops: { ...deps.ops, connected: async () => hello } };
   expect(await recoverLanes(restarted)).toEqual([]);
   hello = true;
   expect(await recoverLanes(restarted)).toEqual(["LANE_RECOVERED recover-lane new:p1 missing-pane session-resumed", "STARTUP_OK recover-lane new:p1"]);
@@ -373,6 +376,85 @@ test("does not interpret list failure as a missing pane", async () => {
   expect((await deps.registry.read("recover-lane"))?.recoveryAttempts).toBeUndefined();
 });
 
+test.each([
+  ["lane.recover", "RUNNER_CMD_FAILED RUNNER_LANE_PROFILE_UNKNOWN sandboxed"],
+  ["lane.start", "RUNNER_CMD_REJECTED agent-profile"],
+])("a %s refused for a missing agent profile stops the recovery with one notice, whoever sees the refusal first, until it is asked for by key", async (kind, detail) => {
+  for (const hubFirst of [true, false]) {
+    const { deps, world, lane, clock } = await fixture();
+    await deps.registry.write({ ...lane, runner: "local", sandbox: true });
+    const notices = new Map<string, string>();
+    const hub: LaneHubDeps = { stateDir: state.dir, registry: deps.registry, reports: () => undefined, now: clock.now,
+      emit: (id, line) => { notices.set(id, line); }, prepareRecovery: async () => ({ cmdId: "unused", notes: [] }), recover: () => undefined };
+    let answer = async (): Promise<void> => {};
+    let tries = 0;
+    const refuse = async (cmdId: string): Promise<never> => {
+      tries++;
+      answer = () => acceptLaneEvent(hub, "local", { v: 1, runner: "local", gen: 1, epoch: 1, seq: tries, type: "cmd.result", body: { cmdId, cmdSeq: tries, state: "failed", detail } }, tries);
+      if (hubFirst) await answer();
+      throw new LaneOpsError("LANE_OP_FAILED", "local", `${kind} ${detail}`);
+    };
+    const ops: LaneOps = { ...deps.ops,
+      recover: async (_lane, opts) => {
+        if (kind === "lane.recover") return refuse(opts!.cmdId!);
+        throw new LaneOpsError("LANE_OP_FAILED", "local", "RUNNER_LANE_UNKNOWN recover-lane");
+      },
+      start: async (input) => refuse(input.cmdId!),
+    };
+    const enqueue = async (line: string, id: string): Promise<void> => { notices.set(id, line); };
+    for (let sweep = 0; sweep < 5; sweep++) {
+      clock.at += STARTUP_GRACE_MS;
+      expect(await recoverLanes({ ...deps, ops }, undefined, enqueue)).toEqual([]);
+      if (!hubFirst && sweep === 0) await answer();
+    }
+    expect(tries).toBe(1);
+    expect([...notices.values()]).toEqual([expect.stringMatching(/^LANE_RECOVERY_ERROR recover-lane agent-profile-missing: AGENT_PROFILE_MISSING recover-lane: runner local has no agent profile "sandboxed" .*add agents\.sandboxed to runner-config\.json/)]);
+    expect(world.calls.filter((call) => call[0] === "notify")).toEqual([]);
+    clock.at += STARTUP_GRACE_MS;
+    expect((await recoverLanes(deps, lane.key))[0]).toStartWith("LANE_RECOVERED recover-lane");
+    await answer();
+    expect(((await deps.registry.read(lane.key)) as RecoveryLane).recoveryExhausted).toBeUndefined();
+  }
+});
+
+test.each([
+  ["starts", undefined, []],
+  ["is refused", "hc run failed", [expect.stringMatching(/^LANE_RECOVERY_ERROR recover-lane start-failed: .*hc run failed/)]],
+] as const)("a lane its runner does not know is started again: the lead gets no recovery failure when it %s, only the start's own", async (_name, failure, urgent) => {
+  for (const hubFirst of [true, false]) {
+    const { deps, lane, clock } = await fixture();
+    await deps.registry.write({ ...lane, runner: "local" });
+    const notices = new Map<string, string>();
+    const hub: LaneHubDeps = { stateDir: state.dir, registry: deps.registry, reports: () => undefined, now: clock.now,
+      emit: (id, line) => { notices.set(id, line); }, prepareRecovery: async () => ({ cmdId: "unused", notes: [] }), recover: () => undefined };
+    const answers: (() => Promise<void>)[] = [];
+    const refuse = async (cmdId: string, detail: string): Promise<never> => {
+      const seq = answers.length + 1;
+      const answer = () => acceptLaneEvent(hub, "local", { v: 1, runner: "local", gen: 1, epoch: 1, seq, type: "cmd.result", body: { cmdId, cmdSeq: seq, state: "failed", detail } }, seq);
+      answers.push(answer);
+      if (hubFirst) await answer();
+      throw new LaneOpsError("LANE_OP_FAILED", "local", detail);
+    };
+    const ops: LaneOps = { ...deps.ops,
+      recover: async (_lane, opts) => refuse(opts!.cmdId!, "RUNNER_LANE_UNKNOWN recover-lane"),
+      start: async (input) => failure ? refuse(input.cmdId!, failure) : deps.ops.start(input),
+    };
+    const lines = await recoverLanes({ ...deps, ops }, undefined, async (line, id) => { notices.set(id, line); });
+    if (!hubFirst) for (const answer of answers) await answer();
+    expect([...lines, ...notices.values()].filter((line) => eventClass(line) === "lead-urgent" && line !== SKIP)).toEqual([...urgent]);
+    expect(lines.some((line) => line.startsWith("LANE_RECOVERED recover-lane "))).toBe(!failure);
+  }
+});
+
+test("a lane started again whose agent fails its startup is an urgent failure of that start", async () => {
+  const { deps, control } = await fixture();
+  control.startup = { verdict: "error", detail: "agent exited" };
+  const ops: LaneOps = { ...deps.ops, recover: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", "RUNNER_LANE_UNKNOWN recover-lane"); } };
+  const lines = await recoverLanes({ ...deps, ops });
+  expect(lines).toContain("STARTUP_ERROR recover-lane new:p1: agent exited");
+  expect(lines.filter((line) => eventClass(line) === "lead-urgent" && line !== SKIP)).toEqual(["LANE_RECOVERY_ERROR recover-lane start-failed: replacement-unconfirmed"]);
+});
+
 test("failed attempts exhaust the persisted recovery budget", async () => {
   const { deps, control, lane } = await fixture();
   control.fail = true;
@@ -381,7 +463,7 @@ test("failed attempts exhaust the persisted recovery budget", async () => {
   const second = await recoverLanes(deps);
   const third = await recoverLanes(deps);
   expect(first[0]?.startsWith("LANE_RECOVERY_ERROR recover-lane ")).toBe(true);
-  expect(second).toEqual([`LANE_RECOVERY_EXHAUSTED recover-lane old:p1 missing-pane after ${RECOVERY_LIMIT} recovery attempts; lane is not relaunched or nudged again, inspect it or dori close recover-lane`]);
+  expect(second).toEqual([`LANE_RECOVERY_EXHAUSTED recover-lane old:p1 missing-pane after ${RECOVERY_LIMIT} recovery attempts; lane is not relaunched again, inspect it or dori close recover-lane --cancelled --reason TEXT`]);
   expect(third).toEqual([]);
   expect((await deps.registry.read("recover-lane")) as RecoveryLane | null).toMatchObject({ recoveryPending: true, recoveryExhausted: true });
   expect(control.next).toBe(1);
@@ -449,7 +531,7 @@ test("a pause during process inspection prevents recovery admission", async () =
   expect(opsOf(world, "recover", "start", "close")).toEqual([]);
 });
 
-test("a capped wrong-model pane is never fed a freshness nudge", async () => {
+test("a capped wrong-model pane gets nothing from the freshness sweep", async () => {
   const { deps, lane, control, world } = await fixture();
   control.live(true);
   control.argv = ["omo"];
@@ -492,6 +574,39 @@ test("item 7: a recovered lane resumes its registered session instead of restart
   expect(await recoverLanes(deps)).toEqual(["LANE_RECOVERED recover-lane new:p1 missing-pane session-resumed", "STARTUP_OK recover-lane new:p1"]);
   expect(opsOf(world, "recover")[0]?.args).toMatchObject({ opts: { session: "0b1c2d3e-aaaa-bbbb-cccc-123456789abc" } });
   expect(await deps.registry.read(lane.key)).toMatchObject({ session: "0b1c2d3e-aaaa-bbbb-cccc-123456789abc", pane: "new:p1" });
+});
+
+test("a runner lane with only an omo session resumes it", async () => {
+  const { deps, world, lane } = await fixture();
+  await deps.registry.write({ ...lane, omoSession: "ses_omo_1" });
+  expect(await recoverLanes(deps)).toEqual(["LANE_RECOVERED recover-lane new:p1 missing-pane session-resumed", "STARTUP_OK recover-lane new:p1"]);
+  expect(opsOf(world, "recover")[0]?.args).toMatchObject({ opts: { session: "ses_omo_1" } });
+  expect(await deps.registry.read(lane.key)).toMatchObject({ omoSession: "ses_omo_1", pane: "new:p1" });
+});
+
+test("a web-manual lane with an omo session recovers without resuming it", async () => {
+  const { deps, world, lane } = await fixture();
+  await deps.registry.write({ ...lane, webManual: true, omoSession: "ses_omo_1" });
+  await recoverLanes(deps, lane.key);
+  const relaunches = opsOf(world, "recover", "start");
+  expect(relaunches).toHaveLength(1);
+  expect(JSON.stringify(relaunches[0]?.args)).not.toContain("ses_omo_1");
+});
+
+test("a failed omo session resume is recorded and the next attempt starts from the brief", async () => {
+  const { deps, world, lane, control, clock } = await fixture();
+  await deps.registry.write({ ...lane, omoSession: "ses_omo_1" });
+  control.startup = { verdict: "error", detail: "Session crashed" };
+  expect(await recoverLanes(deps)).toEqual(["STARTUP_ERROR recover-lane new:p1: Session crashed", "LANE_RECOVERY_ERROR recover-lane replacement-unconfirmed; session ses_omo_1 not resumed, the next attempt starts from the brief"]);
+  expect(await deps.registry.read(lane.key)).toMatchObject({ recoveryResumeFailed: "ses_omo_1", omoSession: "ses_omo_1" });
+  control.argv = ["omo"];
+  control.startup = { verdict: "ok", detail: "ready" };
+  clock.at = STARTUP_GRACE_MS;
+  await recoverLanes(deps);
+  const relaunches = opsOf(world, "recover", "start");
+  expect(relaunches).toHaveLength(2);
+  expect(relaunches[0]?.args).toMatchObject({ opts: { session: "ses_omo_1" } });
+  expect((relaunches[1]?.args as { session?: string }).session).toBeUndefined();
 });
 
 test("a sandboxed lane replaced on the wrong model is started sandboxed again, resumed session included", async () => {
@@ -791,4 +906,22 @@ test.each([
     // Nothing reads the task to render a brief, and nothing starts or creates one: the record is the brief's source.
     expect(toodo.commands.filter((c) => !c.startsWith("mcp:") || /^mcp:(start|create)_task$/.test(c))).toEqual([]);
   } finally { toodo.stop(); }
+});
+
+test("missing GitHub access holds recovery without spending a relaunch attempt", async () => {
+  const { deps, lane, control } = await fixture();
+  control.live(false);
+  const before = await deps.registry.read(lane.key);
+  const github = { ...deps.github, pull: async () => ({ ok: false, code: 1, error: "gh is not ready: install gh" } as const) };
+  expect((await recoverLanes({ ...deps, github }, lane.key))[0]).toBe("LANE_RECOVERY_HELD recover-lane gh is not ready: install gh");
+  expect(control.next).toBe(0);
+  expect(await deps.registry.read(lane.key)).toEqual(before);
+});
+
+test("a failed call the lane's session already told of is not reported again from its screen", async () => {
+  const { deps, world, lane } = await fixture();
+  await deps.registry.patch(lane.key, { modelStop: { cause: "login", provider: "claude", at: 0 } });
+  stopped(world);
+  world.turn = turn({ cause: "provider-failed" });
+  expect(await recoverLanes(deps)).toEqual([]);
 });

@@ -98,9 +98,10 @@ const setup = () => {
   const onStall = (signal: () => void) => { stallListeners.add(signal); return () => { stallListeners.delete(signal); }; };
   const onTake = (signal: () => void) => { takeListeners.add(signal); return () => { takeListeners.delete(signal); }; };
   const onPark = (signal: () => void) => { parkListeners.add(signal); return () => { parkListeners.delete(signal); }; };
-  // Once the five working tasks, the runners, autopilot and status panel tasks (the hub always opens) and the stall check are parked (the sweeps task is stuck), each takes its next pass.
+  // Once the five working tasks, the runners, autopilot, status panel and lead-activity tasks (the hub always opens) and
+  // the stall check are parked (the sweeps task is stuck), each takes its next pass.
   const next = async () => {
-    await until(onPark, () => pauses.parked() === 9, 10_000, "the five working tasks, the runners, autopilot and status panel tasks and the stall check parked");
+    await until(onPark, () => pauses.parked() === 10, 10_000, "the five working tasks, the runners, autopilot, status panel and lead-activity tasks and the stall check parked");
     pauses.tick();
   };
   const stop = async () => { controller.abort(); stall.release(); await running; };

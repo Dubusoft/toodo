@@ -2,11 +2,10 @@ import {
   Fragment,
   memo,
   type ReactNode,
-  type RefObject,
   Suspense,
+  useCallback,
   useContext,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -14,80 +13,52 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Brain, ChevronRight, LoaderCircle, SquareTerminal, type LucideIcon } from "lucide-react";
 import {
-  Brain,
-  ChevronRight,
-  Circle,
-  CircleCheck,
-  CircleDashed,
-  CircleDot,
-  CircleSlash,
-  CircleX,
-  FileIcon,
-  Folder,
-  ListTodo,
-  LoaderCircle,
-  MessageCircleQuestion,
-  SendHorizontal,
-  SquareTerminal,
-  type LucideIcon,
-} from "lucide-react";
-import {
-  ChatComposerInput,
-  type ChatComposerTrigger,
   ChatMessage,
   ChatMessageBubble,
   ChatMessageList,
   ChatMessageMetadata,
+  ChatSystemMessage,
 } from "@astryxdesign/core/Chat";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { TextArea } from "@astryxdesign/core/TextArea";
-import { TextInput } from "@astryxdesign/core/TextInput";
-import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
-import { Button, IconButton } from "@/components/button";
-import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
+import { Button } from "@/components/button";
 import { earlierPrefetchMargin, LoadFailed, ShowTask, useLoadEarlier } from "@/components/chat/conversation";
-import {
-  decisionOf,
-  DECISION_TEXT_MAX,
-  ownWordsOf,
-  OwnWordsNote,
-  REQUEST_TAG,
-  requestOf,
-  useOwnWords,
-} from "@/components/chat/decision-panel";
+import { decisionOf, ownWordsOf, requestOf } from "@/components/chat/decision-panel";
 import { ConversationMessage } from "@/components/chat/messages";
-import { Collapse, CollapseChevron } from "@/components/collapse";
+import { Composer, type OpenLane } from "@/components/lane-conversation/composer";
+import { isCopyOf, OpenLaneButton, type Sent, SentMessage, useLaneSends } from "@/components/lane-conversation/sends";
+import { FormFilesLane } from "@/components/lane-conversation/lane-files";
+import { LaneTodos } from "@/components/lane-conversation/todos";
+import { NEAR_END_PX, ToolCall, toolHeader, toolStatus } from "@/components/lane-conversation/tool-call";
 import { LaneSessionStatusLine } from "@/components/lane-session-status";
 import { Markdown } from "@/components/task-common";
 import {
   type ChatMessage as ThreadMessage,
   type ChatPlace,
   type ChatThread,
+  type TaskId,
 } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import {
-  isLaneDirPath,
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
-  LANE_SEND_TEXT_MAX,
+  LANE_CONTINUE_POLL_MS,
   type LaneConversation as ConversationWindow,
   type LaneConversationEntry,
   type LaneConversationReply,
-  type LaneDirEntry,
+  type LaneLinks,
 } from "@/lib/lane-conversation";
-import { laneTodos, type LaneTodo, type LaneTodoPhase, type LaneTodoStatus } from "@/lib/lane-todos";
-import { useNarrow } from "@/lib/narrow";
+import { laneTodos, type LaneTodoPhase } from "@/lib/lane-todos";
 import { chatMessages, useChat } from "@/lib/queries";
-import { toneText } from "@/lib/status-styles";
-import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
+import { formatMessageTime } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
-import type { Messages } from "@/locales/en";
-import { reachability, subscribeReachability } from "@/web/connection";
-import { answerLaneQuestion, readLaneConversation, readLaneDir, sendLaneMessage } from "@/web/lane-conversation";
-import { ApiFailure } from "@/web/session";
+import { readLaneConversation } from "@/web/lane-conversation";
+
+export { useLaneSends } from "@/components/lane-conversation/sends";
+export { suggestedEntries } from "@/components/lane-conversation/mention";
 
 function subscribeVisibility(onChange: () => void): () => void {
   document.addEventListener("visibilitychange", onChange);
@@ -96,13 +67,21 @@ function subscribeVisibility(onChange: () => void): () => void {
 
 const pageVisible = () => document.visibilityState === "visible";
 
+/**
+ * The to-do list a window shows: the one its runner read, or, from a runner that sends the outputs, the one in them.
+ */
+const windowTodos = (window: ConversationWindow) => window.todos ?? laneTodos(window.entries);
+
+/**
+ * An entry as the conversation shows it: `session` names the omo session of one the lane said in a stretch before the
+ * one its newest window is of (`LaneConversation` `visit`), and is absent on every entry of that window's stretch.
+ */
+type ShownEntry = LaneConversationEntry & { readonly session?: string };
+
 /** The version the runner gave the last window read, while that read succeeded: the reads stream from it. */
 function streamVersion(state: QueryState<LaneConversationReply, Error>): number | undefined {
   return state.status === "success" && state.data?.ok === true ? state.data.conversation.version : undefined;
 }
-
-/** How near its end, in pixels, the conversation counts as scrolled to its end, as the chat counts it. */
-const NEAR_END_PX = 40;
 
 /**
  * `shown` with the entries of a newer window, `next`, merged in by id: an entry both hold takes its newer version in
@@ -112,16 +91,13 @@ const NEAR_END_PX = 40;
  * before it, goes before the first shown entry of `next`. When `next` shares no entry with `shown`, they are appended.
  * A page of the entries before those shown takes them the same way, as its `next`, so that they follow it.
  */
-function mergeEntries(
-  shown: readonly LaneConversationEntry[],
-  next: readonly LaneConversationEntry[],
-): readonly LaneConversationEntry[] {
+function mergeEntries(shown: readonly ShownEntry[], next: readonly ShownEntry[]): readonly ShownEntry[] {
   const known = new Set(shown.map((entry) => entry.id));
   const newer = new Map(next.map((entry) => [entry.id, entry]));
-  const before = new Map<string, LaneConversationEntry[]>();
-  const after = new Map<string, LaneConversationEntry[]>();
+  const before = new Map<string, ShownEntry[]>();
+  const after = new Map<string, ShownEntry[]>();
   let anchor: string | undefined;
-  let leading: LaneConversationEntry[] = [];
+  let leading: ShownEntry[] = [];
   for (const entry of next) {
     if (known.has(entry.id)) {
       if (anchor === undefined && leading.length > 0) {
@@ -147,13 +123,6 @@ function mergeEntries(
     ...leading,
   ];
 }
-
-/**
- * Whether the task's thread still waits on request `request` (`d17`): its awaiting question, which Dori writes as the
- * request's head and the question (decision-toodo.ts, `toodoWaitLine`), starts with that request's head.
- */
-const awaitsRequest = (thread: ChatThread | undefined, request: string) =>
-  thread?.awaitingQuestion?.startsWith(`[${REQUEST_TAG} ${request}]`) === true;
 
 /** A decision or request card of the task's thread and the owner's answers to it, oldest first. */
 type Interaction = { readonly card: ThreadMessage; readonly answers: readonly ThreadMessage[] };
@@ -187,7 +156,7 @@ function interactions(messages: readonly ThreadMessage[]): Interaction[] {
  * together right under the card whenever they came, so that a question and its answer read as a pair.
  */
 type Item =
-  | { readonly kind: "entry"; readonly entry: LaneConversationEntry; readonly index: number }
+  | { readonly kind: "entry"; readonly entry: ShownEntry; readonly index: number }
   | { readonly kind: "message"; readonly interaction: Interaction };
 
 /**
@@ -197,7 +166,7 @@ type Item =
  * before an entry are the ones not listed yet that are older than it. A card no entry's time is later than comes
  * after the entries, as every card does while no entry has a time, from a runner that sends none.
  */
-function interleave(entries: readonly LaneConversationEntry[], interactions: readonly Interaction[]): Item[] {
+function interleave(entries: readonly ShownEntry[], interactions: readonly Interaction[]): Item[] {
   const items: Item[] = [];
   let next = 0;
   let time: number | undefined;
@@ -213,192 +182,12 @@ function interleave(entries: readonly LaneConversationEntry[], interactions: rea
   return items;
 }
 
-type ToolEntry = Extract<LaneConversationEntry, { kind: "tool" }>;
-
-/**
- * What became of a tool call: its result came (`done`), or came as an error (`failed`); or it has none, and the session
- * still works on it (`running`) or has left it (`no-result`, as when the session was interrupted).
- */
-type ToolStatus = "running" | "done" | "failed" | "no-result";
-
-/**
- * The status of tool call `entry`. `awaited` says whether the session still works on a call without a result: it works,
- * and no message came after the call (calls after it may run beside it).
- */
-function toolStatus(entry: ToolEntry, awaited: boolean): ToolStatus {
-  if (entry.failed === true) return "failed";
-  if (entry.output !== null) return "done";
-  return awaited ? "running" : "no-result";
-}
-
-/**
- * The icon of each status and the colour it and the status's name take. Each icon has its own shape, so the statuses
- * differ without their colour too. A call that ended well stays quiet, as most do, so that a failed one stands out.
- */
-const toolLooks: Record<ToolStatus, { readonly icon: LucideIcon; readonly tone: string }> = {
-  running: { icon: LoaderCircle, tone: toneText.info },
-  done: { icon: CircleCheck, tone: toneText.neutral },
-  failed: { icon: CircleX, tone: "text-destructive" },
-  "no-result": { icon: CircleDashed, tone: toneText.neutral },
-};
-
-// The row of a tool call on the message column, which heads the call's output. As in the terminal, a call is one
-// compact line of muted small text with no box or rule of its own, so that the agent's words read as the conversation
-// and its calls as the quiet work between them. The row reaches past the column's edges by its own padding, so that
-// its icon lines up with the start of the agent's text while a tint on the row runs wider.
-const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground";
-
-/**
- * One tool call of the lane's agent as one compact row, as the terminal lists the calls: its status's icon, the
- * tool's name, the call's one line (`title`) when the runner sent one, and the status's name, with the call's output
- * folded under the row in monospace, marked when it was cut. As in the terminal, a title is the row's main text, cut
- * to one line, and the name a monospace label before it; the two share the room the row leaves them, so that a long
- * name leaves a long title at least half of it, on a phone too. Without a title, the name is the main text. A call
- * that is done says so only to a screen reader, as most are; the others say how they ended at the row's end, and a
- * failed one's row and output take the destructive tint, so that it shows at a glance. Until its result comes, a call
- * shows what it wrote so far (`progress`) in place of its output. A call without output, or with empty output, is the
- * row alone, as is a running one that wrote nothing yet. A running call shows open, and folds by itself once the call
- * ends; a call the owner opened or closed stays as they left it. While the call runs, its output shows in a box of
- * fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes; scrolled
- * up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an opened
- * call's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one and
- * marks it cut. It is memoized like `Entry`, and the conversation decides its status.
- */
-const ToolCall = memo(function ToolCall({
-  name,
-  title,
-  output,
-  progress,
-  truncated,
-  status,
-}: {
-  name: string;
-  title: string | undefined;
-  output: string | null;
-  progress: string | undefined;
-  truncated: boolean;
-  status: ToolStatus;
-}) {
-  const t = useMessages().details.lane.conversation;
-  // The owner's choice once they opened (`true`) or closed the call; until then it is open while the call runs.
-  const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const running = status === "running";
-  const open = userOpen ?? running;
-  const { icon: Icon, tone } = toolLooks[status];
-  const statusName = {
-    running: t.toolRunning,
-    done: t.toolDone,
-    failed: t.toolFailed,
-    "no-result": t.toolNoResult,
-  }[status];
-  const body = output ?? progress;
-  const foldable = body !== undefined && body !== "";
-  // The box of a running call's output follows its newest line while the owner keeps it scrolled to its end.
-  const box = useRef<HTMLPreElement>(null);
-  const following = useRef(true);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (element !== null && running && following.current) element.scrollTop = element.scrollHeight;
-  }, [body, running, open]);
-  const label = (
-    <span title={name} className="min-w-0 truncate font-mono">
-      {name}
-    </span>
-  );
-  // A flex row draws no space between its parts; the spaces keep the words apart where the header is read as one text,
-  // as a screen reader reads it: the tool's name, its title, then its status.
-  const header = (
-    <>
-      <Icon aria-hidden className={cn("size-3.5 shrink-0", tone, status === "running" && "motion-safe:animate-spin")} />
-      <span className="sr-only">{t.tool} </span>
-      {title ? (
-        // Columns of `minmax(0, max-content)` share the room: each part gets all it needs while the other leaves it
-        // enough, and else an equal share.
-        <span className="grid min-w-0 grid-cols-[minmax(0,max-content)_minmax(0,max-content)] items-center gap-1.5">
-          {label}{" "}
-          <span title={title} className="min-w-0 truncate">
-            {title}
-          </span>
-        </span>
-      ) : (
-        label
-      )}
-      {foldable && (
-        <ChevronRight aria-hidden className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
-      )}
-      {output === "" && (
-        <>
-          {" "}
-          <span className="shrink-0 text-muted-foreground">{t.emptyOutput}</span>
-        </>
-      )}
-      {" "}
-      {/* A call that is done stays quiet, as most do: only a screen reader says so. */}
-      <span className={status === "done" ? "sr-only" : cn("ms-auto shrink-0", tone)}>{statusName}</span>
-    </>
-  );
-  // A failed call's row and output take the destructive tint, so that it stands out among the quiet calls.
-  const failed = status === "failed";
-  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text.
-  return (
-    <ChatMessage sender="assistant">
-      <ChatMessageBubble variant="ghost" width="100%">
-        {foldable ? (
-          <details
-            open={open}
-            // The browser opens a folded call itself to show a match of find in page: the owner opened it.
-            onToggle={(event) => {
-              if (event.currentTarget.open !== open) setUserOpen(event.currentTarget.open);
-            }}
-            className="group min-w-0"
-          >
-            <summary
-              className={cn(
-                toolHeader,
-                "cursor-pointer list-none max-md:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
-                failed ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
-              )}
-              // A click opens or closes the call through `open` rather than by itself, so that the two never disagree.
-              onClick={(event) => {
-                event.preventDefault();
-                // Opened again, a running call's box shows its newest line, wherever it was left.
-                if (!open) following.current = true;
-                setUserOpen(!open);
-              }}
-            >
-              {header}
-            </summary>
-            <pre
-              ref={box}
-              onScroll={(event) => {
-                const element = event.currentTarget;
-                following.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
-              }}
-              className={cn(
-                // The box starts under the tool's name, past the icon.
-                "ms-5 mt-0.5 rounded-md px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere",
-                failed ? "bg-destructive/10" : "bg-muted",
-                // A running call's output scrolls in its own box rather than growing the conversation.
-                running && "max-h-48 overflow-y-auto",
-              )}
-            >
-              {body}
-            </pre>
-            {truncated && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.outputTruncated}</p>}
-          </details>
-        ) : (
-          <p className={cn(toolHeader, failed && "bg-destructive/10")}>{header}</p>
-        )}
-      </ChatMessageBubble>
-    </ChatMessage>
-  );
-});
-
 /**
  * One message of the conversation: the owner's, in a bubble, or its agent's text, across the column without one. The
- * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, or tagged with `<hc>` from
- * another agent's terminal, folds into a muted system line instead of an owner's bubble. It is memoized, so a read that
- * left the message as it was neither renders it nor parses its Markdown again.
+ * session calls the supervisor a user too, so what it types, marked `[LEAD]`, `[dori]`, or `[system]` (the
+ * supervisor's own notices), tagged with `<hc>` from another agent's terminal, or the session's question-tool answer
+ * frame carrying Dori's relay of the owner's answer, folds into a muted system line instead of an owner's bubble. It
+ * is memoized, so a read that left the message as it was neither renders it nor parses its Markdown again.
  */
 const Entry = memo(function Entry({
   entry,
@@ -433,16 +222,21 @@ const Entry = memo(function Entry({
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%" metadata={cut}>
         <Suspense fallback={plain}>
-          <Markdown source={entry.text} className="text-inherit" />
+          <Markdown source={entry.text} variant="chat" className="text-inherit" />
         </Suspense>
       </ChatMessageBubble>
     </ChatMessage>
   );
 });
 
-/** Whether a user entry came from Dori or another agent: `[LEAD]`, `[dori]`, or an hc tag such as `<hc from="t3">`. */
+/**
+ * Whether a user entry came from Dori or another agent: `[LEAD]`, `[dori]`, `[system]` (the supervisor's own
+ * notices), an hc tag such as `<hc from="t3">`, or the session's question-tool answer frame carrying Dori's relay of
+ * the owner's answer.
+ */
 function isSupervisorInput(text: string): boolean {
-  return text.startsWith("[LEAD]") || text.startsWith("[dori]") || /^\s*<hc(?:\s[^>]*)?>/.test(text);
+  return text.startsWith("[LEAD]") || text.startsWith("[dori]") || text.startsWith("[system]") ||
+    text.startsWith("[Answer to question ") || /^\s*<hc(?:\s[^>]*)?>/.test(text);
 }
 
 /** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
@@ -453,7 +247,7 @@ function LiveMessage({ text }: { text: string }) {
       <ChatMessageBubble variant="ghost" width="100%">
         <div aria-live="polite" aria-busy>
           <Suspense fallback={plain}>
-            <Markdown source={text} className="text-inherit" />
+            <Markdown source={text} variant="chat" className="text-inherit" />
           </Suspense>
         </div>
       </ChatMessageBubble>
@@ -512,25 +306,151 @@ export function thinkingDuration(ms: number): string {
   return `${Math.floor(ms / 86_400_000)}d ${Math.floor((ms % 86_400_000) / 3_600_000)}h`;
 }
 
+// The box of what the lane's agent thought, which starts under the line's words, past its icon, as a tool call's output
+// does, in the line's small, muted print, headings and lists too: the Markdown sizes all its text by the body size and
+// leading, which the box sets to those of `text-xs`, and its paragraphs, headings and bold text take the box's muted
+// colour rather than their own.
+const thoughtBox = cn(
+  "ms-5 mt-0.5 rounded-md bg-muted px-2 py-1.5 text-xs text-muted-foreground",
+  "[--text-body-size:var(--text-xs)] [--text-body-leading:var(--text-xs--line-height)]",
+  "[&_:is(p,h4,h5,h6,strong)]:text-inherit",
+);
+
 /**
- * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
- * message, as it holds nothing of what the agent thought, which the runner never sends.
+ * A line that says how long the lane's agent thought or thinks (`children`, after `icon`, laid out as `MutedLine` lays
+ * them out), and what it thought, `text`, as far as the runner sent that: folded under the line, which unfolds and
+ * folds it as a tool call's row does its output (`ToolCall`), as `open` says and `onOpenChange` asks. Unfolded, the
+ * text shows as Markdown (`thoughtBox`), marked when the runner cut it (`truncated`), and grows in the conversation's
+ * own scroll rather than in a scroll of its own; it is no live region of its own as it grows, and `role` holds only
+ * the line's words, so that a timer counts the time alone. Without a text, as from a model that gives none, it is the
+ * muted line alone, with nothing to unfold.
  */
-function Thought({ ms }: { ms: number }) {
+function ThoughtLine({
+  icon: Icon,
+  iconClassName,
+  role,
+  text,
+  truncated = false,
+  open,
+  onOpenChange,
+  children,
+}: {
+  icon: LucideIcon;
+  iconClassName?: string;
+  role?: "timer";
+  text: string | undefined;
+  truncated?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
   const t = useMessages().details.lane.conversation;
+  if (text === undefined || text === "") {
+    return (
+      <MutedLine icon={Icon} iconClassName={iconClassName} role={role}>
+        {children}
+      </MutedLine>
+    );
+  }
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>;
+  // A ghost bubble the message column wide lines its icon up with those of the calls, as `MutedLine` does.
   return (
-    <MutedLine icon={Brain}>
-      {t.thought(thinkingDuration(ms))}
-    </MutedLine>
+    <ChatMessage sender="assistant">
+      <ChatMessageBubble variant="ghost" width="100%">
+        <details
+          open={open}
+          // The browser unfolds a folded thought itself to show a match of find in page: the owner unfolded it.
+          onToggle={(event) => {
+            if (event.currentTarget.open !== open) onOpenChange(event.currentTarget.open);
+          }}
+          className="group min-w-0"
+        >
+          <summary
+            className={cn(
+              toolHeader,
+              "cursor-pointer list-none hover:bg-muted max-md:min-h-11 [&::-webkit-details-marker]:hidden",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            )}
+            // A click unfolds or folds it through `open` rather than by itself, so that the two never disagree.
+            onClick={(event) => {
+              event.preventDefault();
+              onOpenChange(!open);
+            }}
+          >
+            <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
+            <span role={role}>{children}</span>
+            <ChevronRight
+              aria-hidden
+              className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+            />
+          </summary>
+          <div className={thoughtBox}>
+            <Suspense fallback={plain}>
+              <Markdown source={text} variant="chat" />
+            </Suspense>
+          </div>
+          {truncated && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.truncated}</p>}
+        </details>
+      </ChatMessageBubble>
+    </ChatMessage>
   );
 }
+
+/**
+ * How long the lane's agent thought before a message of its, `ms`, as the terminal says it, as a muted line rather
+ * than a message, with what it thought, `text`, folded under it (`ThoughtLine`): entry `id`'s thought, or with `id`
+ * null the live one, which the agent thought before the message it writes now. The conversation keeps which thoughts
+ * are unfolded (`onOpenChange`). It is memoized like `Entry`, so that a read that left the thought as it was neither
+ * renders it nor parses its Markdown again.
+ */
+const Thought = memo(function Thought({
+  id,
+  ms,
+  text,
+  truncated,
+  open,
+  onOpenChange,
+}: {
+  id: string | null;
+  ms: number;
+  text: string | undefined;
+  truncated?: boolean;
+  open: boolean;
+  onOpenChange: (id: string | null, open: boolean) => void;
+}) {
+  const t = useMessages().details.lane.conversation;
+  return (
+    <ThoughtLine
+      icon={Brain}
+      text={text}
+      truncated={truncated}
+      open={open}
+      onOpenChange={(next) => onOpenChange(id, next)}
+    >
+      {t.thought(thinkingDuration(ms))}
+    </ThoughtLine>
+  );
+});
 
 /**
  * The line that says the lane's agent thinks now, in the working line's place, and how long it has thought so far:
  * `ms`, as long as it had thought when the read that said so answered at `since` (milliseconds since the epoch),
  * counted on here each second. A timer rather than a status, so that a screen reader does not read it out each second.
+ * What it has thought so far, `text`, unfolds under it (`ThoughtLine`), and grows there as the reads bring more.
  */
-function ThinkingLine({ ms, since }: { ms: number; since: number }) {
+function ThinkingLine({
+  ms,
+  since,
+  text,
+  open,
+  onOpenChange,
+}: {
+  ms: number;
+  since: number;
+  text: string | undefined;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const t = useMessages().details.lane.conversation;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -538,875 +458,18 @@ function ThinkingLine({ ms, since }: { ms: number; since: number }) {
     return () => clearInterval(tick);
   }, []);
   return (
-    <MutedLine icon={Brain} iconClassName="motion-safe:animate-pulse" role="timer">
-      {t.thinking(thinkingDuration(ms + Math.max(0, now - since)))}
-    </MutedLine>
-  );
-}
-
-/**
- * How each to-do status shows: its icon, the icon's colour, and the to-do's text. Each icon has its own shape, so the
- * statuses differ without their colour too, as the tool calls' do. The to-do under way stands out, and those done or
- * dropped step back, struck through. It takes a still mark rather than a spinner: a to-do stays under way while the
- * session idles or waits on the owner.
- */
-const todoLooks: Record<LaneTodoStatus, { readonly icon: LucideIcon; readonly tone: string; readonly text: string }> = {
-  completed: { icon: CircleCheck, tone: toneText.neutral, text: "text-muted-foreground line-through" },
-  in_progress: { icon: CircleDot, tone: toneText.info, text: "font-medium" },
-  pending: { icon: Circle, tone: toneText.neutral, text: "" },
-  dropped: { icon: CircleSlash, tone: toneText.neutral, text: "text-muted-foreground line-through" },
-};
-
-/** A to-do's status before its text: the status's icon, and its name, which only a screen reader reads. */
-function TodoMark({ status, className }: { status: LaneTodoStatus; className?: string }) {
-  const t = useMessages().details.lane.conversation;
-  const { icon: Icon, tone } = todoLooks[status];
-  const name = {
-    completed: t.todoCompleted,
-    in_progress: t.todoInProgress,
-    pending: t.todoPending,
-    dropped: t.todoDropped,
-  }[status];
-  return (
-    <>
-      <Icon aria-hidden className={cn("size-3.5 shrink-0", tone, className)} />
-      <span className="sr-only">{name} </span>
-    </>
-  );
-}
-
-/**
- * Fits `box`, the scrolling box of the pinned to-do list (`TodoList`), to whole rows, so that none shows cut at its top
- * or bottom edge. Each phase's name and each to-do is a row, and a phase's name stays with its first to-do: the box
- * neither starts on that to-do without the name above it nor ends on the name without it. A list that fits under the
- * box's cap, its `max-height`, shows whole. A longer one starts at the row above `current`, the to-do under way (else
- * the next one), so that a row of context shows above it, or at `current` itself when the cap leaves no room for both;
- * with no such to-do, at the row now at its top. The box then takes the height of the whole rows from there that fit
- * under the cap, and at the list's end the rows above them fill what is left. The rows are measured against the box,
- * which positions them (`relative`) and has no vertical padding, so that its edges fall on theirs.
- */
-function placeTodos(box: HTMLElement, current: HTMLElement | null) {
-  // Read first: letting go of the box's height may clamp its scroll.
-  const scrolled = box.scrollTop;
-  box.style.height = "";
-  const cap = box.clientHeight;
-  if (box.scrollHeight <= cap) return;
-  const rows = [...box.querySelectorAll<HTMLElement>("p, li")];
-  const top = (row: number) => rows[row].offsetTop;
-  const bottom = (row: number) => rows[row].offsetTop + rows[row].offsetHeight;
-  // The row a box showing `row` at its top starts on: the name above it, when it is its phase's first to-do.
-  const start = (row: number) => (row > 0 && rows[row - 1].tagName === "P" ? row - 1 : row);
-  const at = current === null ? -1 : rows.indexOf(current);
-  let first = 0;
-  if (at === -1) {
-    while (first + 1 < rows.length && top(first + 1) <= scrolled) first += 1;
-    first = start(first);
-  } else {
-    first = at > 0 ? start(at - 1) : 0;
-    if (bottom(at) - top(first) > cap) first = start(at);
-  }
-  let last = first;
-  while (last + 1 < rows.length && bottom(last + 1) - top(first) <= cap) last += 1;
-  if (last === rows.length - 1) {
-    while (first > 0 && bottom(last) - top(start(first - 1)) <= cap) first = start(first - 1);
-  } else if (last > first && rows[last].tagName === "P") {
-    last -= 1;
-  }
-  box.style.height = `${bottom(last) - top(first)}px`;
-  box.scrollTop = top(first);
-}
-
-/**
- * The rows of the pinned to-do list (`LaneTodos`): each to-do of `phases` with its status, under its phase's name when
- * there is more than one phase. They show whole while they fit under a cap: 12rem, 15rem from `md` up, where the list
- * always shows and the conversation has more room, and 10rem in a window too short to spare more (`short`, such as a
- * phone held sideways, which is `md` wide). A longer list scrolls in a box of its own whose edges fall between rows
- * (`placeTodos`): as the list shows, and whenever `current`, the to-do under way (else the next one), changes, the box
- * scrolls to the row above that to-do and takes the height of the whole rows from there. It is placed so again when
- * to-dos or phases come or go, and when the window resizes, which can rewrap the rows or change the cap: the height it
- * took before would then cut rows. A list scrolled by hand stays where it was put until it is placed again, its scroll
- * snapping to the top of a row (to a phase's name rather than to its first to-do). As it shows, it is placed in a
- * layout effect of its own, which runs before that of the `Collapse` it unfolds in, so that the slide ends at the
- * height the list keeps.
- */
-function TodoList({ phases, current }: { phases: readonly LaneTodoPhase[]; current: LaneTodo | undefined }) {
-  const box = useRef<HTMLDivElement>(null);
-  const currentRow = useRef<HTMLLIElement>(null);
-  const todos = phases.flatMap((phase) => phase.tasks);
-  const place = current === undefined ? -1 : todos.indexOf(current);
-  useLayoutEffect(() => {
-    // Only as the list shows, when that to-do changes, and when to-dos or phases come or go, rather than on every read,
-    // which parses the list again, so that a list scrolled by hand stays where it was put; in the list's own scroll,
-    // which leaves the page where it is.
-    if (box.current !== null) placeTodos(box.current, currentRow.current);
-  }, [place, current?.content, todos.length, phases.length]);
-  useEffect(() => {
-    // A resize can rewrap the rows or change the cap, so the height the box took may cut rows; placing it again also
-    // takes back a scroll by hand.
-    const resized = () => {
-      if (box.current !== null) placeTodos(box.current, currentRow.current);
-    };
-    window.addEventListener("resize", resized);
-    return () => window.removeEventListener("resize", resized);
-  }, []);
-  const named = phases.length > 1;
-  return (
-    <div
-      ref={box}
-      className="relative max-h-48 snap-y snap-mandatory space-y-1.5 overflow-y-auto px-3 text-xs short:max-h-40 md:max-h-60"
+    <ThoughtLine
+      icon={Brain}
+      iconClassName="motion-safe:animate-pulse"
+      role="timer"
+      text={text}
+      open={open}
+      onOpenChange={onOpenChange}
     >
-      {phases.map((phase, number) => (
-        <div key={number}>
-          {named && (
-            <p className="snap-start pb-0.5 text-xs font-medium break-words-keep text-muted-foreground">{breakAtHyphens(phase.name)}</p>
-          )}
-          <ul className="flex flex-col gap-1">
-            {phase.tasks.map((todo, index) => (
-              <li
-                key={index}
-                ref={todo === current ? currentRow : undefined}
-                // A phase's first to-do snaps with its name, above it.
-                className={cn("flex min-w-0 items-start gap-1.5", (!named || index > 0) && "snap-start")}
-              >
-                <TodoMark status={todo.status} className="mt-px" />
-                <span className={cn("min-w-0 break-words-keep", todoLooks[todo.status].text)}>
-                  {breakAtHyphens(todo.content)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </div>
+      {t.thinking(thinkingDuration(ms + Math.max(0, now - since)))}
+    </ThoughtLine>
   );
 }
-
-/**
- * The lane's to-do list, as its agent's omo `todo` tool last showed it among `entries` (`laneTodos`), pinned between
- * the conversation and its composer so that it shows however far the conversation scrolls, as the terminal pins its
- * todo panel. Its header counts the to-dos done, the dropped ones with them as omo counts them. Under it each to-do
- * shows with its status, under its phase's name when the list has more than one phase (`TodoList`): a list that fits
- * under its cap shows whole, and a longer one scrolls in a box of its own rather than taking the conversation's room,
- * showing only whole rows, from the row above the to-do under way (else the next one) as that to-do comes. On a phone
- * the header folds and unfolds the list, folded at first, and names that to-do while it is folded; from `md` up the
- * list always shows, without a toggle. Nothing shows while the list holds no to-do.
- */
-function LaneTodos({ entries }: { entries: readonly LaneConversationEntry[] }) {
-  const t = useMessages().details.lane.conversation;
-  const phases = useMemo(() => (laneTodos(entries) ?? []).filter((phase) => phase.tasks.length > 0), [entries]);
-  const narrow = useNarrow();
-  const [expanded, setExpanded] = useState(false);
-  const listId = useId();
-  const todos = phases.flatMap((phase) => phase.tasks);
-  const current =
-    todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending");
-  const folded = narrow && !expanded;
-  if (todos.length === 0) return null;
-  const done = todos.filter((todo) => todo.status === "completed" || todo.status === "dropped").length;
-  const header = "flex w-full min-w-0 items-center gap-1.5 px-3 py-1.5 text-xs";
-  // The spaces keep the words apart where the header is read as one text, as the tool calls' headers do.
-  const summary = (
-    <>
-      <ListTodo aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="shrink-0 font-medium">{t.todos}</span>{" "}
-      <span className="shrink-0 text-muted-foreground tabular-nums">{t.todosCount(done, todos.length)}</span>
-      {folded && current !== undefined && (
-        <>
-          {" "}
-          <span className="flex min-w-0 items-center gap-1.5">
-            <TodoMark status={current.status} />
-            <span className="min-w-0 truncate">{current.content}</span>
-          </span>
-        </>
-      )}
-    </>
-  );
-  return (
-    <div role="region" aria-label={t.todosLabel} className="shrink-0 border-t bg-muted/40">
-      {narrow ? (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={listId}
-          title={expanded ? t.todoHide : t.todoShow}
-          className={cn(
-            header,
-            "min-h-11 text-start hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-          )}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {summary}
-          <CollapseChevron open={expanded} className="ms-auto size-3.5 text-muted-foreground" />
-        </button>
-      ) : (
-        <div className={header}>{summary}</div>
-      )}
-      <div id={listId}>
-        {/* The space under the rows is the fold's rather than their box's, so that it shows however they scroll. */}
-        <Collapse open={!folded} className="pb-2">
-          <TodoList phases={phases} current={current} />
-        </Collapse>
-      </div>
-    </div>
-  );
-}
-
-/** A text the owner sent the lane, shown as theirs until the lane's copy of it shows. */
-type Sent = {
-  readonly key: number;
-  readonly text: string;
-  /** The ids of the entries that showed as it was sent: the lane's copy of it is none of them, wherever it shows. */
-  readonly seen: ReadonlySet<string>;
-  /**
-   * How far it got: on its way to the lane (`sending`), taken by the lane (`delivered`, or `unconfirmed` when the lane
-   * did not confirm that it took it), or refused or failed, with why (`Refusal`).
-   */
-  readonly delivery: "sending" | "delivered" | "unconfirmed" | Refusal;
-};
-
-/** How much of a sent text's start finds where a copy of it that was cut short starts. */
-const COPY_START = 80;
-
-/**
- * Whether `entry` is the lane's copy of `text`, a text the owner sent it: a message the lane received that holds the
- * text under the line Dori puts above it, or, cut short (`truncated`), holds the text from its start up to the cut.
- */
-function isCopyOf(entry: LaneConversationEntry, text: string): boolean {
-  if (entry.kind !== "user") return false;
-  if (entry.text.includes(text)) return true;
-  const start = entry.truncated === true ? entry.text.indexOf(text.slice(0, COPY_START)) : -1;
-  return start !== -1 && text.startsWith(entry.text.slice(start));
-}
-
-/** The texts the owner sent a lane from its conversation, and what sends and delivers them (`useLaneSends`). */
-export type LaneSends = {
-  readonly sent: readonly Sent[];
-  /** Shows `text` as sent at once and delivers it; `seen` are the ids of the entries shown as it was sent. */
-  readonly send: (text: string, seen: Iterable<string>) => void;
-  /** Delivers sent text `key` again, one that did not go. */
-  readonly retry: (key: number) => void;
-  /** Counts the entries `ids` as seen by every sent text: entries none of them can be a copy of. */
-  readonly see: (ids: readonly string[]) => void;
-  /** Drops the sent texts the lane's copies replaced, each key with its copy's id, counting the copies as seen. */
-  readonly replace: (copies: ReadonlyMap<number, string>) => void;
-};
-
-/**
- * The texts the owner sent lane `laneKey` from its conversation whose copy has not replaced them yet, kept by whoever
- * keeps the conversation's draft so that they outlive a look at the lane's terminal, where the conversation is not
- * mounted. A text sent shows at once, before the lane takes it, and goes to the lane one at a time, in the order sent
- * or retried, so that the lane takes them in that order; its bubble then says what became of it, and once the lane took
- * it, the lane's copy is read at once.
- */
-export function useLaneSends(laneKey: string): LaneSends {
-  const m = useMessages();
-  const queryClient = useQueryClient();
-  const [sent, setSent] = useState<{ laneKey: string; texts: readonly Sent[] }>({ laneKey, texts: [] });
-  // What was sent to another lane stays with it.
-  if (sent.laneKey !== laneKey) setSent({ laneKey, texts: [] });
-  const texts = sent.laneKey === laneKey ? sent.texts : [];
-  const update = (change: (texts: readonly Sent[]) => readonly Sent[]) =>
-    setSent((current) => (current.laneKey === laneKey ? { laneKey, texts: change(current.texts) } : current));
-  const keys = useRef(0);
-  const deliveries = useRef<Promise<void>>(Promise.resolve());
-  const deliver = (key: number, text: string) => {
-    deliveries.current = deliveries.current.then(async () => {
-      let delivery: Sent["delivery"];
-      try {
-        const reply = await sendLaneMessage(laneKey, text);
-        delivery = reply.ok
-          ? reply.delivery
-          : reply.code === "asking" || reply.code === "takeover"
-            ? { code: reply.code }
-            : { code: "failed", reason: reply.error };
-      } catch (error) {
-        delivery = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
-      }
-      update((current) => current.map((message) => (message.key === key ? { ...message, delivery } : message)));
-      if (typeof delivery !== "object") {
-        void queryClient.refetchQueries({ queryKey: ["lane-conversation", laneKey], exact: true, type: "active" });
-      }
-    });
-  };
-  return {
-    sent: texts,
-    send: (text, seen) => {
-      const key = ++keys.current;
-      update((current) => [...current, { key, text, delivery: "sending", seen: new Set(seen) }]);
-      deliver(key, text);
-    },
-    retry: (key) => {
-      const message = texts.find((candidate) => candidate.key === key);
-      if (message === undefined) return;
-      update((current) => current.map((other) => (other.key === key ? { ...other, delivery: "sending" } : other)));
-      deliver(key, message.text);
-    },
-    see: (ids) => update((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) }))),
-    replace: (copies) =>
-      update((current) =>
-        current
-          .filter((message) => !copies.has(message.key))
-          .map((message) => ({ ...message, seen: new Set([...message.seen, ...copies.values()]) })),
-      ),
-  };
-}
-
-/**
- * A text the owner sent, in the same muted bubble as the lane's copy of it that replaces it, so that it does not change
- * colour then. It shows as soon as it is sent and says it is sending until the copy comes, and that it is not confirmed
- * when the lane did not confirm that it took it. One the lane refused or that did not reach it says why, with a retry
- * that sends it again (`onRetry`).
- */
-function SentMessage({ text, delivery, onRetry }: { text: string; delivery: Sent["delivery"]; onRetry: () => void }) {
-  const m = useMessages();
-  const t = m.details.lane.conversation;
-  const refusal = typeof delivery === "object" ? delivery : null;
-  return (
-    <ChatMessage sender="user">
-      <ChatMessageBubble
-        className="bg-muted"
-        metadata={
-          <ChatMessageMetadata
-            status={refusal === null ? undefined : "error"}
-            footer={
-              refusal === null ? (
-                delivery === "unconfirmed" ? t.notConfirmed : t.sending
-              ) : (
-                <span role="alert" className="flex flex-wrap items-center gap-1">
-                  <span className="break-words-keep text-destructive">
-                    {breakAtHyphens(
-                      refusal.code === "failed"
-                        ? t.sendFailed(refusal.reason)
-                        : refusal.code === "takeover"
-                          ? t.sendTakeover
-                          : t.sendAsking,
-                    )}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label={m.common.retry}
-                    className="pointer-coarse:min-h-11"
-                    changesData
-                    onClick={onRetry}
-                  />
-                </span>
-              )
-            }
-          />
-        }
-      >
-        <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>
-      </ChatMessageBubble>
-    </ChatMessage>
-  );
-}
-
-/**
- * What became of the owner's answer to the prompt a lane shows: under way, or taken by the lane, with the option it
- * picked (`null` for an answer in the owner's own words); too late, as the lane no longer showed the prompt (`stale`);
- * refused, as the owner holds the lane's terminal (`takeover`) or its runner cannot answer prompts (`unsupported`); or
- * failed, with why.
- */
-type Answering =
-  | { readonly state: "sending" | "answered"; readonly option: number | null }
-  | { readonly state: "stale" | "takeover" | "unsupported" }
-  | { readonly state: "failed"; readonly reason: string };
-
-/**
- * The question or approval prompt lane `laneKey` waits on (`question`), as a card in its composer's place that the
- * owner answers as they would in the lane's terminal (`answerLaneQuestion`): a line with the prompt's header, else that
- * the lane waits for an answer, and how many questions it holds when it asks several in turn; the question; a button
- * for each of its options; and, when the prompt takes one, a field for an answer in the owner's own words, trimmed and
- * at most LANE_SEND_TEXT_MAX characters. An answer names the prompt by its key, so the lane's runner presses nothing
- * once its screen shows another. While an answer is under way the card takes no other. Once the lane took it, or no
- * longer showed the prompt (`stale`), the card says so and takes none until the lane shows another prompt or none:
- * callers key the card by the prompt's key, so the next prompt starts a new one. A refusal or a failure says why, and
- * the card takes an answer again. The terminal, which shows the prompt as it is, opens from the card at any time
- * (`onShowTerminal`).
- */
-function QuestionCard({
-  laneKey,
-  question,
-  onShowTerminal,
-}: {
-  laneKey: string;
-  question: SupervisorLaneQuestion;
-  onShowTerminal: () => void;
-}) {
-  const m = useMessages();
-  const t = m.details.lane.conversation;
-  const questionId = useId();
-  const [own, setOwn] = useState("");
-  const [answering, setAnswering] = useState<Answering | null>(null);
-  const sending = answering?.state === "sending";
-  // An answer under way, taken, or too late leaves nothing to answer here until the lane shows another prompt.
-  const settled = sending || answering?.state === "answered" || answering?.state === "stale";
-  const chosen = answering?.state === "sending" || answering?.state === "answered" ? answering.option : undefined;
-  const text = own.trim();
-  const tooLong = text.length > LANE_SEND_TEXT_MAX;
-  const answer = async (choice: { readonly option: number } | { readonly text: string }) => {
-    if (settled) return;
-    const option = "option" in choice ? choice.option : null;
-    setAnswering({ state: "sending", option });
-    let outcome: Answering;
-    try {
-      const reply = await answerLaneQuestion(laneKey, { question: question.key, ...choice });
-      outcome = reply.ok
-        ? { state: "answered", option }
-        : reply.code === "stale" || reply.code === "takeover" || reply.code === "unsupported"
-          ? { state: reply.code }
-          : { state: "failed", reason: reply.error };
-    } catch (error) {
-      outcome = { state: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
-    }
-    setAnswering(outcome);
-  };
-  const problem =
-    answering?.state === "takeover"
-      ? t.answerTakeover
-      : answering?.state === "unsupported"
-        ? t.answerUnsupported
-        : answering?.state === "failed"
-          ? t.answerFailed(answering.reason)
-          : null;
-  return (
-    <div role="region" aria-label={t.questionLabel} className="flex shrink-0 flex-col gap-2 border-t px-3 py-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {/* The space keeps the header and the count apart where the line is read as one text. */}
-        <p className={cn("flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-x-1.5 text-xs", toneText.attention)}>
-          <MessageCircleQuestion aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 font-medium break-words-keep">{breakAtHyphens(question.header ?? t.questionTitle)}</span>
-          {question.pending > 1 && (
-            <>
-              {" "}
-              <span className="text-muted-foreground tabular-nums">{t.questionCount(question.pending)}</span>
-            </>
-          )}
-        </p>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="max-md:min-h-11"
-          label={t.openTerminal}
-          icon={<SquareTerminal />}
-          onClick={onShowTerminal}
-        />
-      </div>
-      {/* A long question scrolls in a box of its own, leaving the conversation its room. */}
-      <p id={questionId} className="max-h-32 overflow-y-auto text-sm whitespace-pre-wrap break-words-keep">
-        {breakAtHyphens(question.text)}
-      </p>
-      {question.options.length > 0 && (
-        <div role="group" aria-labelledby={questionId} className="flex flex-wrap gap-2">
-          {question.options.map((option, index) => (
-            <Button
-              key={index}
-              changesData
-              size="sm"
-              // The option picked stands out while it goes and once the lane took it.
-              variant={chosen === index ? "primary" : "secondary"}
-              className="max-w-full max-md:min-h-11"
-              label={option}
-              isLoading={sending && chosen === index}
-              isDisabled={settled && !(sending && chosen === index)}
-              onClick={() => void answer({ option: index })}
-            />
-          ))}
-        </div>
-      )}
-      {question.ownAnswer && (
-        <form
-          className="flex items-start gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text !== "" && !tooLong) void answer({ text });
-          }}
-        >
-          <TextInput
-            size="sm"
-            label={t.ownAnswer}
-            isLabelHidden
-            placeholder={t.ownAnswerPlaceholder}
-            containerClassName="min-w-0 flex-1"
-            controlClassName="max-md:min-h-11"
-            value={own}
-            onChange={setOwn}
-            isDisabled={settled}
-          />
-          <Button
-            type="submit"
-            size="sm"
-            variant="primary"
-            className="shrink-0 max-md:min-h-11"
-            label={t.answer}
-            isLoading={sending && chosen === null}
-            isDisabled={text === "" || tooLong || (settled && !(sending && chosen === null))}
-          />
-        </form>
-      )}
-      {tooLong && (
-        <p role="status" className="text-xs break-words-keep text-destructive">
-          {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
-        </p>
-      )}
-      {question.options.length === 0 && !question.ownAnswer && (
-        <p className="text-xs break-words-keep text-muted-foreground">{t.askingHint}</p>
-      )}
-      {answering?.state === "answered" && (
-        <p role="status" className={cn("text-xs break-words-keep", toneText.success)}>
-          {t.answered}
-        </p>
-      )}
-      {answering?.state === "stale" && (
-        <p role="status" className="text-xs break-words-keep text-muted-foreground">
-          {t.answerStale}
-        </p>
-      )}
-      {problem !== null && (
-        <p role="alert" className="text-xs break-words-keep text-destructive">
-          {breakAtHyphens(problem)}
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** How many entries of a folder the composer's `@` menu lists at most. */
-const suggestedEntryCount = 50;
-
-/**
- * The entries of a folder that the composer's `@` menu suggests for `filter`, the text typed after the folder's path,
- * ignoring case: those whose name starts with it, then those whose name holds it further on, with folders before files
- * in each. A bare folder path lists the folder as its runner does, folders first.
- */
-export function suggestedEntries(entries: readonly LaneDirEntry[], filter: string): LaneDirEntry[] {
-  const text = filter.toLocaleLowerCase();
-  const named = entries.map((entry) => ({ entry, name: entry.name.toLocaleLowerCase() }));
-  const foldersFirst = (matching: typeof named) => [
-    ...matching.filter(({ entry }) => entry.dir),
-    ...matching.filter(({ entry }) => !entry.dir),
-  ];
-  return [
-    ...foldersFirst(named.filter(({ name }) => name.startsWith(text))),
-    ...foldersFirst(named.filter(({ name }) => !name.startsWith(text) && name.includes(text))),
-  ]
-    .slice(0, suggestedEntryCount)
-    .map(({ entry }) => entry);
-}
-
-/**
- * What picking `path` in the composer's `@` menu writes: `@` and the path, quoted after the `@` when it holds
- * whitespace, as omo writes a mention. A folder's path ends with `/` and nothing follows it, so that the menu goes on
- * into the folder; a file's is followed by a space, which ends the mention.
- */
-function mention(path: string, dir: boolean): string {
-  const written = dir ? `${path}/` : path;
-  return `@${/\s/.test(written) ? `"${written}"` : written}${dir ? "" : " "}`;
-}
-
-/** A folder of a lane's working folder as the composer's `@` menu knows it: its entries, or why they are not listed. */
-type Listing =
-  | { readonly entries: readonly LaneDirEntry[] }
-  // `failure` is the text the menu shows. `again` when the core did not answer, such as with no connection, so the
-  // folder is read again when next typed.
-  | { readonly failure: string; readonly again: boolean };
-
-/**
- * The composer's `@` menu, which completes the path of a file or folder in lane `laneKey`'s working folder one folder
- * at a time: the text after the `@` up to its last `/` names the folder (none, the working folder itself), and what
- * follows picks among its entries (`suggestedEntries`). Each folder is read once (`readLaneDir`) while the menu lasts,
- * so typing only filters what was read. A folder path the core refuses (`isLaneDirPath`) is not read and lists nothing,
- * as a folder that could not be read does, whose menu says why. Picking an entry writes its mention (`mention`).
- * Astryx closes its menu on a pick and opens one only on input, so picking a folder sends an input event to the
- * editable in `composer`, the input box, once the folder's path is in it, which opens the menu on that folder.
- */
-function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLElement | null>): ChatComposerTrigger {
-  const t = m.details.lane.conversation;
-  // Each folder's listing by its path, or the read under way, which every query of the folder shares.
-  const listings = new Map<string, Listing | Promise<Listing>>();
-  // The folder the menu last asked for, whose failure its empty text says.
-  let asked = "";
-  const listing = (folder: string): Listing | Promise<Listing> => {
-    const known = listings.get(folder);
-    if (known !== undefined && !("again" in known && known.again)) return known;
-    const read = readLaneDir(laneKey, folder)
-      .then(
-        (reply): Listing => {
-          if (reply.ok) return { entries: reply.dir.entries };
-          // A path that names no folder holds nothing to list.
-          if (reply.code === "not-found" || reply.code === "invalid") return { entries: [] };
-          // A runner older than the listing, or not connected, cannot list anything either.
-          if (reply.code === "unsupported") return { failure: t.filesRunnerOutdated, again: false };
-          return { failure: t.filesFailed(reply.error), again: false };
-        },
-        (error: unknown): Listing => {
-          // A core that answers with a bare 404 predates the route: asking again would not change its answer.
-          if (error instanceof ApiFailure && error.status === 404) return { failure: t.filesServerOutdated, again: false };
-          const reason = errorMessage(error instanceof Error ? error : new Error(String(error)), m);
-          return { failure: t.filesFailed(reason), again: true };
-        },
-      )
-      .then((settled) => {
-        listings.set(folder, settled);
-        return settled;
-      });
-    listings.set(folder, read);
-    return read;
-  };
-  const search = (query: string): SearchableItem[] | Promise<SearchableItem[]> => {
-    const slash = query.lastIndexOf("/");
-    const folder = slash < 0 ? "" : query.slice(0, slash);
-    asked = folder;
-    if (!isLaneDirPath(folder)) return [];
-    const items = (known: Listing): SearchableItem[] =>
-      "failure" in known
-        ? []
-        : suggestedEntries(known.entries, query.slice(slash + 1)).map((entry) => ({
-            id: folder === "" ? entry.name : `${folder}/${entry.name}`,
-            label: entry.dir ? `${entry.name}/` : entry.name,
-          }));
-    const known = listing(folder);
-    return known instanceof Promise ? known.then(items) : items(known);
-  };
-  return {
-    character: "@",
-    menuLabel: t.filesMenu,
-    loadingText: t.filesLoading,
-    // Astryx reads it each time it draws the menu, so it says why the folder last asked for could not be read.
-    get emptySearchText() {
-      const known = listings.get(asked);
-      return known !== undefined && "failure" in known ? known.failure : t.noMatchingFiles;
-    },
-    searchSource: { bootstrap: () => search(""), search },
-    // A row is the entry's name, a folder's ending in `/`, over its path in the working folder, which is its ID.
-    renderItem: (item) => {
-      const Icon = item.label.endsWith("/") ? Folder : FileIcon;
-      return (
-        <TypeaheadItem
-          // Astryx sizes the item to its text: a long path would widen the menu rather than end in an ellipsis.
-          className="min-w-0 flex-1"
-          item={item}
-          icon={<Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
-          description={item.id}
-        />
-      );
-    },
-    onSelect: (item) => {
-      const dir = item.label.endsWith("/");
-      if (dir) {
-        setTimeout(() =>
-          composer.current?.querySelector("[contenteditable]")?.dispatchEvent(new Event("input", { bubbles: true })),
-        );
-      }
-      return mention(item.id, dir);
-    },
-  };
-}
-
-/**
- * Under a lane's request card the thread still waits on, a field for the owner's answer to request `request` (`d17`)
- * in their own words, and a button that posts it to the task's thread (`place`, `useOwnWords`). Nothing is posted while
- * the text is empty or too long, which it says, or while a post is under way. The field empties once the answer is
- * posted, which the thread then lists as the card's pair; an answer that did not go stays in it, with why under it.
- */
-function RequestAnswer({ request, place }: { request: string; place: ChatPlace }) {
-  const t = useMessages().details.lane.conversation;
-  const [own, setOwn] = useState("");
-  const answer = useOwnWords(request, place);
-  const text = own.trim();
-  const tooLong = text.length > DECISION_TEXT_MAX;
-  // A ghost bubble the message column wide lines the field up with the card above it, as the tool calls are.
-  return (
-    <ChatMessage sender="assistant">
-      <ChatMessageBubble variant="ghost" width="100%">
-        <form
-          className="flex flex-col gap-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text === "" || tooLong || answer.sending) return;
-            answer.post(text, () => setOwn(""));
-          }}
-        >
-          <div className="flex items-end gap-2">
-            <TextArea
-              size="sm"
-              label={t.decisionAnswer(request)}
-              isLabelHidden
-              placeholder={t.ownAnswerPlaceholder}
-              rows={2}
-              containerClassName="min-w-0 flex-1"
-              controlClassName="max-md:min-h-11"
-              value={own}
-              onChange={setOwn}
-              isDisabled={answer.sending}
-            />
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              className="shrink-0 max-md:min-h-11"
-              label={t.answer}
-              isLoading={answer.sending}
-              isDisabled={text === "" || tooLong}
-            />
-          </div>
-          <OwnWordsNote text={text} error={answer.error} />
-        </form>
-      </ChatMessageBubble>
-    </ChatMessage>
-  );
-}
-
-/** Why a sent text did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
-type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
-
-/**
- * The composer under lane `laneKey`'s conversation sends only to the open lane.
- * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
- * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty,
- * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), or while the server is unreachable. A sent
- * text leaves the input for the conversation at once (`onSend`), which delivers it to the lane and says there what
- * became of it, so the next one can be typed and sent meanwhile.
- * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
- * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted.
- * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
- * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
- * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
- * in the Terminal
- * tab, with a button that opens the tab (`onShowTerminal`), takes that place instead. While the owner holds the lane's
- * terminal (`takeover`), a note says the lane takes no messages.
- */
-function Composer({
-  laneKey,
-  lane,
-  refusedAsking,
-  onSend,
-}: {
-  laneKey: string;
-  lane: OpenLane;
-  refusedAsking: boolean;
-  onSend: (text: string) => void;
-}) {
-  const m = useMessages();
-  const t = m.details.lane.conversation;
-  const reach = useSyncExternalStore(subscribeReachability, reachability);
-  // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
-  const box = useRef<HTMLDivElement>(null);
-  useTriggerMenuAboveComposer(box);
-  const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
-  const { asking, question, draft, onDraftChange } = lane;
-  const text = draft.trim();
-  const tooLong = text.length > LANE_SEND_TEXT_MAX;
-  const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
-  const send = () => {
-    if (!ready) return;
-    onSend(text);
-    onDraftChange("");
-  };
-
-  if (question !== undefined) {
-    // Keyed by the prompt, so that what became of an answer to one prompt says nothing of the next.
-    return (
-      <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={lane.onShowTerminal} />
-    );
-  }
-  if (asking || refusedAsking) {
-    return (
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
-        <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
-          {t.askingHint}
-        </p>
-        <Button
-          size="sm"
-          variant="secondary"
-          className="max-md:min-h-11"
-          label={t.openTerminal}
-          icon={<SquareTerminal />}
-          onClick={lane.onShowTerminal}
-        />
-      </div>
-    );
-  }
-  return (
-    <div className="shrink-0 border-t p-2">
-      <div
-        ref={box}
-        className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring"
-      >
-        <ChatComposerInput
-          label={t.message(laneKey)}
-          placeholder={t.placeholder}
-          triggers={triggers}
-          // The composer is as tall on a phone as on a desktop. A phone's font size scales the input's text and line
-          // height but not Astryx's fixed 22px minimum height, which would leave one line at the top of the input,
-          // above the button's middle: there the input is as tall as its lines instead, so `self-center` centers it,
-          // as in the chat. Hangul keeps whole words, as in the chat.
-          className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
-          maxRows={6}
-          // The lane gets the text as typed: a long paste stays text rather than becoming a token.
-          pasteAsToken={false}
-          value={draft}
-          onChange={onDraftChange}
-          onSubmit={send}
-          enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            if (hasTouchKeyboard()) {
-              event.preventDefault();
-              // The input's own Enter sends, so the line break is inserted here instead, as in the chat.
-              document.execCommand("insertLineBreak");
-            } else if (!event.shiftKey && !ready) {
-              // The input empties itself as Enter sends: a text that cannot go now stays in it.
-              event.preventDefault();
-            }
-          }}
-        />
-        <IconButton
-          variant="primary"
-          size="sm"
-          className="shrink-0"
-          label={t.send}
-          icon={<SendHorizontal />}
-          changesData
-          isDisabled={text === "" || tooLong}
-          onClick={send}
-        />
-      </div>
-      {tooLong ? (
-        <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
-          {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
-        </p>
-      ) : (
-        lane.takeover && (
-          <p role="status" className="px-1 pt-1 text-xs break-words-keep text-muted-foreground">
-            {t.takeoverNote}
-          </p>
-        )
-      )}
-    </div>
-  );
-}
-
-/**
- * What the conversation of an open lane takes besides its key: whether the lane works, or that its status is not known
- * yet (`opening`), and what its composer takes (`Composer`).
- */
-type OpenLane = {
-  closed?: false;
-  working: boolean;
-  /** Whether the lane's status is not known yet, as while its view awaits the first status (`LaneView`). */
-  opening?: boolean;
-  asking: boolean;
-  /** The prompt the lane waits on, which the status lists with `asking`; absent from an older supervisor. */
-  question?: SupervisorLaneQuestion;
-  takeover: boolean;
-  draft: string;
-  onDraftChange: (draft: string) => void;
-  /** The texts sent from the composer, kept with `draft` (`useLaneSends`); the conversation keeps its own without. */
-  sends?: LaneSends;
-  onShowTerminal: () => void;
-};
 
 /**
  * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the owner's messages as bubbles on
@@ -1414,13 +477,17 @@ type OpenLane = {
  * made as one compact, muted row with the call's one line (`title`) when the runner sent one, as the terminal shows
  * it, saying whether the call runs, failed, or got no result (a call that is done says so only to a screen reader,
  * and a failed one is tinted), whose output unfolds under it. A call runs while its result has not come, the session
- * works, and no message came after it; it shows open with what the call wrote so far, and folds once the call ends
- * (`ToolCall`). Only a runner that watches the session live says that a call failed: read otherwise, it shows as
- * done. How long its agent thought before a message shows as a muted line before the message's text and calls, as the
- * terminal shows it (`Thought`); while it thinks now, which only a runner that watches the session live says
- * (`thinking`), a line after the entries counts how long it has thought so far (`ThinkingLine`). While the session
- * works and nothing else on screen says so (no call runs, no message is being written, its agent is not said to think,
- * and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
+ * works, and its agent wrote no message after it (one the lane received meanwhile does not end it); it shows open with
+ * what the call wrote so far, and folds once the call ends (`ToolCall`). What a finished call put out is not among the
+ * entries: it is read as its row is unfolded. An older runner sends it in them, and says that a call failed only while
+ * it watches the session live: read otherwise, it shows as done. How long its agent thought before a message shows as a
+ * muted line before the message's text and calls, as the terminal shows it (`Thought`); while it thinks now, which only
+ * a runner that watches the session live says (`thinking`), a line after the entries counts how long it has thought so
+ * far (`ThinkingLine`). What it thought, as far as the runner sends that, unfolds under either line, folded until the
+ * owner unfolds it (`ThoughtLine`); unfolded while it thinks, it stays so as the line becomes its thought and as that
+ * thought's entry comes, and the next one starts folded. While the session works and nothing else on screen says so
+ * (no call runs, no message is being written, its agent is not said to think, and no prompt waits on the owner), a
+ * line after the entries says that it works, as the terminal does.
  * Over the entries, the status line of the lane's session shows its working folder, model, context, cost, monitors,
  * background work and goal as a runner that watches the session live reads them from omo (`LaneSessionStatusLine`),
  * renewed with every read, never on a closed lane's conversation.
@@ -1439,31 +506,49 @@ type OpenLane = {
  * while they do not fill the view, which cannot be scrolled then: a window or page says where in the session's file
  * the entries before it end (`older`), the page read with that offset shows before them, and what shows stays in
  * place. A window that holds more than it shows but gives no such offset says over its entries why the earlier ones
- * cannot be loaded here, and on an open lane offers its terminal instead.
+ * cannot be loaded here, and on an open lane offers its terminal instead, until a later window gives one while no page
+ * was read: the offset it gives is taken then, and a newer window with none never erases a known one. A newer window
+ * that shares no entry with those shown and gives an offset restarts them: it shows alone, and paging from its offset
+ * reads the entries between it and what showed before, then the older ones, back in order.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
- * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
+ * entries already shown. The lane's to-do list, as its agent showed it in the newest read, stays pinned under them
+ * (`LaneTodos`).
  * With nothing in it, an open lane's conversation says what the lane does, as far as its status is known: that it
  * opens while its status is not known yet (`opening`), that it works (`working`), or else that it has no messages yet.
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that were
  * not shown as it was sent, wherever they sit (`isCopyOf`), and sending one reads the conversation again at once. The
  * composer's text, `draft`, is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `question`,
  * `takeover`, and `onShowTerminal` are the composer's (`Composer`).
- * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read once, with no version to
- * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
- * it works any more (a call without a result got none, and no line says that the session works or its agent thinks),
- * and it has no composer. From the task's thread it shows only decisions, requests and their answers in time order
- * (`interleave`), in the lane's tone rather than the chat's (`inLane`): a card's text runs across the column as its
- * agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
- * form shows its content inline, and Dori's decision card the decision dialog's question (`DecisionPanel`); a choice
- * shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
- * Cards take answers in place, a decision one in the owner's own words too while it takes answers: while the lane is
- * open or, in a closed lane, while its task's thread is still open (a follow-up card Dori opens after the done claim
- * waits there for the owner). A closed lane's decisions otherwise show their options read only. While the lane is
- * open, a request the thread waits on takes the owner's words under its card (`RequestAnswer`). A task number in a
- * card's text opens that task (`ShowTask`), as in the chat.
+ * Over the entries, buttons open the lane this one continues and the lane that continues it (`LaneLinksLine`), and over
+ * the composer an open lane that waits for the next message says when it closes (`LaneWaits`).
+ * A closed lane's conversation (`closed`) shows as the lane left it: it is read with no version to follow, and once a
+ * read gave the conversation it is not read again, except every `LANE_CONTINUE_POLL_MS` while a new lane starts for it
+ * or its result is still to come (`resultPending`).
+ * A refused or failed read is said muted rather than as an alert, with Retry beside it, under a thread's cards too, and
+ * it is read again when the conversation shows again. Nothing in it works any more (a call without a result got none,
+ * and no line says that the session works or its agent thinks). A text sent from its composer goes to the one new lane
+ * that continues it, never to the lane itself: it says here that this lane starts, then which lane took it, or why the
+ * lane cannot be continued and what to do next (`SentMessage`), and stays here to be sent again. From the task's thread
+ * it shows only decisions, requests and their answers in time order (`interleave`), in the lane's tone rather than the
+ * chat's (`inLane`): a card's text runs across the column as its agent's does, under a line that names it a decision or
+ * a request, with its choices quiet until one is chosen; a form shows its content inline, and Dori's decision card the
+ * decision dialog's question (`DecisionPanel`); a choice shows as one muted line, as a tool call does, and another
+ * answer in the muted bubble of the owner's messages. Cards take answers in place, a decision one in the owner's own
+ * words too while it takes answers: while the lane is open or, in a closed lane, while its task's thread is still open
+ * (a follow-up card Dori opens after the done claim waits there for the owner). A closed lane's decisions otherwise
+ * show their options read only, and a request card, which Dori no longer posts, its text and answers.
+ * A task number in a card's text opens that task (`ShowTask`), as in the chat. What it shows,
+ * with the offset of the entries before it, is kept in the query client, so that it survives leaving the tab: a read
+ * the runner held may have answered a newer window with no such offset, which alone would not tell it.
+ * The entries before those of the lane's session are the ones of the session it had open before, and so on: a line says
+ * where another session starts (`otherSession`), also at the end while the newest one has no entry yet.
+ * A lane the owner opened in a workspace without a task (`direct`) works only while its session is known to, as it
+ * rests between their messages, and has no composer once it closed, since no lane continues it.
  */
-export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
-  const { laneKey, thread } = props;
+export function LaneConversation(
+  props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true; direct?: boolean }),
+) {
+  const { laneKey, thread, direct = false } = props;
   // The open lane whose conversation this is, with what its composer takes; `null` for a closed lane's.
   const lane = props.closed === true ? null : props;
   const closed = lane === null;
@@ -1487,11 +572,15 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       return readLaneConversation(laneKey, { after, signal });
     },
     enabled: visible,
-    // A closed lane's no longer changes: once read, it is read again only on Retry.
-    staleTime: closed ? Infinity : 0,
+    // A closed lane's no longer changes: once a read gave it, it stays fresh. A refusal is no conversation.
+    // While the lane that continues it starts, or its own result is still to come, its reads follow that (`links`).
+    staleTime: (query) =>
+      closed && query.state.data?.ok === true && !settling(query.state.data) ? Infinity : 0,
     // A streaming read is asked again as soon as it answers (below); a failed one waits like a poll.
     refetchInterval: (query) =>
-      closed || streamVersion(query.state) !== undefined
+      closed
+        ? settling(query.state.data) && LANE_CONTINUE_POLL_MS
+        : streamVersion(query.state) !== undefined
         ? false
         : working
           ? LANE_CONVERSATION_WORKING_POLL_MS
@@ -1501,6 +590,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     retry: false,
   });
   const latest = read.data?.ok === true ? read.data.conversation : null;
+  // The lanes this one continues and is continued by, which a refused read gives too.
+  const links = read.data?.links;
   const streaming = !closed && visible && !read.isError && latest?.version !== undefined;
   const { refetch, dataUpdatedAt } = read;
   useEffect(() => {
@@ -1514,33 +605,110 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const thinking = closed || read.isError ? undefined : latest?.thinking;
   // How long it thought before the message it writes now, once it no longer thinks, on the same terms.
   const liveThought = closed || read.isError || thinking !== undefined ? undefined : latest?.liveThought;
+  // What it has thought so far before the message it works on, which the line of either unfolds.
+  const thinkingText = latest?.thinkingText;
   // The session's status line as the newest read gave it, on the same terms.
   const status = closed || read.isError ? undefined : latest?.status;
   // The entries shown: every window read merged in, and every page of the entries before them. `more` and `older` say
-  // what the session holds before them (`LaneConversation`), as the first window read said, then as each page did;
+  // what the session holds before them (`LaneConversation`), as the first window read said, or a later one that gave
+  // an offset when none was known and no page was read, or one that restarted the entries; then as each page did;
   // `pages` counts the pages put in.
-  const [shown, setShown] = useState<{
+  // Kept in the query client (`LaneConversation`) under a key of its own, which the reads' refetches never match.
+  const shownKey = closed ? ["lane-conversation-shown", laneKey, "closed"] : ["lane-conversation-shown", laneKey];
+  type Shown = {
     from: ConversationWindow | null;
-    entries: readonly LaneConversationEntry[];
+    /** The session the entries are of, as the newest read that named one said. */
+    session?: string;
+    /** The stretch of the lane's session list the newest window is of (`LaneConversation` `visit`). */
+    visit?: number;
+    entries: readonly ShownEntry[];
+    // The to-do list the newest read that showed one gave, `null` while none did; left out of a `Shown` the query
+    // client kept before it was, where the list is read from `entries`.
+    todos?: readonly LaneTodoPhase[] | null;
     more: boolean;
     older: number | undefined;
+    olderVisit?: number;
     pages: number;
-  }>({ from: null, entries: [], more: false, older: undefined, pages: 0 });
+  };
+  const [shown, setShown] = useState<Shown>(
+    () =>
+      queryClient.getQueryData<Shown>(shownKey) ?? {
+        from: null,
+        entries: [],
+        todos: null,
+        more: false,
+        older: undefined,
+        pages: 0,
+      },
+  );
+  // `shownKey` follows `closed` and `laneKey`, which a mounted tab never changes.
+  useEffect(() => {
+    queryClient.setQueryData(shownKey, shown);
+  }, [queryClient, shown]);
+  // The thoughts the owner unfolded (`Thought`): by their entry's id, and `null` for the live one, which its agent
+  // thinks now or thought before the message it writes now (`thinking`, `liveThought`). Unfolded, the live one stays so
+  // as its entry comes and takes it over (below), and the next live one starts folded.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string | null>>(new Set());
+  const unfold = useCallback((id: string | null, open: boolean) => {
+    setUnfolded((current) => {
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
   if (latest !== null && latest !== shown.from) {
+    const overlaps = latest.entries.some((entry) => shown.entries.some((kept) => kept.id === entry.id));
+    // A window that shares no entry with those shown, and gives an offset, may lie past entries never shown: it
+    // restarts them, and paging from its offset reads what lies between. The first entries of a session, when only
+    // those of the ones before it show, lie right after them.
+    const first = latest.olderVisit !== latest.visit && shown.entries.every((entry) => entry.session !== undefined);
+    const lost = shown.entries.length > 0 && !overlaps && latest.older !== undefined && !first;
+    // The lane's terminal switched to another session: the entries start over with it, and its pages lead back to those
+    // of the one before, up to the last thing said there.
+    const switched =
+      (latest.session !== undefined && shown.session !== undefined && latest.session !== shown.session) ||
+      (latest.visit !== undefined && shown.visit !== undefined && latest.visit !== shown.visit);
+    const restart = switched || lost;
+    // A newer window with no offset never erases a known one, and an offset that ended paging after pages were read
+    // stays ended.
+    const takesOffset =
+      shown.from === null ||
+      restart ||
+      (shown.older === undefined && shown.pages === 0 && latest.older !== undefined);
     setShown({
       ...shown,
       from: latest,
-      entries: mergeEntries(shown.entries, latest.entries),
-      // A newer window holds entries after those shown, never before them.
-      ...(shown.from === null ? { more: latest.more, older: latest.older } : {}),
+      ...(latest.session === undefined ? {} : { session: latest.session }),
+      ...(latest.visit === undefined ? {} : { visit: latest.visit }),
+      entries: restart ? latest.entries : mergeEntries(shown.entries, latest.entries),
+      // The merged entries can hold an older list after a newer one (`LaneTodos`), so the list is the window's own.
+      todos: windowTodos(latest) ?? (switched ? null : shown.todos),
+      // A newer window holds entries after those shown, never before them, unless it restarts them.
+      ...(takesOffset ? { more: latest.more, older: latest.older, olderVisit: latest.olderVisit } : {}),
+      ...(switched ? { pages: 0 } : {}),
     });
+    // The live thought's entry takes it over: the first thinking entry of the window that was not shown before. A page
+    // of the entries before those shown (`readEarlier`) takes none.
+    const came = unfolded.has(null)
+      ? latest.entries.find((entry) => entry.kind === "thinking" && !shown.entries.some((kept) => kept.id === entry.id))
+      : undefined;
+    if (came !== undefined) setUnfolded(new Set([...unfolded].filter((id) => id !== null)).add(came.id));
   }
   const { entries } = shown;
+  const todos = shown.todos === undefined ? laneTodos(entries) : shown.todos;
   // Whether the session holds entries before those shown: as a window or page says, or by the offset of them it gives.
   const hasEarlier = shown.more || shown.older !== undefined;
   // The texts sent from here: kept by whoever keeps the draft, or here when no one does.
   const ownSends = useLaneSends(laneKey);
   const sends = lane?.sends ?? ownSends;
+  // The texts sent from a closed lane wait for the lane that continues it, until a read says that it started or not.
+  const { continued } = sends;
+  const next = closed ? links?.continuedIn : undefined;
+  useEffect(() => {
+    if (next !== undefined) continued(next);
+  });
+  const [closedDraft, setClosedDraft] = useState("");
   // Each copy the lane shows replaces one sent text, the earliest it can be a copy of, so that two sends of the same
   // text wait for a copy each. A text replaced no longer shows, and leaves the texts sent once this has rendered.
   const copies = new Map<number, string>();
@@ -1570,11 +738,16 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   }
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
   // works no more, whatever omo last recorded of it.
-  const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
-  // The newest entry that is no call: a message, or the thinking that starts one.
-  const lastMessage = entries.reduce((last, entry, index) => (entry.kind === "tool" ? last : index), -1);
-  // Whether the session still works on the call at `index`, should it have no result (`toolStatus`).
-  const awaited = (index: number) => works && index > lastMessage;
+  const works = !closed && (latest === null || latest.state === null ? working && !direct : latest.state === "running");
+  // The newest message of the agent's own: its text, or the thinking that starts one. A user's message is none: a
+  // working lane receives it while its call runs, and its agent reads it only once the call ends.
+  const lastAgentMessage = entries.reduce(
+    (last, entry, index) => (entry.kind === "tool" || entry.kind === "user" ? last : index),
+    -1,
+  );
+  // Whether the session still works on the call at `index`, should it have no result (`toolStatus`): one of an earlier
+  // session ended with it.
+  const awaited = (index: number) => works && index > lastAgentMessage && entries[index].session === undefined;
   // The session works and nothing on screen says so, as while its agent thinks between calls and the runner does not
   // say so (`thinking`): no call runs, no message is being written, the agent is not said to think, and no prompt
   // waits on the owner. A line after the entries says so then, as the terminal does.
@@ -1600,7 +773,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           : t.failed(refusal.error);
   // What a conversation with nothing in it says: a closed lane's gets no more; an open lane's says what the lane does,
   // as far as its status is known.
-  const empty = closed ? t.emptyClosed : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
+  const empty = closed ? t.emptyClosed : direct ? t.emptyDirect : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
 
   // Only the full thread marks reports read and suppresses notifications for them. The place stays the same while the
   // thread does, which the cards' memo compares.
@@ -1670,12 +843,12 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // back as far from the end, as for the thread's earlier messages (`useLoadEarlier`), so that what showed stays put.
   const earlierFromEnd = useRef<number | null>(null);
   const readEarlier = async () => {
-    const before = shown.older;
+    const { older: before, olderVisit: visit } = shown;
     if (before === undefined || readingEarlier.current) return;
     readingEarlier.current = true;
     setEarlier({ error: null });
     try {
-      const reply = await readLaneConversation(laneKey, { before });
+      const reply = await readLaneConversation(laneKey, { before, visit });
       if (!reply.ok) {
         setEarlier({ error: new Error(reply.error) });
         return;
@@ -1683,14 +856,32 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       const page = reply.conversation;
       const element = scroller.current;
       if (element !== null) earlierFromEnd.current = element.scrollHeight - element.scrollTop;
-      setShown((current) => ({
-        ...current,
-        entries: mergeEntries(page.entries, current.entries),
-        more: page.more,
-        // An offset that leads no further back ends the paging, so that no page is read over and over.
-        older: page.older !== undefined && page.older < before ? page.older : undefined,
-        pages: current.pages + 1,
-      }));
+      setShown((current) => {
+        // A window restarted the entries while the page was read: it no longer adjoins what shows.
+        if (current.older !== before || current.olderVisit !== visit) return current;
+        const earlierVisit = page.visit !== undefined && page.visit !== current.visit;
+        // The lane's terminal switched sessions meanwhile: the page is of a session the next window shows.
+        const switched = page.session !== undefined && current.session !== undefined && page.session !== current.session;
+        if (switched && !earlierVisit) return current;
+        const pageEntries = earlierVisit ? page.entries.map((entry) => ({ ...entry, session: page.session })) : page.entries;
+        const entries = mergeEntries(pageEntries, current.entries);
+        const further =
+          page.older !== undefined &&
+          (page.olderVisit === undefined || visit === undefined || page.olderVisit === visit
+            ? page.older < before
+            : page.olderVisit < visit);
+        return {
+          ...current,
+          entries,
+          // A page can hold the first list the lane showed, when no window did. One of an earlier session is over.
+          todos: current.todos ?? (earlierVisit ? null : page.todos ?? laneTodos(entries)),
+          more: page.more,
+          // An offset that leads no further back ends the paging, so that no page is read over and over.
+          older: further ? page.older : undefined,
+          olderVisit: further ? page.olderVisit : undefined,
+          pages: current.pages + 1,
+        };
+      });
       // Older than any text sent from here, the page holds no copy of one (`isCopyOf`).
       const ids = page.entries.map((entry) => entry.id);
       sends.see(ids);
@@ -1745,18 +936,28 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported && !slow;
+  // Beside why the conversation could not be read: nothing else reads a closed lane's again while it shows, and an open
+  // lane's slow read is worth asking for before its next poll.
+  const retry = (closed || slow) && problem !== null && (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="max-md:min-h-11"
+      label={m.common.retry}
+      isLoading={read.isFetching}
+      onClick={() => void refetch()}
+    />
+  );
   // One row of the list: a thread's card with the owner's answers to it, drawn in the lane's tone (`inLane`), an entry
   // of the lane's session.
+  const sessionOf = (entry: ShownEntry) => entry.session ?? shown.session;
   const renderRow = (row: Item) => {
     if (row.kind === "message") {
       const { card, answers } = row.interaction;
-      const request = requestOf(card);
-      // A request card takes words while the lane is open and the thread waits on that request; a decision card takes
-      // its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its task's thread still is.
-      const waiting = lane !== null && request !== null && awaitsRequest(thread, request) ? request : null;
-      // The field follows the card's answers, so that it never comes between a question and its answer.
+      // A decision card takes its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its
+      // task's thread still is.
       return (
-        <Fragment key={`message:${card.id}`}>
+        <FormFilesLane.Provider key={`message:${card.id}`} value={lane === null ? null : laneKey}>
           {[card, ...answers].map((message) => (
             <ConversationMessage
               key={message.id}
@@ -1769,15 +970,39 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               onShowTask={showTask ?? undefined}
             />
           ))}
-          {waiting !== null && place !== null && <RequestAnswer request={waiting} place={place} />}
-        </Fragment>
+        </FormFilesLane.Provider>
       );
     }
     const { entry, index } = row;
-    if (entry.kind === "thinking") return <Thought key={entry.id} ms={entry.ms} />;
+    return (
+      <Fragment key={entry.id}>
+        {index > 0 && sessionOf(entry) !== sessionOf(entries[index - 1]) && (
+          <ChatSystemMessage variant="divider">{t.otherSession}</ChatSystemMessage>
+        )}
+        {renderEntry(entry, index)}
+      </Fragment>
+    );
+  };
+  const renderEntry = (entry: ShownEntry, index: number) => {
+    if (entry.kind === "thinking") {
+      return (
+        <Thought
+          id={entry.id}
+          ms={entry.ms}
+          text={entry.text}
+          truncated={entry.truncated === true}
+          open={unfolded.has(entry.id)}
+          onOpenChange={unfold}
+        />
+      );
+    }
     return entry.kind === "tool" ? (
       <ToolCall
-        key={entry.id}
+        laneKey={laneKey}
+        id={entry.id}
+        session={entry.session}
+        line={entry.line}
+        result={entry.result}
         name={entry.name}
         title={entry.title}
         output={entry.output}
@@ -1786,12 +1011,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
         status={toolStatus(entry, awaited(index))}
       />
     ) : (
-      <Entry key={entry.id} entry={entry} />
+      <Entry entry={entry} />
     );
   };
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
       {status !== undefined && <LaneSessionStatusLine status={status} />}
+      {links !== undefined && <LaneLinksLine links={links} task={thread?.taskId ?? null} />}
       <div
         ref={scroller}
         role="region"
@@ -1809,7 +1035,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
         }}
       >
-        {listed ? (
+        {listed || sent.length > 0 ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
           <div ref={content} className="mt-auto">
             {hasEarlier && (
@@ -1861,19 +1087,38 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
             <AstryxI18n overrides={m.chat.astryx}>
               <ChatMessageList density="compact">
                 {items.map(renderRow)}
+                {entries.length > 0 && sessionOf(entries[entries.length - 1]) !== shown.session && (
+                  <ChatSystemMessage variant="divider">{t.otherSession}</ChatSystemMessage>
+                )}
                 {sent.map((message) => (
                   <SentMessage
                     key={message.key}
                     text={message.text}
                     delivery={message.delivery}
+                    laneKey={message.laneKey}
+                    command={message.command}
                     onRetry={() => sends.retry(message.key)}
                   />
                 ))}
                 {/* Its thinking shows where its thought will, before the message it writes, from its start on. */}
                 {thinking !== undefined ? (
-                  <ThinkingLine ms={thinking} since={dataUpdatedAt} />
+                  <ThinkingLine
+                    ms={thinking}
+                    since={dataUpdatedAt}
+                    text={thinkingText}
+                    open={unfolded.has(null)}
+                    onOpenChange={(open) => unfold(null, open)}
+                  />
                 ) : (
-                  liveThought !== undefined && <Thought ms={liveThought} />
+                  liveThought !== undefined && (
+                    <Thought
+                      id={null}
+                      ms={liveThought}
+                      text={thinkingText}
+                      open={unfolded.has(null)}
+                      onOpenChange={unfold}
+                    />
+                  )
                 )}
                 {live !== undefined && <LiveMessage text={live} />}
                 {quiet && <WorkingLine />}
@@ -1888,27 +1133,24 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
             >
               {breakAtHyphens(problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty))}
             </p>
-            {(closed || slow) && problem !== null && (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="max-md:min-h-11"
-                label={m.common.retry}
-                isLoading={read.isFetching}
-                onClick={() => void refetch()}
-              />
-            )}
+            {retry}
           </div>
         )}
       </div>
-      <LaneTodos entries={entries} />
+      <LaneTodos phases={todos} />
       {listed && problem !== null && (
-        <p
-          role={alarming ? "alert" : "status"}
-          className={cn("shrink-0 border-t px-3 py-1.5 text-xs break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
-        >
-          {breakAtHyphens(problem)}
-        </p>
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t px-3 py-1.5">
+          <p
+            role={alarming ? "alert" : "status"}
+            className={cn(
+              "text-center text-xs break-words-keep",
+              alarming ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {breakAtHyphens(problem)}
+          </p>
+          {retry}
+        </div>
       )}
       {chat.isError && (
         <LoadFailed
@@ -1917,7 +1159,66 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           onRetry={() => void (chat.isFetchNextPageError ? loadEarlier() : chat.refetch())}
         />
       )}
-      {lane !== null && <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />}
+      {lane !== null && links?.closesAt !== undefined && <LaneWaits closesAt={links.closesAt} />}
+      {lane !== null ? (
+        <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />
+      ) : direct ? null : (
+        <Composer
+          laneKey={laneKey}
+          lane={{
+            asking: false,
+            takeover: false,
+            draft: closedDraft,
+            onDraftChange: setClosedDraft,
+            onShowTerminal: () => {},
+          }}
+          closed
+          refusedAsking={false}
+          onSend={send}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Whether the closed lane's conversation in `reply` still changes: a lane that continues it starts, or its result comes. */
+const settling = (reply: LaneConversationReply | undefined): boolean =>
+  reply?.links?.continuedIn?.state === "starting" || reply?.links?.resultPending === true;
+
+/** Over the composer of a lane that answered and stays open for the owner's next message: when it closes. */
+function LaneWaits({ closesAt }: { closesAt: number }) {
+  const { locale, m } = useI18n();
+  const t = m.details.lane.conversation;
+  const until = closesAt * 1000 > Date.now() ? t.closesAt(formatMessageTime(closesAt, locale)) : t.closesSoon;
+  return (
+    <p role="status" className="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground break-words-keep">
+      {t.answerDone} {until}
+    </p>
+  );
+}
+
+/** Over a conversation: the lane this one continues and the lane that continues it, each a button that opens it. */
+function LaneLinksLine({ links, task }: { links: LaneLinks; task: TaskId | null }) {
+  const t = useMessages().details.lane.conversation;
+  const { continues, continuedIn } = links;
+  const started = continuedIn?.state === "started" ? continuedIn.laneKey : undefined;
+  if (continues === undefined && started === undefined && continuedIn?.state !== "starting") return null;
+  const lanes = [
+    { label: t.continues, key: continues },
+    { label: t.continuedIn, key: started },
+  ];
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-4 border-b px-3 py-1 text-xs text-muted-foreground">
+      {lanes.map(
+        ({ label, key }) =>
+          key !== undefined && (
+            <span key={label} className="flex min-w-0 flex-wrap items-center gap-1">
+              {label}
+              <OpenLaneButton laneKey={key} task={task} />
+            </span>
+          ),
+      )}
+      {continuedIn?.state === "starting" && <span role="status">{t.startingNewLane}</span>}
     </div>
   );
 }

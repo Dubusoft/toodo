@@ -52,22 +52,29 @@ rules.
 ## Recap
 
 **Recap** in the sidebar reports the work recorded in a week, month, quarter, year, or a
-custom range, across all workspaces or narrowed to one workspace or label. It is built only
-from recorded facts: status changes and their reasons, decision notes, references, and the
-completion notes you write. Commit and pull request figures recorded by earlier versions
+custom range, across all workspaces or narrowed to one workspace or label. Its numbers and
+lists come only from recorded facts: status changes and their reasons, decision notes,
+references, and the completion notes you write. An agent can write a summary of a period
+from them, shown in a section of its own. Commit and pull request figures recorded by earlier versions
 still show in the periods they cover.
 
-- A summary counts the tasks completed, awaiting completion, started, and planned, and
-  what was completed by type and by workspace. Commits and pull request changes show
-  when a listed task links a pull request.
-- "Plan vs actual" compares estimates with active time and due dates with completion
-  dates, when tasks have them; a year adds a "Year in review" section.
-- Each task is listed once, under the most advanced milestone it reached in the period,
-  with its references and completion note.
-- Export & advanced copies the recap as Markdown, saves it as Markdown, CSV, or a
-  snapshot, or prints it. Its "Show advanced details" adds the median lead, cycle,
-  active, and review times, the commit count, the time zone, and saved recaps; the
-  choice is kept in the browser.
+- One line of numbers counts completed tasks, tasks ended without changes, remaining
+  work, and commits, leaving out any that are zero. Pull request changes show when there
+  are values.
+- A month, a quarter, or more than 31 days counts its completed tasks by week, and a year
+  by month. Pressing one opens the recap of that week or month.
+- In a shorter period, more than 10 completed tasks are sorted into "New and changed",
+  "Fixed", "Looked into", "Upkeep and checks", and "Ended without changes", with
+  follow-ups folded under the task they came from. 10 or fewer form one list in any
+  period, each with the first sentence of its completion note.
+- "Remaining work" lists the tasks with activity in the period that weren't completed in
+  it and are still open. A task's "Details" holds its labels, full completion note, time,
+  waits, and commits.
+- "Time and plan" shows median durations, estimates against active time, due dates met,
+  and late tasks, when there are any. A year adds a "Year in review" section.
+- Export copies the recap as Markdown, saves it as Markdown or CSV, prints it, or changes
+  the recap's time zone. The Markdown and the printout start with the period's summary when
+  it has one. Recaps saved by earlier versions can still be opened and deleted.
 
 The recap is the source for status updates and a year-end report.
 [docs/architecture.md](docs/architecture.md#review) defines each number.
@@ -113,6 +120,9 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 - A current browser to use the web app
 - git, for Dori: the install script sets Dori up with Toodo, with omo and hc (see
   [dori/README.md](dori/README.md))
+- [gh](https://cli.github.com), for Dori's GitHub work: signed in on the Toodo host
+  (`gh auth login`, `gh auth setup-git`). Every other machine that runs agents needs a git
+  sign-in for GitHub. The toodo.dev GitHub App only delivers webhooks.
 
 Without a terminal, get the desktop app for your system from
 [toodo.dev](https://toodo.dev/#install): it installs and starts the server for you (see

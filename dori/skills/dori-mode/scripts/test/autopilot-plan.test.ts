@@ -4,25 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
-import { contractVersion, type Plan, planTask, snapshotGuidelines, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
+import { contractVersion, type Plan, planTask, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
+import { resultInstructions } from "../src/lane-result.ts";
 import { doneSyntaxErrors, parseSignal } from "../src/signals.ts";
-import { ToodoClient, type ToodoFetch, type ToodoGuideline, ToodoUnreadable } from "../src/toodo-client.ts";
+import { ToodoClient, type ToodoFetch, ToodoUnreadable } from "../src/toodo-client.ts";
 
 const WS = 7;
 
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `## Purpose\ndo ${id}\n\n## Background\nwhy ${id}`, status: "planned", resolution: null,
-  dependsOn: [], refs: ["owner:discord:c/m", "repo:Dubusoft/dori-mode"], criteria: [{ text: "tests pass", kind: "manual" }],
+  dependsOn: [], refs: ["owner:discord:c/m", "repo:Dubusoft/dori-mode"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }],
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
-const rule: ToodoGuideline = { id: 2, workspaceId: WS, kind: "rule", effect: "unrated", body: "Write reports in Korean.", updatedAt: 100 };
-const memory: ToodoGuideline = { id: 1, workspaceId: WS, kind: "memory", effect: "unrated", body: "CI runs the typecheck only.", updatedAt: 90 };
-
-type Over = { tasks?: ToodoTask[]; guidelines?: ToodoGuideline[]; mergeBase?: string; workspaceRepository?: string | null; reportFile?: string; repoFacts?: RepoFacts };
+type Over = { tasks?: ToodoTask[]; mergeBase?: string; workspaceRepository?: string | null; reportFile?: string; repoFacts?: RepoFacts };
 const plan = (t: ToodoTask, over: Over = {}): Plan => planTask({
-  task: t, tasks: new Map((over.tasks ?? [t]).map((x) => [x.id, x])), guidelines: over.guidelines ?? [rule, memory],
+  task: t, tasks: new Map((over.tasks ?? [t]).map((x) => [x.id, x])),
   config: { mergeBase: over.mergeBase ?? DEFAULT_AUTOPILOT.mergeBase },
   workspaceRepository: over.workspaceRepository === undefined ? "dubusoft/dori-mode" : over.workspaceRepository,
   ...(over.reportFile === undefined ? {} : { reportFile: over.reportFile }),
@@ -72,7 +70,7 @@ test("without a mode: ref the mode is judged from the content: investigation or 
   expect(mode({ title: "읽기 전용 RPC가 검토 대기 알림을 삼킴" })).toMatchObject({ mode: "ulw" });
   // One weak signal is not enough; two are.
   expect(mode({ description: "Measure first." })).toMatchObject({ mode: "ulw" });
-  const five = Array.from({ length: 5 }, (_, i) => ({ text: `criterion ${i}`, kind: "manual" as const }));
+  const five = Array.from({ length: 5 }, (_, i) => ({ id: i + 1, text: `criterion ${i}`, kind: "manual" as const }));
   expect(mode({ description: "Split it across repos.", criteria: five }))
     .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: wide scope (\"across repos\"), 5 criteria" });
 });
@@ -92,14 +90,6 @@ test("a machine: ref pins the contract and the brief to that machine; without on
   expect(pinned.brief).not.toContain("- machine:home-server");
   expect(ready(plan(task(1))).contract.machine).toBeUndefined();
   expect(contractVersion(task(1, { refs: [...task(1).refs, "machine:home-server"] }))).not.toBe(contractVersion(task(1)));
-});
-
-test("the guideline snapshot keeps the task workspace's guidelines by id and its hash follows their content", () => {
-  const other: ToodoGuideline = { ...rule, id: 3, workspaceId: 9 };
-  const { contract } = ready(plan(task(1), { guidelines: [rule, other, memory] }));
-  expect(contract.guidelines.guidelines.map((g) => g.id)).toEqual([1, 2]);
-  expect(contract.guidelines.hash).toBe(snapshotGuidelines(WS, [memory, rule]).hash);
-  expect(snapshotGuidelines(WS, [memory, { ...rule, body: "changed", updatedAt: 101 }]).hash).not.toBe(contract.guidelines.hash);
 });
 
 // Repo from the workspace, or none
@@ -214,7 +204,11 @@ test("a repo without CI records ci false and its brief tells the lane an open PR
   const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasCi: false }) }));
   expect(contract).toMatchObject({ base: "dev", ci: false });
   expect(brief).toContain("- 이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다.");
+  expect(brief).toContain("슈퍼바이저가 dev 브랜치에 머지한다");
+  expect(brief).not.toContain("오너가 머지한다");
   expect(brief).not.toContain("브랜치가 없어");
+  const mainOnly = ready(plan(task(1), { repoFacts: facts({ hasCi: false, hasMergeBase: false }) }));
+  expect(mainOnly.brief).toContain("슈퍼바이저는 dev 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다.");
 });
 
 test("without repo facts the contract keeps the configured base and names no CI state", () => {
@@ -237,7 +231,7 @@ test("an approval binds to its version: it holds while the content does and is s
   const approved = { ...t, refs: [...t.refs, `approved:${version}`] };
   expect(ready(plan(approved)).contract.approvedVersion).toBe(version);
   expect(contractVersion({ ...approved, refs: [...approved.refs, "lane:ap-1-1"], status: "in_progress" })).toBe(version);
-  const rescoped = { ...approved, criteria: [...t.criteria, { text: "docs updated", kind: "manual" }] };
+  const rescoped = { ...approved, criteria: [...t.criteria, { id: 12, text: "docs updated", kind: "manual" }] };
   expect(contractVersion(rescoped)).not.toBe(version);
   expect(plan(rescoped)).toEqual({ kind: "review", taskId: 1, version: contractVersion(rescoped), reasons: ["approval-stale"] });
 });
@@ -247,25 +241,13 @@ test("validBranch follows git's branch name rules", () => {
   for (const bad of ["", "-x", "a..b", "a b", "a~1", "x.lock", "x/", "/x", "a//b", "a/.b", "a@{1", "a:b", "x."]) expect(validBranch(bad)).toBe(false);
 });
 
-test("the snapshot and the brief leave out memories rated no_effect or harmful and keep helped ones", () => {
-  const helped: ToodoGuideline = { ...memory, id: 4, effect: "helped", body: "Helped memory." };
-  const noEffect: ToodoGuideline = { ...memory, id: 5, effect: "no_effect", body: "No-effect memory." };
-  const harmful: ToodoGuideline = { ...memory, id: 6, effect: "harmful", body: "Harmful memory." };
-  const { contract, brief } = ready(plan(task(1), { guidelines: [rule, memory, helped, noEffect, harmful] }));
-  expect(contract.guidelines.guidelines.map((g) => g.id)).toEqual([1, 2, 4]);
-  expect(brief).toContain("- Helped memory.");
-  expect(brief).not.toContain("No-effect memory.");
-  expect(brief).not.toContain("Harmful memory.");
-  expect(snapshotGuidelines(WS, [memory]).hash).not.toBe(snapshotGuidelines(WS, [{ ...memory, effect: "helped" }]).hash);
-});
-
 // Template brief
 
-test("the brief carries the title, description, criteria, dependencies, refs, guidelines and contract, without the lane footer", () => {
+test("the brief carries the title, description, criteria, dependencies, refs and contract, without the lane footer", () => {
   const dep = task(5, { title: "prerequisite", status: "done", resolution: "merged" });
   const t = task(958, {
     title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "see:#12"],
-    criteria: [{ text: "tests pass", kind: "manual" }, { text: "health", kind: "url", target: "https://x.test/health" }],
+    criteria: [{ id: 11, text: "tests pass", kind: "manual" }, { id: 12, text: "health", kind: "url", target: "https://x.test/health" }],
   });
   const { brief, contract } = ready(plan(t, { tasks: [dep, t] }));
   expect(brief).toBe([
@@ -274,8 +256,10 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "## Purpose\ndo 958\n\n## Background\nwhy 958",
     "",
     "## 완료 기준",
-    "- tests pass (manual)",
-    "- health (url: https://x.test/health)",
+    resultInstructions,
+    "",
+    "- #11: tests pass (manual)",
+    "- #12: health (url: https://x.test/health)",
     "",
     "## 의존성",
     "- #5 prerequisite (done, merged)",
@@ -284,22 +268,13 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "- owner:discord:c/m",
     "- see:#12",
     "",
-    "## 워크스페이스 가이드라인",
-    "규칙은 모두 따른다.",
-    "",
-    "### 규칙",
-    "- Write reports in Korean.",
-    "",
-    "### 메모",
-    "- CI runs the typecheck only.",
-    "",
     "## 실행 계약",
     "- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.",
-    "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
+    "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 결과를 자세히 쓰고, 기준별 근거는 result.json에 쓴 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 result.json에 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",
     "- 모드 ulw (judged from the task: no investigation, wide-scope or staged signal)",
-    `- 계약 버전 ${contract.version}, 가이드라인 스냅샷 ${contract.guidelines.hash}`,
+    `- 계약 버전 ${contract.version}`,
     "",
   ].join("\n"));
   expect(brief).not.toContain("Lane footer");
@@ -328,14 +303,13 @@ test("a blog-post task gets the narrative bullet in its contract; a plain task d
   expect(plain.brief).not.toContain("겪은 일 -> 문제");
 });
 
-test("a brief without dependencies, other refs or guidelines leaves those sections out", () => {
-  const { brief } = ready(plan(task(1, { refs: [] }), { guidelines: [] }));
+test("a brief without dependencies or other refs leaves those sections out", () => {
+  const { brief } = ready(plan(task(1, { refs: [] })));
   expect(brief).not.toContain("## 의존성");
   expect(brief).not.toContain("## 참조");
-  expect(brief).not.toContain("## 워크스페이스 가이드라인");
 });
 
-// Toodo guidelines read
+// Workspace repository read
 
 let dir: string;
 let tokenFile: string;
@@ -348,16 +322,6 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-test("guidelines posts list_guidelines with the workspace id and returns the guidelines", async () => {
-  const calls: { url: string; body: unknown }[] = [];
-  const fetch: ToodoFetch = async (url, init) => {
-    calls.push({ url, body: JSON.parse(init.body as string) });
-    return json(200, [{ ...rule, createdAt: 50 }]);
-  };
-  expect(await new ToodoClient({ url: "http://toodo.test/", tokenFile }, { fetch }).guidelines(WS)).toEqual([rule]);
-  expect(calls).toEqual([{ url: "http://toodo.test/api/rpc/list_guidelines", body: { workspaceId: WS } }]);
-});
-
 test("workspaceRepository posts get_workspace with the id and returns its repository, null when absent or unknown", async () => {
   const calls: { url: string; body: unknown }[] = [];
   const replies = [json(200, { id: WS, name: "w", repository: "Dubusoft/toodo" }), json(200, { id: WS, name: "w", repository: null }), json(404, { error: "x" })];
@@ -369,22 +333,9 @@ test("workspaceRepository posts get_workspace with the id and returns its reposi
   expect(await bad.workspaceRepository(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
 });
 
-test("a guideline without an effect reads as unrated", async () => {
-  const { effect: _effect, ...old } = rule;
-  const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [old]) });
-  expect(await client.guidelines(WS)).toEqual([rule]);
-});
-
-test("a guideline of an unknown kind or effect or a reply that is not a list is ToodoUnreadable", async () => {
-  for (const reply of [[{ ...rule, kind: "note" }], [{ ...rule, effect: "great" }], { error: "x" }]) {
-    const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, reply) });
-    expect(await client.guidelines(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
-  }
-});
-
 // Task lanes (dori launch --task): the contract without the autopilot-only checks, and the policy from refs only
 const lanePlan = (t: ToodoTask, over: Over = {}, options: Omit<Parameters<typeof taskContract>[1], "autopilot"> = {}): Plan => taskContract({
-  task: t, tasks: new Map([[t.id, t]]), guidelines: [], config: { mergeBase: DEFAULT_AUTOPILOT.mergeBase },
+  task: t, tasks: new Map([[t.id, t]]), config: { mergeBase: DEFAULT_AUTOPILOT.mergeBase },
   workspaceRepository: over.workspaceRepository === undefined ? "dubusoft/dori-mode" : over.workspaceRepository, reportFile: REPORT,
 }, { autopilot: false, ...options });
 

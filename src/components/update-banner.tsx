@@ -8,17 +8,24 @@ import { tonePanel } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { platform, type AppUpdate } from "@/platform";
 import { dismissNewBuild, newBuild, reloadIntoNewBuild, subscribeNewBuild } from "@/web/build";
+import { reachability, subscribeReachability } from "@/web/connection";
 
 /**
  * Offers one update at a time, as a toast fixed over the page: the desktop app's own once its shell has it downloaded
- * and ready, else a newer build of the web app. The app's update wins, since restarting into it brings the build its
- * release bundles.
+ * and ready, or the mobile app's live update once its web bundle is downloaded and queued, else a newer build of the
+ * web app. The app's update wins, since restarting into it brings the build its release bundles.
+ * While the server does not answer, the connection-lost toast takes this place (`offline-screen.tsx`) and the offer
+ * waits, as a reload needs the server; the offer returns once the server answers again.
  */
 export function UpdateBanner() {
   const appUpdate = platform.appUpdate;
   const ready = useReadyAppUpdate(appUpdate);
   // Later hides the version on offer for the rest of this page's life; one readied after it is offered again.
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const reach = useSyncExternalStore(subscribeReachability, reachability);
+  if (reach === "unreachable" || reach === "retrying") {
+    return null;
+  }
   return appUpdate !== undefined && ready !== null && ready !== dismissed ? (
     <AppUpdateBanner
       appUpdate={appUpdate}
@@ -38,7 +45,10 @@ function focusPage() {
   document.querySelector("main")?.focus();
 }
 
-/** Offers to restart the desktop app into the update its shell downloaded, which installs anyway when Toodo quits. */
+/**
+ * Offers to restart the app into the update its shell downloaded. The desktop app installs it anyway when Toodo quits;
+ * the mobile app applies its live update the next time the person leaves the app.
+ */
 function AppUpdateBanner({ appUpdate, version, onLater }: {
   appUpdate: AppUpdate;
   version: string;
@@ -56,7 +66,11 @@ function AppUpdateBanner({ appUpdate, version, onLater }: {
   });
   // The spinner of a pending restart shows at full strength, where a disabled button's label would fade.
   return (
-    <UpdateOffer region={t.region} title={t.title(version)} description={t.description}>
+    <UpdateOffer
+      region={t.region}
+      title={t.title(version)}
+      description={platform.kind === "capacitor" ? t.mobileDescription : t.description}
+    >
       <Button
         size="sm"
         variant="primary"
@@ -135,8 +149,7 @@ function UpdateOffer({
       aria-label={region}
       data-update-offer
       // The toast sits at the top centre of the screen: on a phone below the header's menu button and under the
-      // drawer's z-30 backdrop; from md up 1rem below the top edge, over the page header and above the sidebar and
-      // the floating chat.
+      // drawer's z-30 backdrop; from md up 1rem below the top edge, over the page header and above the sidebar.
       className={cn(
         "fixed inset-x-2 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
         "md:top-[calc(1rem+env(safe-area-inset-top))] md:z-50",

@@ -1,4 +1,4 @@
-import { listPanes, readScreen, sendGuarded, statusLookup } from "../panes.ts";
+import { readScreen, sendGuarded, statusLookup } from "../panes.ts";
 import { RUN_KILL_GRACE_MS, RUN_TIMEOUT_CODE, type Clock, type Runner } from "../run.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import type { CommandResults, ExecutionOutcome, GoalOutcome, PauseStep, StartupVerdict } from "./protocol.ts";
@@ -12,27 +12,42 @@ import type { CommandResults, ExecutionOutcome, GoalOutcome, PauseStep, StartupV
  * The lead's recovery path also uses `resumeArgv`.
  */
 
-export type ControlDeps = { readonly run: Runner; readonly clock: Clock };
+type ControlDeps = { readonly run: Runner; readonly clock: Clock };
 
 // What the goal command prints (senpi goal/command-registration.ts): its new status, or that there is no goal,
 // in which case nothing can auto-continue either.
 // Whole lines only, so a lane's own output that merely mentions them does not count. omo prints the no-goal
 // reply with an "Error: " prefix (issue #23); only that reply may carry it.
 export const PAUSED_SHOWN = /^\s*(?:Goal paused|(?:Error:\s*)?cannot update goal: no goal exists)\s*$/gm;
-export const RESUMED_SHOWN = /^\s*(?:Goal active|(?:Error:\s*)?cannot update goal: no goal exists)\s*$/gm;
-export const READ_BACK_TRIES = 8;
-export const READ_BACK_MS = 700;
+const RESUMED_SHOWN = /^\s*(?:Goal active|(?:Error:\s*)?cannot update goal: no goal exists)\s*$/gm;
+const READ_BACK_TRIES = 8;
+const READ_BACK_MS = 700;
 /** How many screen lines a goal command read-back compares. */
 const GOAL_SCREEN_LINES = 200;
 
 const count = (screen: string, shown: RegExp): number => screen.match(shown)?.length ?? 0;
 
+/** omo's hint on a transcript scrolled up, as an owner watching the lane in the web app can leave it, hiding new lines. */
+const SCROLLED_UP = /\bJump to latest message\b/;
+
+/** The lane's latest screen lines; a transcript scrolled up is returned to its end first, as omo's hint says. */
+const latestScreen = async (deps: ControlDeps, pane: string): Promise<string> => {
+  let screen = await readScreen(deps.run, pane, GOAL_SCREEN_LINES);
+  if (!SCROLLED_UP.test(screen)) return screen;
+  await sessionRuntime(deps.run).key(pane, "end");
+  for (let attempt = 0; attempt < READ_BACK_TRIES && SCROLLED_UP.test(screen); attempt++) {
+    if (attempt > 0) await deps.clock.sleep(READ_BACK_MS);
+    screen = await readScreen(deps.run, pane, GOAL_SCREEN_LINES);
+  }
+  return screen;
+};
+
 /** Sends a goal command and confirms it from the screen: one more matching line than before it was sent. */
 export const goalCommand = async (deps: ControlDeps, pane: string, text: string, shown: RegExp): Promise<GoalOutcome> => {
-  const before = count(await readScreen(deps.run, pane, GOAL_SCREEN_LINES), shown);
+  const before = count(await latestScreen(deps, pane), shown);
   if ((await sendGuarded(deps.run, pane, text)) === "failed") return "failed";
   for (let attempt = 0; attempt < READ_BACK_TRIES; attempt++) {
-    if (count(await readScreen(deps.run, pane, GOAL_SCREEN_LINES), shown) > before) return "confirmed";
+    if (count(await latestScreen(deps, pane), shown) > before) return "confirmed";
     await deps.clock.sleep(READ_BACK_MS);
   }
   return "unconfirmed";
@@ -65,7 +80,9 @@ export const pause = async (deps: ControlDeps, pane: string, step: PauseStep = "
     goal = await goalCommand(deps, pane, "/goal pause", PAUSED_SHOWN);
     if (step === "goal" || goal !== "confirmed") return { goal };
   }
-  const working = await isWorking(deps, pane);
+  // A status that cannot be read may hide a running turn, so it is stopped and read back like one.
+  const { status, error } = await statusLookup(deps.run, pane);
+  const working = status === "working" || error !== undefined;
   const stopped = !working || (await stopTurn(deps, pane));
   return { ...(goal ? { goal } : {}), working, stopped };
 };
@@ -74,7 +91,7 @@ export const pause = async (deps: ControlDeps, pane: string, step: PauseStep = "
  * omo's footer on a session whose turn Escape cut ("Paused · N updates held · type to continue, /resume to resume"),
  * the same footer supervise-lead-lifecycle.ts `PAUSED` reads on the lead.
  */
-export const ESC_PAUSED = /\bPaused\b.*\/resume\b/;
+const ESC_PAUSED = /\bPaused\b.*\/resume\b/;
 
 /** Sent to a lane whose turn did not start after `/goal resume`: a message releases a held session. */
 export const RESUME_TEXT = "dori resume: this lane is resumed. Continue your lane work.";
@@ -92,14 +109,19 @@ const turnRuns = async (deps: ControlDeps, pane: string): Promise<boolean> => {
  * does not prove the lane runs: a held session (an aborted turn, a human wait) stays idle after it. A session whose
  * turn the pause cut with Escape shows omo's paused footer and gets `/resume`, which continues that turn; a session
  * without the footer (no turn was cut) gets none. When still no turn starts, one message is sent to release the hold,
- * and the turn is read back again; still idle is `held`.
+ * and the turn is read back again; still idle is `held`. The agent of an `ownerDriven` lane may have been waiting for
+ * its owner when it was paused: idle with no cut turn, it is told nothing and is `waiting`.
  */
-export const resume = async (deps: ControlDeps, pane: string, releaseRpc?: (text: string) => Promise<boolean>): Promise<CommandResults["lane.resume"]> => {
+export const resume = async (
+  deps: ControlDeps, pane: string, releaseRpc?: (text: string) => Promise<boolean>, ownerDriven = false,
+): Promise<CommandResults["lane.resume"]> => {
   const goal = await goalCommand(deps, pane, "/goal resume", RESUMED_SHOWN);
   if (goal !== "confirmed") return { goal };
   let execution: ExecutionOutcome = "running";
-  if (ESC_PAUSED.test(await readScreen(deps.run, pane))) await sendGuarded(deps.run, pane, "/resume");
+  const cut = ESC_PAUSED.test(await readScreen(deps.run, pane));
+  if (cut) await sendGuarded(deps.run, pane, "/resume");
   if (!(await turnRuns(deps, pane))) {
+    if (ownerDriven && !cut) return { goal, execution: "waiting" };
     const sent = releaseRpc ? await releaseRpc(RESUME_TEXT) : (await sendGuarded(deps.run, pane, RESUME_TEXT)) === "sent";
     execution = sent && (await turnRuns(deps, pane)) ? "running" : "held";
   }
@@ -111,13 +133,13 @@ export const resume = async (deps: ControlDeps, pane: string, releaseRpc?: (text
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Leave 45 s of the 90 s lane.start/recover reply budget for setup and reply delivery. */
-export const STARTUP_BUDGET_MS = 45_000;
+const STARTUP_BUDGET_MS = 45_000;
 export const STARTUP_POLL_MS = 2_000;
 export const STARTUP_POLLS = Math.floor(STARTUP_BUDGET_MS / STARTUP_POLL_MS);
 export const STARTUP_READY_READS = 2;
 const STARTUP_PROCESS_PROBE_MS = 5_000;
 /** How many screen lines a startup check scans. */
-export const STARTUP_SCREEN_LINES = 40;
+const STARTUP_SCREEN_LINES = 40;
 
 const FAILURE_WORDS = /Cannot find module|All fallback models failed|No API key|model_not_available|usage limit|rate limit|quota|Session crashed|unknown provider|token (?:has )?expired|sign-in expired|401 Unauthorized|authentication_error|not logged in|please (?:run \/)?log ?in/i;
 /** Without an "Error:" prefix a failure must be the start of the line, never a word inside prose. */
@@ -221,25 +243,23 @@ export const startupPoll = async (
   return { verdict: "unconfirmed", detail: `${why}; last lines: ${lastLines(screen)}` };
 };
 
-/** Whether `pane` is in hc's pane list of this host (a list that cannot be read answers false). */
-export const paneListed = async (run: Runner, pane: string): Promise<boolean> => {
-  try { return (await listPanes(run)).some((p) => p.pane_id === pane); } catch { return false; }
-};
-
 // ---------------------------------------------------------------------------------------------------------------
 // Session resume
 // ---------------------------------------------------------------------------------------------------------------
 
-/** omo's flag that continues an existing session file or id (`omo --session <path|id>`). */
-export const RESUME_FLAG = "--session";
+/**
+ * omo's flags that carry an earlier session into a launch: `--session <id>` continues it (only from the cwd it belongs
+ * to; elsewhere omo stops to ask), `--fork <id>` copies its messages into a new session of the launch cwd.
+ */
+export type ResumeFlag = "--session" | "--fork";
 
 /**
- * The agent argv that resumes `session` instead of starting fresh: `--session <id>` before the prompt. Undefined when
- * it cannot (no {prompt} slot, the template already picks a session, or an id that is not a plain token).
+ * The agent argv that resumes `session` instead of starting fresh: `flag <id>` (default `--session`) before the prompt.
+ * Undefined when it cannot (no {prompt} slot, the template already picks a session, or an id that is not a plain token).
  */
-export const resumeArgv = (template: readonly string[], session: string | undefined): string[] | undefined => {
+export const resumeArgv = (template: readonly string[], session: string | undefined, flag: ResumeFlag = "--session"): string[] | undefined => {
   if (!session || !/^[\w.:/-]+$/.test(session) || session.startsWith("-")) return undefined;
   if (template.some((part) => /^--(?:session|session-id|resume|continue|fork)(?:=|$)|^-[rc]$/.test(part))) return undefined;
   const at = template.findIndex((part) => part.includes("{prompt}"));
-  return at < 1 ? undefined : [...template.slice(0, at), RESUME_FLAG, session, ...template.slice(at)];
+  return at < 1 ? undefined : [...template.slice(0, at), flag, session, ...template.slice(at)];
 };

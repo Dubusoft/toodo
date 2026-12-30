@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 
 import {
   type AutopilotConfig, autopilotLaneKey, candidatesJson, type CandidatesReport, formatCandidates, type HostSummary, type Hosts, judgeAll,
-  LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText, pendingReservations, type QuotaAccount,
+  LAUNCH_ACTION, laneKeyOf, laneRuns, ledgerRows, ledgerState, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText, pendingReservations, type QuotaAccount,
   quotaAccountText, quotaSplit, type QuotaSummary, type Reason, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask, type Verdict,
 } from "./autopilot.ts";
 import { autopilotQuotaProviders, type ClaudeSkip, type ClaudeUsage, readUsage } from "./claude-quota.ts";
@@ -12,10 +12,10 @@ import { sharedQuotaLookup } from "./quota-cache.ts";
 import { ageText, type QuotaCacheNote } from "./quota-presentation.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { OPEN_STATES, type OperationState, type OperationStore, plan, settleOperation } from "./operations.ts";
-import { machinePin, planTask } from "./autopilot-plan.ts";
+import { machinePin, planTask, workspaceRepo } from "./autopilot-plan.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { hostSummary, machineHosts } from "./launch-service.ts";
-import { checkMachine, type WorkspaceHome } from "./placement.ts";
+import { checkMachine, type PlacementInput } from "./placement.ts";
 import { ToodoClient, ToodoUnreadable } from "./toodo-client.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
@@ -31,7 +31,7 @@ import { contractFixes } from "./autopilot-tick.ts";
  * refuses to reserve, and refuses to settle a reservation an executor sequence owns, so one task never has two launchers.
  */
 
-export const AUTOPILOT_USAGE = [
+const AUTOPILOT_USAGE = [
   "usage: dori autopilot candidates [--tasks 12,13] [--json]",
   "       dori autopilot launch <taskId> [--launched <laneKey> | --failed | --ambiguous] [--note TEXT]",
   "       dori autopilot rearm <taskId> [--note TEXT]",
@@ -62,44 +62,8 @@ export const readPause = (path: string): Pause | undefined => {
 
 const pauseText = (p: Pause): string => `since ${p.since}${p.reason ? `: ${p.reason}` : ""}`;
 
-/**
- * The hold file: present while a runner upgrade holds launches. Unlike a pause it expires on its own (`until`), so a
- * crashed upgrade never stops autopilot for good.
- */
-export const autopilotHoldPath = (stateDir: string): string => join(stateDir, "autopilot-hold.json");
-
 /** The launch lock every autopilot launch holds through its whole sequence, `lane.start` included. */
 export const autopilotLaunchLockPath = (stateDir: string): string => join(stateDir, "autopilot-launch.lock.sqlite");
-
-/** What stops launches: a pause, or a hold (the only one with `until`, epoch ms). */
-export type LaunchStop = Pause & { readonly until?: number };
-
-/**
- * Holds autopilot launches until `until` (epoch ms): a runner upgrade holds them so a runner restart never lands on a
- * `lane.start` in flight. Writing again renews the hold.
- */
-export const holdAutopilot = (stateDir: string, reason: string, until: number, now: number): void => {
-  const path = autopilotHoldPath(stateDir);
-  mkdirSync(dirname(path), { recursive: true });
-  replaceFileAtomic(path, `${JSON.stringify({ since: new Date(now).toISOString(), reason, until })}\n`, 0o666);
-};
-
-/** Lifts the hold; a missing file is fine. */
-export const releaseAutopilotHold = (stateDir: string): void => { rmSync(autopilotHoldPath(stateDir), { force: true }); };
-
-/**
- * What stops launches at `now`: the pause in force, else the hold next to the pause file while its `until` is ahead. A
- * missing, unparseable, until-less or expired hold is not in force: a hold always ends, so it never fails closed.
- */
-export const readLaunchStop = (pauseFile: string, now: number): LaunchStop | undefined => {
-  const pause = readPause(pauseFile);
-  if (pause) return pause;
-  try {
-    const raw = JSON.parse(readFileSync(autopilotHoldPath(dirname(pauseFile)), "utf8")) as { since?: unknown; reason?: unknown; until?: unknown };
-    if (typeof raw.until !== "number" || !(raw.until > now)) return undefined;
-    return { since: typeof raw.since === "string" ? raw.since : "?", reason: typeof raw.reason === "string" ? raw.reason : null, until: raw.until };
-  } catch { return undefined; }
-};
 
 const writePause = (path: string, pause: Pause): void => {
   mkdirSync(dirname(path), { recursive: true });
@@ -127,8 +91,6 @@ export type JudgeDeps = {
   readonly store: OperationStore;
   /** autopilotPausePath of the state dir. */
   readonly pauseFile: string;
-  /** Epoch ms now; a launch hold ends when it passes. */
-  readonly now: () => number;
   readonly toodo: () => ToodoReader;
   /** Keys of open registry lanes. */
   readonly openLanes: () => Promise<ReadonlySet<string>>;
@@ -147,27 +109,26 @@ export type JudgeDeps = {
   readonly contracts?: ContractDeps;
 };
 
-/** What checking a contract reads beyond the tasks: each workspace's guidelines and repository, and the lead's state dir. */
+/** What checking a contract reads beyond the tasks: each workspace's repository, and the lead's state dir. */
 export type ContractDeps = {
   readonly stateDir: string;
-  readonly toodo: () => Pick<ToodoClient, "guidelines" | "workspaceRepository">;
+  readonly toodo: () => Pick<ToodoClient, "workspaceRepository">;
 };
 
 /**
  * What the launch of each marked planned task in `ids` would refuse in its contract, read as the executor plans it
  * (planTask) but without the repo's facts: its review reasons (approval-stale left out: re-approving is the lead's
  * review, not a broken contract), or `files-missing: <paths>` for the lead files its brief names that do not exist.
- * Reads each workspace's guidelines and repository once; tasks with nothing to tell are left out.
+ * Reads each workspace's repository once; tasks with nothing to tell are left out.
  */
 const contractFindings = async (deps: ContractDeps, config: AutopilotConfig, tasks: ReadonlyMap<number, ToodoTask>, ids: readonly number[]): Promise<NonNullable<CandidatesReport["contracts"]>> => {
   const marked = ids.map((id) => tasks.get(id)).filter((t): t is ToodoTask => t !== undefined && t.autopilot && t.status === "planned");
   const reader = deps.toodo();
-  const workspaces = new Map(await Promise.all([...new Set(marked.map((t) => t.workspaceId))].map(async (id) =>
-    [id, await Promise.all([reader.guidelines(id), reader.workspaceRepository(id)])] as const)));
+  const repositories = new Map(await Promise.all([...new Set(marked.map((t) => t.workspaceId))].map(async (id) =>
+    [id, await reader.workspaceRepository(id)] as const)));
   return marked.flatMap((task) => {
-    const [guidelines, workspaceRepository] = workspaces.get(task.workspaceId)!;
     const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(task.id, 1));
-    const planned = planTask({ task, tasks, guidelines, config, workspaceRepository, reportFile });
+    const planned = planTask({ task, tasks, config, workspaceRepository: repositories.get(task.workspaceId), reportFile });
     const missing = planned.kind === "ready" ? missingLaneFiles(deps.stateDir, planned.brief, reportFile) : [];
     const findings = planned.kind === "review" ? planned.reasons.filter((r) => r !== "approval-stale")
       : missing.length ? [`files-missing: ${missing.join(" ")}`] : [];
@@ -185,13 +146,17 @@ const hostTasks = (tasks: ReadonlyMap<number, ToodoTask>, ids: readonly number[]
   return { taskId, ...(machine ? { machine } : {}), ...(task ? { workspaceId: task.workspaceId } : {}) };
 });
 
-/** Each workspace's machine (WorkspaceHome) among `tasks`' workspaces; one that cannot be read, or names none, is left out. */
-const workspaceHomes = async (client: ToodoClient, tasks: readonly HostTask[]): Promise<Map<number, WorkspaceHome>> => {
+type WorkspacePlacement = Pick<PlacementInput, "home" | "repo">;
+
+/** The machine and the repo each of `tasks`' workspaces names; a workspace that cannot be read is left out. */
+const workspacePlacements = async (client: ToodoClient, tasks: readonly HostTask[]): Promise<Map<number, WorkspacePlacement>> => {
   const ids = [...new Set(tasks.flatMap((t) => (t.workspaceId === undefined ? [] : [t.workspaceId])))];
   const read = await Promise.all(ids.map(async (id) => { try { return await client.workspace(id); } catch { return undefined; } }));
   return new Map(ids.flatMap((id, i) => {
-    const machine = read[i]?.machine?.trim();
-    return machine ? [[id, { machine, repository: read[i]!.repository }] as const] : [];
+    const workspace = read[i];
+    if (!workspace) return [];
+    const machine = workspace.machine?.trim(), repo = workspaceRepo(workspace.repository);
+    return [[id, { ...(machine ? { home: { machine, repository: workspace.repository } } : {}), ...(repo ? { repo } : {}) }] as const];
   }));
 };
 
@@ -205,6 +170,7 @@ export type TaskHosts = {
 export type AutopilotDeps = JudgeDeps & {
   /** Takes the autopilot launch lock (waits for it); the result releases it. */
   readonly lock: () => Promise<() => void>;
+  readonly now: () => number;
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
 };
@@ -249,14 +215,15 @@ const QUOTA_PROBE_MS = 30_000;
 /**
  * JudgeDeps over the live world: toodo-server, the registry's open lanes, the Claude quota and the can-launch check of
  * every machine a task's launch may be placed on (launch-service's machineHosts, without recording a launch verdict).
- * `dori autopilot` and the supervisor's tick share it. A task carries no repo or checkout, so it is placed like a launch
- * without one, the way the executor launches it: its `machine:` pin, else its workspace's machine (resolvePlacement), else
- * placement.defaultMachine, then the fallback machines. A workspace that cannot be read places as if it named no machine.
+ * `dori autopilot` and the supervisor's tick share it. A task carries no Done line or checkout, so it is placed like
+ * a launch without one: its `machine:` pin, else its workspace's machine (resolvePlacement), else
+ * placement.defaultMachine, then the machines it may move to, which have its workspace's repository when that names
+ * one. A workspace that cannot be read places as if it named neither.
  */
 export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry" | "tunables" | "clock">, store: OperationStore): JudgeDeps => ({
-  config: flow.config.autopilot, store, pauseFile: autopilotPausePath(flow.config.stateDir), now: flow.clock.now,
+  config: flow.config.autopilot, store, pauseFile: autopilotPausePath(flow.config.stateDir),
   toodo: () => new ToodoClient(flow.tunables.toodoEvents),
-  openLanes: async () => new Set((await flow.registry.open()).map((l) => l.key)),
+  openLanes: async () => laneRuns(await flow.registry.open()),
   laneTasks: async () => new Map((await flow.registry.open()).flatMap((l) => l.task === undefined ? [] : [[l.key, l.task] as const])),
   blockingDecisionTasks: () => new Set(pendingBlockingDecisions(readDecisions(flow.config.stateDir).decisions, {}).flatMap((d) => d.task === undefined ? [] : [d.task])),
   quota: () => within(QUOTA_PROBE_MS, async () => {
@@ -267,11 +234,10 @@ export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry"
     const { defaultMachine } = flow.config.placement;
     const probe = (machine: string) => within(PROBE_MS, async () => hostSummary(await checkMachine(flow.ops, flow.config, machine), flow.config.stateDir, flow.clock.now()), (why): HostSummary => ({ ok: false, reason: why }));
     try {
-      const homes = await within(PROBE_MS, () => workspaceHomes(new ToodoClient(flow.tunables.toodoEvents), tasks), () => new Map<number, WorkspaceHome>());
-      const inputs = tasks.map((t) => {
-        const home = t.workspaceId === undefined ? undefined : homes.get(t.workspaceId);
-        return { done: "", ...(t.machine ? { machine: t.machine } : {}), ...(home ? { home } : {}) };
-      });
+      const workspaces = await within(PROBE_MS, () => workspacePlacements(new ToodoClient(flow.tunables.toodoEvents), tasks), () => new Map<number, WorkspacePlacement>());
+      const inputs = tasks.map((t): PlacementInput => ({
+        done: "", ...(t.machine ? { machine: t.machine } : {}), ...(t.workspaceId === undefined ? {} : workspaces.get(t.workspaceId)),
+      }));
       const found = await machineHosts(flow, inputs, probe);
       return { defaultMachine, machines: found.machines, targets: new Map(tasks.map((t, i) => [t.taskId, found.targets[i]!])) };
     } catch (e) {
@@ -360,7 +326,7 @@ const readTasks = async (deps: AutopilotDeps, extraIds: readonly number[]): Prom
 export const judgeCandidates = async (deps: JudgeDeps, extraIds: readonly number[] = []): Promise<CandidatesReport> => {
   const read = await loadTasks(deps, extraIds);
   const { tasks, ids } = read;
-  const paused = readLaunchStop(deps.pauseFile, deps.now()) !== undefined;
+  const paused = readPause(deps.pauseFile) !== undefined;
   if (!ids.length) return { paused, slots: null, verdicts: [] };
   const failures = await ownerRefFailures(deps, read);
   const [openLanes, laneTasks, quota, found] = await Promise.all([deps.openLanes(), deps.laneTasks(), deps.quota(), deps.hosts(hostTasks(tasks, ids))]);
@@ -405,11 +371,9 @@ const candidates = async (deps: AutopilotDeps, json: boolean, extraIds: readonly
  */
 export const reserveAutopilot = async (deps: AutopilotDeps, taskId: number, attempt?: number): Promise<number> => {
   const refusePaused = (): boolean => {
-    const stop = readLaunchStop(deps.pauseFile, deps.now());
-    if (stop?.until !== undefined) {
-      deps.err(`AUTOPILOT_LAUNCH_REFUSED #${taskId} held by a runner upgrade until ${new Date(stop.until).toISOString()}${stop.reason ? `: ${stop.reason}` : ""}`);
-    } else if (stop) deps.err(`AUTOPILOT_LAUNCH_REFUSED #${taskId} paused ${pauseText(stop)} (dori autopilot resume lifts it)`);
-    return stop !== undefined;
+    const pause = readPause(deps.pauseFile);
+    if (pause) deps.err(`AUTOPILOT_LAUNCH_REFUSED #${taskId} paused ${pauseText(pause)} (dori autopilot resume lifts it)`);
+    return pause !== undefined;
   };
   if (refusePaused()) return 1;
   const read = await readTasks(deps, [taskId]);
@@ -485,7 +449,7 @@ const launch = async (deps: AutopilotDeps, positionals: readonly string[], v: Re
 /** What each HOLD reason waits on, for the rearm verdict. */
 const HOLD_NEXT: Readonly<Partial<Record<Reason, string>>> = {
   waiting: "the task's wait has not ended (end_wait in Toodo, or it ends at its time)",
-  paused: "autopilot is paused (dori autopilot resume)",
+  paused: "the task is paused (Resume in the app)",
   "lane-live": "a lane for the task is still live",
   "quota-unreadable": "no account has a usable quota read",
   "quota-over-threshold": "every account is spent",
@@ -503,7 +467,6 @@ const REFUSE_NEXT = (reason: Reason, taskId: number, attempt: number): string =>
     case "owner-ref-missing": case "criteria-missing": case "oracle-missing": case "experience-missing": return contractFixes([reason]);
     case "prerequisite-missing": return "a prerequisite is gone from Toodo; remove it with remove_dependency";
     case "prerequisite-open": return "complete the prerequisites first (or remove_dependency)";
-    case "prerequisite-not-adopted": return "a prerequisite was concluded not adopted; remove_dependency if the task no longer needs it";
     case "cross-workspace-prerequisite": return "a prerequisite lives in another workspace; remove_dependency";
     case "already-attempted": return "the attempts so far still refuse it";
     case "ledger-ambiguous": return `settle the ambiguous launch attempt (dori autopilot launch ${taskId} --failed)`;

@@ -35,20 +35,22 @@ export const ACTION_LIMIT = 10;
 const ACTION_KEY_LIMIT = 100;
 const ACTION_LABEL_LIMIT = 80;
 /** The most files one message carries. */
-export const ATTACHMENT_LIMIT = 10;
+const ATTACHMENT_LIMIT = 10;
 const FILE_NAME_LIMIT = 200;
 /** The most messages one search returns. */
 export const SEARCH_LIMIT = 100;
 const FORM_TITLE_LIMIT = 200;
 /** The most items one form asks. */
-export const FORM_ITEM_LIMIT = 30;
+const FORM_ITEM_LIMIT = 30;
 const FORM_ITEM_ID = /^[A-Za-z0-9_-]{1,16}$/;
-const FORM_QUESTION_LIMIT = 300;
+/** Forms show an agent's question, options, and descriptions as written, so they take as much as a message. */
+const FORM_QUESTION_LIMIT = CHAT_BODY_LIMIT;
 const FORM_DETAIL_LIMIT = 6;
 const FORM_DETAIL_LABEL_LIMIT = 40;
 const FORM_DETAIL_TEXT_LIMIT = 1000;
 const FORM_OPTION_LIMIT = 9;
-const FORM_OPTION_TEXT_LIMIT = 200;
+const FORM_OPTION_TEXT_LIMIT = CHAT_BODY_LIMIT;
+const FORM_OPTION_DESCRIPTION_LIMIT = CHAT_BODY_LIMIT;
 const FORM_ANSWER_TEXT_LIMIT = 1000;
 
 function hasControl(text: string): boolean {
@@ -79,8 +81,9 @@ function paragraph(text: string, what: string, limit: number): string {
 }
 
 /** A form to ask on a message: a one-line title and 1 to `FORM_ITEM_LIMIT` items, each with a unique ID of
- * letters, digits, `_`, or `-`, a question, at most 6 labelled details, 1 to 9 one-line options, and the
- * suggested option among them. */
+ * letters, digits, `_`, or `-`, a question, at most 6 labelled details, up to 9 one-line options, and the
+ * suggested option among them. An item with no options takes only a text answer: it must allow text and suggest
+ * nothing. */
 export function chatForm(form: B.ChatForm): ChatForm {
   const title = line(form.title, "form title", FORM_TITLE_LIMIT, false);
   if (form.items.length === 0 || form.items.length > FORM_ITEM_LIMIT) {
@@ -98,12 +101,21 @@ export function chatForm(form: B.ChatForm): ChatForm {
     if (item.details.length > FORM_DETAIL_LIMIT) {
       throw invalidInput(`${what} has ${item.details.length} details, more than ${FORM_DETAIL_LIMIT}`);
     }
-    if (item.options.length === 0 || item.options.length > FORM_OPTION_LIMIT) {
+    if (item.options.length > FORM_OPTION_LIMIT) {
       throw invalidInput(`${what} needs 1 to ${FORM_OPTION_LIMIT} options, not ${item.options.length}`);
+    }
+    if (item.options.length === 0 && (!item.allowText || item.recommend !== null)) {
+      throw invalidInput(
+        `${what} has no options, so it must take a text answer: set allow_text to true and recommend to null`,
+      );
+    }
+    if (item.oneTime && item.options.length > 0) {
+      throw invalidInput(`${what} asks for a one-time value, which is a text answer: give it no options`);
     }
     if (item.recommend !== null && (item.recommend < 1 || item.recommend > item.options.length)) {
       throw invalidInput(`${what} recommends option ${item.recommend}, but its options are 1 to ${item.options.length}`);
     }
+    const descriptions = optionDescriptions(item, what);
     items.push({
       id: item.id,
       question: paragraph(item.question, `the question of ${what}`, FORM_QUESTION_LIMIT),
@@ -112,11 +124,31 @@ export function chatForm(form: B.ChatForm): ChatForm {
         text: paragraph(detail.text, `a detail of ${what}`, FORM_DETAIL_TEXT_LIMIT),
       })),
       options: item.options.map((option) => line(option, `an option of ${what}`, FORM_OPTION_TEXT_LIMIT, false)),
+      ...(descriptions === null ? {} : { optionDescriptions: descriptions }),
       recommend: item.recommend,
       allowText: item.allowText,
+      ...(item.oneTime ? { oneTime: true } : {}),
     });
   }
   return { title, items };
+}
+
+/** The descriptions of `item`'s options, each trimmed text of at most `FORM_OPTION_DESCRIPTION_LIMIT`
+ * characters or `null`; `null` when none is given or every one is `null`. */
+function optionDescriptions(item: B.ChatFormItem, what: string): (string | null)[] | null {
+  const given = item.optionDescriptions;
+  if (given === undefined) return null;
+  if (given.length !== item.options.length) {
+    throw invalidInput(
+      `${what} has ${item.options.length} options but ${given.length} option descriptions; give one description per option, or null for an option without one`,
+    );
+  }
+  const descriptions = given.map((description, index) =>
+    description === null
+      ? null
+      : paragraph(description, `the description of option ${index + 1} of ${what}`, FORM_OPTION_DESCRIPTION_LIMIT),
+  );
+  return descriptions.every((description) => description === null) ? null : descriptions;
 }
 
 /** Answers to a form: each the 1-based choice of an option or text of at most 1000 characters, trimmed,
@@ -314,8 +346,10 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
           question: item.question,
           details: item.details.map((detail) => ({ label: detail.label, text: detail.text })),
           options: [...item.options],
+          ...(item.optionDescriptions === undefined ? {} : { optionDescriptions: [...item.optionDescriptions] }),
           recommend: item.recommend,
           allowText: item.allowText,
+          ...(item.oneTime ? { oneTime: true } : {}),
         })),
       },
       draft: m.form.draft.map(answer),
@@ -324,10 +358,20 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
         at: m.form.submitted.at,
         answerId: m.form.submitted.answerId,
         answers: m.form.submitted.answers.map(answer),
+        note: m.form.submitted.note,
       },
+      notice: m.form.notice,
     },
-    formOf: m.formOf === null ? null : { messageId: m.formOf.messageId, answers: m.formOf.answers.map(answer) },
+    formOf: m.formOf === null ? null : {
+      messageId: m.formOf.messageId,
+      answers: m.formOf.answers.map(answer),
+      note: m.formOf.note,
+    },
     choiceOf: m.choiceOf === null ? null : { messageId: m.choiceOf.messageId, key: m.choiceOf.key },
+    replyTo: m.replyTo === null ? null : {
+      messageId: m.replyTo.messageId,
+      original: m.replyTo.original === null ? null : { author: m.replyTo.original.author, body: m.replyTo.original.body },
+    },
     attachments: m.attachments.map(attachment),
   };
 }
@@ -356,6 +400,5 @@ export function thread(t: ChatThread): B.ChatThread {
     unread: t.unread,
     lastMessageAt: t.lastMessageAt,
     lastMessage: t.lastMessage,
-    stickyNoteId: t.stickyNoteId,
   };
 }

@@ -7,7 +7,7 @@ import { passthroughView } from "../src/sweep-view.ts";
 import { pauseLane, resumeLane } from "../src/pause.ts";
 import { type Lane, Registry, statusOf } from "../src/registry.ts";
 import type { Ran, Runner } from "../src/run.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World, withSqliteStore } from "./fakes.ts";
+import { depsFor, fakeClock, fakePull, fakeRunner, newWorld, withState, type World, withSqliteStore } from "./fakes.ts";
 
 // D4: every load-modify-save goes through the lane lock onto the fresh lane, so a field another process wrote between
 // the caller's load and its save (an objection, a pause, a claim, a progress post) survives, and no stale write happens.
@@ -79,21 +79,31 @@ test("done-flow: claim, objection and close from a stale lane keep the fields wr
   await objectDone(deps(T0 + MIN), stale, ["changelog missing"]);
   let after = await stored();
   expect(after).toMatchObject({ status: "not-done", lastProgressPost: "todo 3", claim: { evidence: "merged acme/app#1" } });
+  expect(after.objection).toEqual({ at: new Date(T0 + MIN).toISOString(), reasons: ["changelog missing"] });
   expect(after.history?.map((h) => h.status)).toEqual(["done-claimed", "not-done"]);
-  expect((await closeLane(deps(T0 + 2 * MIN), stale, "closed by lead")).closed).toBe(true);
+  const refused = await closeLane(deps(T0 + 2 * MIN), stale, "closed by lead");
+  expect(refused.closed).toBe(false);
+  expect(refused.lines[0]).toStartWith("REFUSED race-lane: the lane is not done");
+  expect(await stored()).toMatchObject({ status: "not-done", lastProgressPost: "todo 3" });
+  await claimDone(deps(T0 + 3 * MIN), stale, "merged acme/app#1");
+  expect((await closeLane(deps(T0 + 4 * MIN), stale, "closed by lead")).closed).toBe(true);
   after = await stored();
   expect(statusOf(after)).toBe("closed");
   expect(after).toMatchObject({ lastProgressPost: "todo 3", objection: { reasons: ["changelog missing"] } });
-  expect(after.history?.map((h) => h.status)).toEqual(["done-claimed", "not-done", "closed"]);
+  expect(after.history?.map((h) => h.status)).toEqual(["done-claimed", "not-done", "done-claimed", "closed"]);
   expect(staleWrites()).toEqual([]);
 });
 
 test("done-flow: an objection written while the claim is being settled stands and the lane is not closed", async () => {
   await deps(T0).registry.write(lane);
+  // Its `pr` signal reads live on a PR the claim bound nothing for, so the claim waits out the lead's window.
+  world.prList = [fakePull({ state: "MERGED", headRefName: "feat/held" })];
+  await deps(T0).registry.patch(lane.key, { done: "merged acme/app#1; pr acme/app feat/held" });
   await claimDone(deps(T0), lane, "merged acme/app#1");
   await watchTick(deps(T0 + MIN));
-  // The objection lands while the runner reads the Done signals back.
-  const d = racingOps(T0 + 6 * MIN, "inspect", (_lane, want) => want.done !== undefined, async () => objectDone(deps(T0 + 6 * MIN), await stored(), ["lead objected"]));
+  // The objection lands while the settle reads the lane back (GitHub Done signals are checked on the host, so the
+  // runner's inspect carries no Done payload).
+  const d = racingOps(T0 + 6 * MIN, "inspect", (_lane, want) => want.git === true, async () => objectDone(deps(T0 + 6 * MIN), await stored(), ["lead objected"]));
   const lines = await watchTick(d);
   expect(lines).toEqual(["LANE_SETTLE_SKIPPED race-lane is now not-done; the done claim being settled was superseded, not closed"]);
   expect(await stored()).toMatchObject({ status: "not-done", objection: { reasons: ["lead objected"] } });
@@ -115,12 +125,12 @@ test("pause: pause and resume from a stale lane keep an objection and progress p
   expect(staleWrites()).toEqual([]);
 });
 
-test("freshness: a pause written while the sweep nudges the lane stands; only the nudge time is saved", async () => {
+test("freshness: a pause written while the sweep reads the lane stands; only the escalation fields are saved", async () => {
   await deps(T0).registry.write(lane);
-  const d = racingOps(T0 + 20 * MIN, "send", (_lane, text) => text.startsWith("[LEAD] your session has been idle"), () => elsewhere({ status: "paused", pausedFrom: "working" }));
+  const d = racingOps(T0 + 40 * MIN, "status", () => true, () => elsewhere({ status: "paused", pausedFrom: "working" }));
   const acts = await freshnessTick(d, passthroughView(d.ops));
-  expect(acts.map((a) => a.kind)).toContain("nudged");
-  expect(await stored()).toMatchObject({ status: "paused", pausedFrom: "working", lastNudgeAt: T0 + 20 * MIN });
+  expect(acts.map((a) => a.kind)).toContain("idle-escalate");
+  expect(await stored()).toMatchObject({ status: "paused", pausedFrom: "working", idleEscalations: 1, lastIdleEscalateAt: T0 + 40 * MIN });
   expect(staleWrites()).toEqual([]);
 });
 

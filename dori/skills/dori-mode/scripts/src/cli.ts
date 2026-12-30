@@ -6,6 +6,7 @@ import { die, leadContext } from "./commands/context.ts";
 import { statusMain } from "./commands/status.ts";
 import { commandHelp, USAGE } from "./commands/usage.ts";
 import { loadConfig } from "./config.ts";
+import { envFilePath, loadGitHubToken } from "./credentials.ts";
 import { LaneMessageError } from "./lane-messages.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { LaunchError } from "./launch.ts";
@@ -24,9 +25,8 @@ import { StoreError } from "./store.ts";
 import { convertJsonState } from "./store-convert.ts";
 
 // The lane-mode gate runs before anything else (help, setup, runner *, loadConfig): inside a lane dori takes only the
-// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host, toodo, pr
-// and git-credential), all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir
-// file.
+// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host and toodo),
+// all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir file.
 {
   if (resolveLaneContext(process.env) !== undefined) {
     process.exit(await laneCliMain(process.argv.slice(2), {
@@ -42,6 +42,8 @@ if (help !== undefined) {
   process.exit(0);
 }
 
+if (process.argv[2] !== "runner") loadGitHubToken(process.env, envFilePath());
+
 if (process.argv[2] === "setup") {
   const { setupMain } = await import("./setup-cli.ts");
   process.exit(await setupMain(process.argv.slice(3)));
@@ -52,7 +54,7 @@ if (process.argv[2] === "status") process.exit(await statusMain(process.argv.sli
 
 if (process.argv[2] === "runner") {
   // These commands also run in the standalone worker bundle (runner/bin.ts).
-  if (["serve", "probe", "relay-link", "migrate-home"].includes(process.argv[3] ?? "")) {
+  if (["serve", "probe", "relay-link"].includes(process.argv[3] ?? "")) {
     const { runnerHostMain } = await import("./runner/main.ts");
     process.exit(await runnerHostMain(process.argv.slice(3)));
   }

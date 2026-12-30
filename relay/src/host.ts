@@ -40,6 +40,7 @@ const DEFAULT_IDLE_TIMEOUT_MS = 90_000;
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
 /** What a session may send before the host's first DATA on it: the handshake's hello and little more. */
 const PENDING_SEND_BYTES = 4096;
+const NOT_LINKED = "this host is not linked to a toodo.dev account";
 const LINK_CHECK_URL = "https://toodo.dev/api/v1/relay/host";
 
 /** One direction of a session: DATA bytes the relay passed on, and the receiver's cumulative ack of them. */
@@ -55,6 +56,8 @@ interface Uplink {
   readonly origin: string;
   readonly challenge: string;
   authed: boolean;
+  /** The digest of the machine token it authenticated with, which {@link HostRelay.unlink} finds it by. */
+  tokenHash?: string;
   seen: number;
   nextSession: number;
 }
@@ -100,6 +103,12 @@ export function sourceKey(header: string | null): string {
   return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":")}::/64`;
 }
 
+/** The SHA-256 hex digest toodo.dev stores of a machine token (`hash` in site/src/crypto.ts). */
+async function tokenDigest(token: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(token)));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * One host's relay (docs/relay.md, "Relay"): its uplink, authenticated by the host's Ed25519 key and its toodo.dev
  * link, and the client sessions it carries. The relay passes DATA on as it comes and never sees inside it; it keeps
@@ -140,6 +149,19 @@ export class HostRelay extends DurableObject<Env> {
       },
     );
     return run;
+  }
+
+  /**
+   * toodo.dev calls this over its binding once it has unlinked the machine whose token has this digest: ends the uplink
+   * that token authenticated, and its sessions with it. An uplink of another token stays, since the host may already be
+   * linked again, to another account. An unlink that arrives during an uplink's link check runs right after it.
+   */
+  unlink(tokenHash: string): Promise<void> {
+    return this.#serial(() => {
+      const current = this.#current;
+      if (current !== undefined && this.#uplinks.get(current)?.tokenHash === tokenHash)
+        this.#dropUplink(current, CloseCode.NotLinked, NOT_LINKED);
+    });
   }
 
   override fetch(request: Request): Promise<Response> {
@@ -244,14 +266,18 @@ export class HostRelay extends DurableObject<Env> {
       (await hostIdOf(signPublic)) === hostId &&
       (await verifyEd25519(signPublic, signature, uplinkSigned(uplink.origin, hostId, challenge)));
     if (!proven || answer === undefined) return this.#dropUplink(ws, CloseCode.AuthFailed, "authentication failed");
-    const handle = await this.#linkedHandle(fromUtf8(answer.subarray(SIGN_PUBLIC_BYTES + SIGNATURE_BYTES)), hostId);
+    // The link check's header drops whitespace around the token, so the digest must be of the token without it too.
+    const token = fromUtf8(answer.subarray(SIGN_PUBLIC_BYTES + SIGNATURE_BYTES)).trim();
+    const tokenHash = await tokenDigest(token);
+    const handle = await this.#linkedHandle(token, hostId);
     if (!this.#uplinks.has(ws)) return;
-    if (handle === undefined) return this.#dropUplink(ws, CloseCode.NotLinked, "this host is not linked to a toodo.dev account");
+    if (handle === undefined) return this.#dropUplink(ws, CloseCode.NotLinked, NOT_LINKED);
     const replaced = this.#current;
     if (replaced !== undefined && replaced !== ws) {
       this.#dropUplink(replaced, CloseCode.UplinkReplaced, "another uplink of this host connected");
     }
     uplink.authed = true;
+    uplink.tokenHash = tokenHash;
     this.#current = ws;
     ws.serializeAttachment(uplink);
     ws.send(frame(Mux.Ready, 0, utf8(handle)));

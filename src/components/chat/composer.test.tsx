@@ -1,6 +1,6 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { suggestedTasks } from "@/components/chat/composer";
+import { suggestedTasks } from "@/components/task-suggestions";
 import { uploadChatAttachment } from "@/lib/queries";
 import { message, mocked, renderChat, serve, setupChatTests, task } from "@/components/chat/test-fixtures";
 
@@ -29,7 +29,6 @@ vi.mock("@/lib/bindings", () => ({
     deleteChatChannel: vi.fn(),
     deleteChatMessage: vi.fn(),
     createChatThread: vi.fn(),
-    updateChatThread: vi.fn(),
     listTasks: vi.fn(),
   },
   events: { chatTyping: { listen: vi.fn() }, chatActivity: { listen: vi.fn() } },
@@ -232,6 +231,14 @@ describe("voice input", () => {
       await elapse(500);
       fireEvent.click(screen.getByRole("button", { name: "Voice input" }));
       await elapse(10000);
+      expect(mocked.sendChatMessage).not.toHaveBeenCalled();
+    });
+
+    it("never sends after the chat is closed while it listens", async () => {
+      const { recognition } = await dictate();
+      act(() => recognition.say("call the bank", true));
+      cleanup();
+      await elapse(10_000);
       expect(mocked.sendChatMessage).not.toHaveBeenCalled();
     });
 

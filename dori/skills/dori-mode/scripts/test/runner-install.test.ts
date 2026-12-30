@@ -107,7 +107,7 @@ const fakeHost = () => {
     chmodSync(join(bin, name), 0o755);
   };
   tool("uname", "echo Linux");
-  tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; [ "$3" = omo-profile ] && exit 0; [ "$3" = normalize-config ] && { echo "normalize-config" >> '${join(home, "normalized")}'; exit 0; }; cat > '${join(home, "enroll-stdin")}'; mkdir -p "$HOME/.toodo/runner/keys"; echo pinned > "$HOME/.toodo/runner/keys/supervisor.pub"`);
+  tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; [ "$3" = normalize-config ] && { echo "normalize-config" >> '${join(home, "normalized")}'; exit 0; }; cat > '${join(home, "enroll-stdin")}'; mkdir -p "$HOME/.toodo/runner/keys"; echo pinned > "$HOME/.toodo/runner/keys/supervisor.pub"`);
   tool("loginctl", "exit 0");
   tool("systemctl", "exit 0");
   tool("hc", "exit 0");
@@ -507,13 +507,12 @@ test("on Darwin the script installs the seatbelt lane-sandbox and a starter poli
   });
   expect(loadPolicy(join(host.home, ".toodo/runner"))).toMatchObject({ sandbox: "required", sandboxCheck: [wrapperPath, "--check"] });
   expect(readFileSync(wrapperPath, "utf8")).toBe(readFileSync(LANE_SANDBOX_MACOS_TEMPLATE, "utf8"));
-  expect(readFileSync(wrapperPath, "utf8")).toContain('o "$R/briefs/$key.files"');
+  // The lane's input directory needs no rule of its own: the runner dir is readable but for its credentials.
+  expect(readFileSync(wrapperPath, "utf8")).not.toContain('"$R/briefs/$key.files"');
   expect(readFileSync(wrapperPath, "utf8")).toContain('w "$R/briefs/$key.out"');
   expect(readFileSync(wrapperPath, "utf8")).toContain('echo "DORI_LANE_FILES=1"');
   expect(statSync(wrapperPath).mode & 0o777).toBe(0o700);
   expect(result.out).not.toContain("RUNNER_CONFIG_SANDBOX_MISSING");
-  // The installed bundle adds the omo profile those lanes run under; a Linux host has no nested sandbox to avoid.
-  expect(readFileSync(host.log, "utf8")).toContain(`bun ${join(host.home, ".toodo/runner/bin/dori.js")} runner omo-profile\n`);
   // A reinstall over an operator's file names every key it lacks for sandboxed lanes, and leaves the file alone.
   writeFileSync(policyFile, '{"agents":{"default":["claude"]}}\n', { mode: 0o600 });
   const again = await runDarwin(host, darwinScript());
@@ -527,11 +526,10 @@ test("a Linux reinstall over a complete sandbox policy prints no missing-key lin
   expect((await runScript(host, linuxScript())).code).toBe(0);
   const wrapper = readFileSync(join(host.home, ".toodo/runner/bin/lane-sandbox"), "utf8");
   expect(wrapper).toContain('keep "$input_bind" "$R/briefs/$key.files"');
-  expect(wrapper).toContain('keep --bind "$R/briefs/$key.out"');
+  expect(wrapper).toContain('keep "$output_bind" "$R/briefs/$key.out"');
   expect(wrapper).toContain('echo "DORI_LANE_FILES=1"');
   const again = await runScript(host, linuxScript());
   expect(again).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
-  expect(readFileSync(host.log, "utf8")).not.toContain("omo-profile");
   const p = Bun.spawn(["/bin/sh", "-n"], { stdin: new TextEncoder().encode(linuxScript()), stdout: "pipe", stderr: "pipe" });
   const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
@@ -575,7 +573,7 @@ test("the script creates ~/.toodo/runner/evidence at 0700 and tightens an existi
     expect(statSync(join(loose.home, ".toodo/runner/evidence")).mode & 0o777).toBe(0o700);
     checkRunnerDir(join(loose.home, ".toodo/runner"));
   }
-});
+}, 30_000);
 
 test("an upgrade where ~/.dori only links to the resolved root has the new bundle normalize runner-config.json; a real ~/.dori stays the root", async () => {
   const host = fakeHost();

@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "../src/run.ts";
 import { RetryingDelivery, Supervisor } from "../src/supervise.ts";
-import { plainShell, UNCONFIRMED_LIMIT } from "../src/lead-process.ts";
+import { plainShell, stopLead, UNCONFIRMED_LIMIT } from "../src/lead-process.ts";
 import { writeJournal } from "./fakes.ts";
 import { fixture, isLaunch, restartStarts, TAKE_FIRST, taken, restartSession, launchedSessions, quiet } from "./supervise-fixture.ts";
 
@@ -218,6 +218,54 @@ test("an unconfirmed session that did initialise is never killed or relaunched p
   expect(launchedSessions(f)).toHaveLength(1);
   expect(restartSession(f)).toMatchObject({ session: launched, phase: "submitted", unconfirmed: UNCONFIRMED_LIMIT + 1 });
   expect(f.calls.some((call) => (call[0] === "kill" && call[2] === "201") || (call[0] === "hc" && (call[2] === "kill" || call[2] === "run")))).toBe(false);
+});
+
+/**
+ * The fixture as a Windows host: `ps` and `kill` are not found (code 127), Win32_Process lists the lead (pid 101 under
+ * shell 10, a quoted backslash `omo.exe` path with --session-id), its child 102 and an orphan 103 in CRLF lines, and
+ * `taskkill` of the lead ends it in the fixture's pane. With `failing`, every taskkill exits with that code instead.
+ */
+const windowsHost = (f: ReturnType<typeof fixture>, failing?: number) => {
+  const calls: string[][] = [];
+  let leadAlive = true;
+  const run: Runner = async (argv, options) => {
+    calls.push([...argv]);
+    if (argv[0] === "ps" || argv[0] === "kill") return { code: 127, out: "", err: `Executable not found in $PATH: "${argv[0]}"` };
+    if (argv[0] === "powershell.exe" && argv.at(-1)?.startsWith("Get-CimInstance Win32_Process")) {
+      const lead = leadAlive
+        ? `101 10 "C:\\Users\\owner\\AppData\\Local\\omo\\omo.exe" --session-id ${f.session()}\r\n102 101 tail -F events\r\n`
+        : "";
+      return { code: 0, err: "", out: `${lead}103 1 tail -F orphan\r\n10 1 C:\\Windows\\System32\\cmd.exe\r\n` };
+    }
+    if (argv[0] === "taskkill") {
+      if (failing !== undefined) return { code: failing, out: "", err: "ERROR: Access is denied." };
+      if (argv[2] === "101" && leadAlive) { leadAlive = false; f.noAgent(); }
+      return { code: 0, out: "", err: "" };
+    }
+    return f.deps.run(argv, options);
+  };
+  return { calls, deps: { ...f.deps, run, platform: "win32" } };
+};
+
+test("on Windows a lead stop ends the lead's own tree with taskkill and never runs ps or kill", async () => {
+  const f = fixture();
+  const host = windowsHost(f);
+  expect(await stopLead(host.deps, true)).toBe(true);
+  expect(host.calls.filter((call) => call[0] === "taskkill")).toEqual([
+    ["taskkill", "/PID", "102", "/T", "/F"],
+    ["taskkill", "/PID", "101", "/T", "/F"],
+  ]);
+  expect(host.calls.some((call) => call[0] === "ps" || call[0] === "kill" || call.includes("ps"))).toBe(false);
+});
+
+test("on Windows a taskkill failure other than not-found stops the restart as an owned lead process it cannot stop", async () => {
+  const f = fixture();
+  await expect(stopLead(windowsHost(f, 1).deps, true)).rejects.toThrow("cannot stop owned lead process 102");
+  // A pid taskkill no longer finds (an earlier /T took it) is not a failure.
+  const gone = fixture();
+  const host = windowsHost(gone, 128);
+  gone.noAgent();
+  expect(await stopLead(host.deps, true)).toBe(true);
 });
 
 test("a foreground process group other than the shell is not a plain shell", () => {

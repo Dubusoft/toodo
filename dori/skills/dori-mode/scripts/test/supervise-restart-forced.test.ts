@@ -7,7 +7,6 @@ import { Waits } from "../src/waits.ts";
 import { pendingLeadRestart, requestLeadRestart } from "../src/lead-restart.ts";
 import { readJournal } from "./fakes.ts";
 import { POINTER_PREFIX } from "../src/supervise-push.ts";
-import { recordReported } from "../src/lane-outcomes.ts";
 import { fixture, isLaunch, isTyped, restartStarts, TAKE_FIRST, taken, lifecycle, restarted, quiet } from "./supervise-fixture.ts";
 
 test("a forced restart takes a warm idle lead without traffic and applies model and thinking", async () => {
@@ -70,14 +69,13 @@ test.each([false, true])("a durable wait wakes a cold=%s lead through normal del
   expect(restartStarts(f)).toHaveLength(cold ? 1 : 0);
 });
 
-test.each([false, true])("a close after a taken and reported claim wakes the lead at once, restart=%s between them", async (restart) => {
+test.each([false, true])("a close after a taken claim wakes the lead at once, restart=%s between them", async (restart) => {
   const f = fixture();
   const pointers = () => f.calls.filter((call) => isTyped(call) && (call[5] ?? "").startsWith(POINTER_PREFIX)).length;
   let supervisor = new Supervisor(f.deps);
   supervisor.enqueue("done-claim:alpha:1", "LANE_DONE_CLAIMED alpha w:p1 proof");
   await supervisor.flush();
   expect(taken(f)).toEqual(["done-claim:alpha:1\tLANE_DONE_CLAIMED alpha w:p1 proof"]);
-  recordReported(f.state.dir, "alpha", f.clock.now());
   const before = pointers();
   if (restart) supervisor = new Supervisor(f.deps);
   // No other traffic: only the close can wake the lead (the lead's Toodo cleanup waits on it).
@@ -94,7 +92,7 @@ test("a lead's own child work is read from its newest session-lifecycle entry; m
   writeFileSync(f.file, lifecycle(0, at, [{ source: "terminal-monitors", activeCount: 1 }, { source: "delivery:senpi-task.send-outcome", activeCount: 2 }]));
   expect(childWork(f.file)).toBeUndefined();
   appendFileSync(f.file, lifecycle(2, at, [{ source: "senpi-codemode", activeCount: 1 }, { source: "terminal-monitors", activeCount: 1 }]));
-  expect(childWork(f.file)).toEqual({ children: 2, background: 1, since: at });
+  expect(childWork(f.file)).toEqual({ children: 2, background: 1, questions: 0, since: at });
   appendFileSync(f.file, JSON.stringify({ type: "message", message: { role: "assistant", content: [] } }) + "\n");
   expect(childWork(f.file)?.children).toBe(2);
   appendFileSync(f.file, lifecycle(0, at + 1));
@@ -140,7 +138,7 @@ test.each([true, false])("a stale idle lead with a running child=%s takes the ev
   f.cold();
   const lines = await quiet(async () => {
     const supervisor = new Supervisor(f.deps);
-    supervisor.enqueue("stale", "INBOUND stale");
+    supervisor.enqueue("stale", "WAIT_DONE stale");
     await supervisor.flush();
   });
   expect(restartStarts(f)).toHaveLength(child ? 0 : 1);
@@ -164,7 +162,7 @@ test.each([
   f.cold();
   const lines = await quiet(async () => {
     const supervisor = new Supervisor(f.deps);
-    supervisor.enqueue("unreadable", "INBOUND owner");
+    supervisor.enqueue("unreadable", "WAIT_DONE owner");
     await supervisor.flush();
   });
   expect(restartStarts(f)).toHaveLength(1);
@@ -180,7 +178,7 @@ test.each(["paused", "done-claimed", "not-done", "closed"] as const)("a %s lane 
   });
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("inactive-lane", "INBOUND owner");
+  supervisor.enqueue("inactive-lane", "WAIT_DONE owner");
   await supervisor.flush();
   expect(restartStarts(f)).toHaveLength(1);
 });
@@ -200,9 +198,9 @@ test("events arriving during restart stay queued and follow the prompt handoff e
   const f = fixture();
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("first", "INBOUND first");
+  supervisor.enqueue("first", "WAIT_DONE first");
   f.onWait(async () => {
-    supervisor.enqueue("second", "INBOUND second");
+    supervisor.enqueue("second", "WAIT_DONE second");
     f.pane.agent_status = "working";
   });
   await Promise.all([supervisor.flush(), supervisor.flush()]);
@@ -212,6 +210,6 @@ test("events arriving during restart stay queued and follow the prompt handoff e
   expect(f.prompt()).not.toContain('"id":"first"');
   expect(f.prompt()).not.toContain('"id":"second"');
   expect(restartStarts(f)).toHaveLength(1);
-  expect(taken(f)).toEqual(["first\tINBOUND first", "second\tINBOUND second"]);
+  expect(taken(f)).toEqual(["first\tWAIT_DONE first", "second\tWAIT_DONE second"]);
   expect(taken(f)).toEqual(["INBOX_EMPTY"]);
 });

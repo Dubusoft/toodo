@@ -3,13 +3,13 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
 import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
+import { listOutput, readOutput } from "./lane-files.ts";
 import { laneActivityPass, laneSendRpc, REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
 import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
-import { hostCommandRouter, recordGitHubApp, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
-import { supervisorGitHubOp } from "./github-op.ts";
+import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
 import { ToodoClient } from "../toodo-client.ts";
 import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
 import { Registry } from "../registry.ts";
@@ -18,8 +18,8 @@ import { secretCommandRunner } from "./secret-run.ts";
 import { SECRET_AUDIT_FILE, secretAuditFile } from "./secret-audit.ts";
 import { SecretStore } from "../secret-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../redact.ts";
-import { laneGitEffect } from "./lane-git.ts";
-import { ensureOmoLaneProfile } from "./omo-profile.ts";
+import { laneGitEffect, repoMemories, repoMemorySources } from "./lane-git.ts";
+import { ensureOmoLaneProfile, omoUserConfig } from "./omo-profile.ts";
 import { runnerPolicy } from "./local-policy.ts";
 import { policyReloader } from "./policy-reload.ts";
 import { watchConfigFiles } from "../config-watch.ts";
@@ -50,6 +50,7 @@ import { selectPlatform } from "./platform.ts";
 import { processCommands } from "./cleanup-artifacts.ts";
 import { CLEANUP_STATUS_FILE, cleanupPaths, cleanupSettings, inUsePaths, runCleanup, startCleanup } from "./cleanup.ts";
 import { processList, readLastRuns } from "./cleanup-dev-caches.ts";
+import { readMemoryUpkeeps } from "./cleanup-memory.ts";
 import { HEARTBEAT_MS, RunnerClient } from "./client.ts";
 import { defaultRunnerDir, ENROLL_DIR_UNSAFE_EXIT, holdServeLock, runStartupCheck, SERVE_LOCK } from "./fs-safety.ts";
 import { probe, startHealth } from "./health.ts";
@@ -71,7 +72,7 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner migrate-home [--rollback] | runner omo-profile | runner normalize-config";
+const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner normalize-config";
 
 export const laneSecretIdentity = (record: LaneRecord | undefined): ReturnType<NonNullable<LaneSocketLanes["secretLane"]>> =>
   record && { tokenHash: record.tokenHash, execAllowed: !record.adopted && record.profile !== REVIEW_PROFILE && record.mode !== "review" };
@@ -100,6 +101,8 @@ export const runnerEffects = (deps: {
   readonly worktreeRoot?: () => string | undefined;
   /** Where wait.result and job.result go; a caller that never receives those commands may omit it. */
   readonly publish?: ConstructorParameters<typeof RunnerLanes>[0]["publish"];
+  /** Ties job.run to a restart of this runner; without it an interrupted job is settled at the next boot unwatched. */
+  readonly jobs?: Pick<Parameters<typeof jobRunEffect>[0], "started" | "stopping">;
   /** Runs tool.job, tool.answer and tool.cancel; a caller that never receives those commands may omit it. */
   readonly toolJobs?: RunnerToolJobs;
   /** Runs omo.config.set; a caller that never receives it may omit it. */
@@ -120,28 +123,38 @@ export const runnerEffects = (deps: {
   "lane.start": async (command) => deps.lanes.start(command.body),
   "lane.adopt": async (command) => deps.lanes.adopt(command.body),
   "lane.stop": async (command) => deps.lanes.close(command.body.key),
-  "lane.close": async (command) => deps.lanes.close(command.body.key),
+  "lane.close": async (command) => deps.lanes.close(command.body.key, command.body.keepOutput),
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
-    ...(command.body.rpcOnly ? { rpcOnly: true } : {}),
-    messageId: sendMessageId(command.body.cmdId),
+    ...(command.body.answer ? {
+      answer: {
+        questions: command.body.answer.questions,
+        answers: Object.fromEntries(command.body.answer.answers.map(({ id, selected }) => [id, { selected }])),
+        ...(command.body.answer.cancelled ? { cancelled: true as const } : {}),
+      },
+    } : {}),
+    messageId: sendMessageId(command.body.cmdId), ...(command.body.owner ? { owner: true as const } : {}),
+    ...(command.body.command ? { command: true as const } : {}),
   }),
   "lane.answer": async (command) => deps.lanes.answer(command.body.key, {
     ...(command.body.question !== undefined ? { question: command.body.question } : {}),
     ...(command.body.option !== undefined ? { option: command.body.option } : {}), ...(command.body.text !== undefined ? { text: command.body.text } : {}),
+    ...(command.body.owner ? { owner: true as const } : {}),
   }),
-  "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),
-  "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
+  "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step, command.body.owner),
+  "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId, command.body.owner),
   "lane.notify": async (command) => deps.lanes.notify(command.body),
   "lane.attach": async (command) => deps.lanes.attach(command.body),
-  "lane.git": async (command) => laneGitEffect(deps.run, command.body, deps.worktreeRoot?.()),
+  "lane.git": async (command) => laneGitEffect(
+    { run: deps.run, dir: join(defaultRunnerDir(), RUNNER_PATHS.git) }, command.body, deps.worktreeRoot?.(),
+  ),
   "lane.recover": async (command) => {
     if (command.body.files) checkLaneFilesBody(command.body.key, command.body);
     return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files, command.body.conversation);
   },
   "lane.observe": async (command) => deps.lanes.observe(command.body.key),
   "wait.check": waitCheckEffect({ run: deps.run, publish: effectPublish }),
-  "job.run": jobRunEffect({ run: deps.run, publish: effectPublish }),
+  "job.run": jobRunEffect({ run: deps.run, publish: effectPublish, ...deps.jobs }),
   "tool.job": async (command) => toolJobs().start(command.body),
   "tool.answer": async (command) => toolJobs().answer(command.body.job, command.body.value),
   "tool.cancel": async (command) => toolJobs().cancel(command.body.job),
@@ -273,6 +286,10 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     };
     const version = await runnerVersion(run, import.meta.dir);
     const log = (line: string): void => { console.log(line); };
+    try {
+      const profile = ensureOmoLaneProfile(homedir());
+      if (profile) log(profile);
+    } catch (e) { log(`OMO_LANE_PROFILE_FAILED ${omoUserConfig(homedir())}: ${e instanceof Error ? e.message : String(e)}`); }
     const platform = selectPlatform(process.platform, { log });
     const dataPath = remote ? homedir() : diskGuardPath(cfg);
     // On Windows one sampler run per guard tick feeds the host sample and the process table; lanes are seeded on the
@@ -290,8 +307,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     // Every runner owns its host's lanes: the local runner on the lead host as well as a worker's. A host whose
     // runner-config sets `browser` to false runs no BrowserSkill window check.
     const browserCheck = effectiveBrowser(policy) ? browserWindowCheck(platform.os, { run, clock: realClock, log }) : undefined;
+    // The activity pass samples lanes' questions on this watch, and `lane.send` answers them on it.
+    const omoWatch = new OmoWatch();
     const runnerLanes = new RunnerLanes({
-      runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env),
+      runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env), log,
+      respond: (session, call, answer) => omoWatch.respond(session, call, answer),
+      steer: (session, text, key) => omoWatch.steer(session, text, key),
       laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,
       ...(winSample ? { procs: hostProcs } : {}), ...(browserCheck ? { browserCheck } : {}),
     });
@@ -310,9 +331,11 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const omoConfig = new RunnerOmoConfig({ env: process.env, home: homedir(), now: realClock.now });
     const dispatch = commandDispatcher({
       state, policy, realpath: realpathSync, runnerDir, log,
+      rpcSend: (key) => runnerLanes.sendReady(key) !== "unsafe",
       publish: (body) => { client?.publish("cmd.result", body); },
       effects: runnerEffects({
         lanes: runnerLanes, guard, run, publish, toolJobs, omoConfig, worktreeRoot: () => effectiveWorktreeRoot(policy),
+        jobs: { started: (cmdId, job) => { state.recordJob(cmdId, job); }, stopping: () => controller.signal.aborted },
         // A worker's service starts bin/dori.js again once this process exits, so the new bundle runs after the last part.
         ...(remote ? {
           upgrade: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => {
@@ -327,16 +350,20 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       }),
     });
     // Read-only q.* control frames: answered on this host, never queued or recorded.
-    const omoWatch = new OmoWatch();
     const onQuery = queryDispatcher({
       omoWatch,
       files: (key) => runnerLanes.reportFiles(key),
+      outputs: { list: (key) => listOutput(runnerDir, key), read: (key, path) => readOutput(runnerDir, key, path) },
       run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs, omoConfig,
       lane: (key) => {
         const r = runnerLanes.records()[key];
-        return r ? { pane: r.pane, cwd: r.cwd, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}) } : undefined;
+        return r ? {
+          pane: r.pane, cwd: r.cwd, startedAt: r.startedAt, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}),
+        } : undefined;
       },
       currentPane: async (key, panes) => { const r = runnerLanes.records()[key]; return r ? runnerLanes.currentPane(r, panes) : undefined; },
+      // The supervisor names a lane's pane as this runner's inventory reported it (the record's `pane`).
+      toolQuestion: (pane) => { const key = runnerLanes.keyForPane(pane); return key !== undefined && runnerLanes.toolAsking(key); },
       reply: (body) => { client?.control("q.result", body); },
     });
     // A hello reuses the last report until a rescan drops it, so a reconnect storm does not rescan the roots.
@@ -370,11 +397,10 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     watchRepos();
     client = new RunnerClient(
       { label: identity.label, hostId: identity.hostId, ...(version ? { version } : {}) },
-      { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery,
-        // A remote runner learns App mode from each hello.ok too, so a lane launched before any grant already has it.
-        ...(remote ? { onGitHubApp: recordGitHubApp() } : {}) },
+      { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery },
     );
-    // A command a crash left between its intent and its result is settled by looking at the host's panes, never run again.
+    // Reconcile launch lines before observation or hello. Safe retries use the client outbox in the background.
+    await runnerLanes.reconcileLaunches(state.pendingIntents());
     // The host is observed as the inventory observes it, with this runner's own lane records: on Windows a lane's
     // process carries no DORI_LANE_KEY, so only its record attributes its pane.
     const observeLane = async (key: string): Promise<LaneSighting> => {
@@ -383,11 +409,14 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         return lane ? { seen: "present", pane: lane.pane, tab: lane.tab } : { seen: "absent" };
       } catch { return { seen: "unknown" }; }
     };
-    const recorded = (key: string) => {
-      const record = runnerLanes.records()[key];
-      return record ? { pane: record.pane, tab: record.tab } : undefined;
-    };
-    for (const line of await resolveInterrupted({ state, observeLane, recorded, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
+    const waiting = new Set<() => boolean>();
+    for (const line of await resolveInterrupted({
+      state, observeLane, now: realClock.now, retry: dispatch.retry,
+      sendReady: (key, questions) => runnerLanes.sendReady(key, questions), waiting,
+      recorded: (key) => runnerLanes.records()[key],
+      started: (key) => runnerLanes.publishStarted(key),
+      publish: (body) => publish("cmd.result", body),
+    })) log(line);
     const pruneCommands = (): void => {
       const pruned = pruneCommandRecords(state, realClock.now());
       if (pruned > 0) log(`RUNNER_CMD_PRUNED ${pruned} command records past retention`);
@@ -422,11 +451,13 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       delay: (ms, fn) => { const timer = setTimeout(fn, ms); return () => { clearTimeout(timer); }; },
       sweep: () => {
         const owned = Object.values(runnerLanes.records()).map((r) => ({ key: r.key, cwd: r.cwd }));
+        const repos = [...workspaces().workspaces, ...workspaces().detected];
         return runCleanup({
           paths: cleanupPaths(process.platform, process.env, homedir()), now: realClock.now(), run, log,
           repos: workspaces().workspaces.map((w) => w.path),
           openLanes: [...owned, ...observedOnly.map((l) => ({ key: l.key }))],
-          keepAgents: [cfg.leadCwd],
+          keepAgents: [cfg.leadCwd, ...repoMemorySources(repos)],
+          memories: repoMemories(repos, cfg.leadCwd), leadRepo: cfg.memoryCheck.repo.trim(), memoryNotes: readMemoryUpkeeps(cleanupStatus),
           inUse: () => inUsePaths(process.platform, run, process.getuid?.()),
           procs: () => processCommands(process.platform, run),
           uid: process.getuid?.(),
@@ -450,9 +481,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const audit = secretAuditFile(join(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.logs), SECRET_AUDIT_FILE), { now: realClock.now, log });
     // The local runner hands out store secrets itself; a remote one asks the supervisor over the authenticated link.
     let laneSocketLanes: LaneSocketLanes = runnerLanes;
-    // A lane's dori pr and dori git-credential go to the supervisor on both runner modes (github.op over the link): the
-    // supervisor holds the GitHub App access and decides, so the local runner takes the same authorization path.
-    const githubOp = supervisorGitHubOp(() => client);
     if (remote) {
       const linked = client;
       const laneRepo = laneRepoOf(run, (key) => runnerLanes.cwdOf(key));
@@ -485,7 +513,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         }),
         // A lane's Toodo read goes to the supervisor (toodo.read over the link), which holds the token and decides the scope.
         toodoRead: remoteToodoReader({ client: linked }),
-        githubOp,
         audit,
       };
     } else {
@@ -510,7 +537,6 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
           taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
           log,
         }),
-        githubOp,
         audit,
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.
@@ -537,10 +563,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     });
     const stopConfigWatch = watchConfigFiles(remote ? [join(runnerDir, POLICY_FILE)] : [join(runnerDir, POLICY_FILE), configPath()], reloadPolicy, { log });
     const activity = laneActivityPass({
-      watch: omoWatch, client, lanes: runnerLanes, now: realClock.now, signal: controller.signal,
+      watch: omoWatch, client, lanes: runnerLanes, publish, now: realClock.now, signal: controller.signal,
     });
     const stopActivity = realEvery(2_000, () => {
-      void activity().catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
+      void activity().finally(() => {
+        if (!controller.signal.aborted) for (const resume of waiting) if (resume()) waiting.delete(resume);
+      }).catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
     });
     try {
       await serveRunner({
@@ -590,28 +618,14 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
       options: {
         label: { type: "string" }, enroll: { type: "boolean" }, "enroll-only": { type: "boolean" }, listen: { type: "string" },
         relay: { type: "string" }, service: { type: "string" }, json: { type: "boolean" }, "link-code-stdin": { type: "boolean" },
-        rollback: { type: "boolean" },
       },
     });
     const [sub, ...extra] = parsed.positionals;
     if (extra.length) fail(RUNNER_HOST_USAGE, 2);
-    if (sub === "migrate-home") {
-      if (Object.keys(parsed.values).some((option) => option !== "rollback")) fail(RUNNER_HOST_USAGE, 2);
-      const { migrateRunnerHome } = await import("./migrate-home.ts");
-      console.log(await migrateRunnerHome(parsed.values.rollback === true).catch(failWith));
-      return 0;
-    }
-    if (parsed.values.rollback) fail(RUNNER_HOST_USAGE, 2);
     if (sub === "probe") return probeMain(parsed.values.json === true);
-    if (sub === "omo-profile") {
-      // For `dori runner install` on a Mac: the omo profile its sandboxed lanes run under (omo-profile.ts).
-      const line = ensureOmoLaneProfile(homedir());
-      if (line) console.log(line);
-      return 0;
-    }
     if (sub === "normalize-config") {
-      // For `dori runner install`: runner-config.json paths still under a ~/.dori that only links to the root (migrate-config.ts).
-      const { normalizeRunnerConfig } = await import("./migrate-config.ts");
+      // For `dori runner install`: runner-config.json paths still under a ~/.dori that only links to the root (normalize-config.ts).
+      const { normalizeRunnerConfig } = await import("./normalize-config.ts");
       const line = normalizeRunnerConfig(homedir());
       if (line) console.log(line);
       return 0;

@@ -402,7 +402,7 @@ describe("LaneDag", () => {
     expect(run.height).toBe(placed(box("e11")!).y + 76 + 8 + 8);
   });
 
-  it("leaves an edge out of a pending step gray and plain, and one out of a running step dashed but still with reduced motion", () => {
+  it("keeps a gray, thinner dashed edge out of a pending step apart from one out of a running step with reduced motion", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)",
       addEventListener: () => {},
@@ -423,12 +423,32 @@ describe("LaneDag", () => {
     const edge = (id: string) => document.querySelector<SVGGElement>(`.react-flow__edge[data-id="0:${id}"]`)!;
     const pending = edge("wait->after-wait");
     expect(pending.classList.contains("animated")).toBe(false);
-    expect(pending.querySelector("path")).toHaveStyle({ strokeWidth: "2" });
+    expect(pending.querySelector("path")).toHaveStyle({ strokeWidth: "1.5", strokeDasharray: "5" });
     expect(pending.querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
-    expect(pending.querySelector("path")?.style.strokeDasharray).toBe("");
     const running = edge("go->after-go");
     expect(running.classList.contains("animated")).toBe(false);
-    expect(running.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeDasharray: "5" });
+    expect(running.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeWidth: "2.5", strokeDasharray: "5" });
+  });
+
+  it("draws a still dashed edge out of a step that has yet to run, and a plain one out of a step that did not complete", () => {
+    const waiting = ["pending", "blocked", "scheduled"];
+    const ended = ["failed", "cancelled", "skipped"];
+    const states = [...waiting, ...ended];
+    const run: SupervisorDagRun = {
+      ...releasing,
+      nodes: [...states.map((state) => step(state, state)), step("join", "pending", states)],
+      waves: [states, ["join"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const looks = states.map((state) => {
+      const edge = document.querySelector<SVGGElement>(`.react-flow__edge[data-id="0:${state}->join"]`)!;
+      return [state, edge.classList.contains("animated"), edge.querySelector("path")!.style.strokeDasharray];
+    });
+    expect(looks).toEqual([
+      ...waiting.map((state) => [state, false, "5"]),
+      ...ended.map((state) => [state, false, ""]),
+    ]);
   });
 
   it("joins dependent steps with edges that have no arrowheads or arrows between waves", () => {

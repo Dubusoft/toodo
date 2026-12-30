@@ -120,7 +120,9 @@ Opening (on the device), with the device's X25519 secret key:
 3. AES-256-GCM decryption, which fails on any changed byte.
 
 The plaintext is the UTF-8 JSON of the notification, the same object the web app's service worker gets through Web
-Push. Each envelope has its own ephemeral key, so a key and iv are never reused.
+Push, or of the clear signal, which Web Push never carries. A notification to an iOS app may also have `settled`; for
+both, see [Clearing Finished Decisions](#clearing-finished-decisions). Each envelope has its own ephemeral key, so a
+key and iv are never reused.
 
 How the envelope reaches the app:
 
@@ -129,7 +131,7 @@ How the envelope reaches the app:
   The Notification Service Extension decrypts `e` and replaces the alert's text. If the extension fails, the generic
   alert stays. `apns-priority` is `10` for `high` urgency and `5` otherwise, `apns-expiration` is now plus `ttl`, and
   `collapse` becomes `apns-collapse-id`.
-- **FCM**: a data-only message with `data: { "e": "<envelope>" }`, which the app decrypts and shows itself.
+- **FCM**: a data-only message with `data: { "e": "<envelope>" }`, which the app decrypts and handles itself.
   `android.priority` is `HIGH` or `NORMAL`, `android.ttl` is `ttl`, and `collapse` becomes `android.collapse_key`.
 
 The collapse id tells the gateway nothing either: the server sends an HMAC of the notification's tag under a secret
@@ -139,18 +141,23 @@ derived from its gateway key, cut to 32 characters.
 
 The app talks only to its own Toodo server, signed in as a device (a browser on the shared token gets `403`).
 
-- `PUT /api/push/native` with `{ "platform": "apns" | "fcm", "token": "...", "environment"?: "production" | "sandbox", "publicKey": "<base64url>" }`
-  registers the token at the gateway and answers as `GET /api/push` does. `publicKey` is the device's 32-byte X25519
+- `PUT /api/push/native` with `{ "platform": "apns" | "fcm", "token": "...", "environment"?: "production" | "sandbox",
+  "publicKey": "<base64url>", "clears"?: boolean }` registers the token at the gateway and answers as
+  `GET /api/push` does. `publicKey` is the device's 32-byte X25519
   public key; a low-order point is refused. `environment` applies to `apns` only. Tokens are 1 to 4096 characters
-  without spaces.
-- `DELETE /api/push/native` deletes the handle at the gateway and forgets the registration.
-- `GET /api/push` shows the device's registration under `native`: its platform, creation time, settings, and last
-  failure, never its token or handle.
+  without spaces. `clears` says that the app handles the clear signal; left out, it is `false`.
+- `DELETE /api/push/native` forgets the registration and queues its handle for deletion at the gateway.
+- `GET /api/push` shows the device's registration under `native`: its platform, `clears`, creation time, settings,
+  and last failure, never its token or handle.
 
-A device has either a Web Push subscription or an app registration. Saving one replaces the other, and a replaced
-handle is deleted at the gateway. Both native routes answer `404` while native notifications are off
-(`TOODO_PUSH_GATEWAY=off`). A gateway refusal of the body becomes an invalid-input error; anything else from the
-gateway is an external error.
+A device has either a Web Push subscription or an app registration. Saving one replaces the other. When the server
+gives up a handle because notifications are turned off in the app, the device is revoked, signed in again or
+superseded by a newer sign-in, or its registration is replaced, it queues the handle in its database
+(`native_push_removals`) and deletes it at the gateway in the background. The request succeeds while the gateway is
+unreachable. A failed removal stays queued and is retried at the next removal, at least hourly, and when the server
+starts. Registering the same token again cancels its queued removal. While `TOODO_PUSH_GATEWAY=off`, removals stay
+queued. Both native routes answer `404` while native notifications are off. A gateway refusal of the body becomes
+an invalid-input error; anything else from the gateway is an external error.
 
 ## The iOS App
 
@@ -161,8 +168,10 @@ which the app embeds.
 - [`NotificationService/NotificationService.swift`](../mobile/ios/App/NotificationService/NotificationService.swift)
   reads `e` from the push, opens it, and replaces the placeholder alert with the notification's title and body (the
   title falls back to "Toodo", the body to "Open Toodo to see what changed."). Its `tag` becomes the thread
-  identifier, and `taskId`, `chat`, `channelId`, `threadId`, and `tag` are copied into the notification's user info.
-  If anything fails, or the extension runs out of time, the generic alert from the gateway is shown as it is.
+  identifier, and `taskId`, `chat`, `channelId`, `threadId`, and `tag` are copied into the
+  notification's user info. Before it shows the notification, it removes the delivered ones whose `tag` is listed in
+  `settled` (see [Clearing on iOS](#clearing-on-ios)). If the envelope can't be opened, the generic alert from the
+  gateway is shown as it is.
 - [`Shared/PushEnvelope.swift`](../mobile/ios/App/Shared/PushEnvelope.swift), compiled into both targets, opens the
   envelope with CryptoKit and keeps the device key in the keychain (`PushKeyStore`). The extension only reads the
   key, and only the app creates it.
@@ -185,7 +194,11 @@ refused notifications is asked again; Enable in Settings > Notifications starts 
 way it calls `ToodoPushKey.get()`, then asks for permission and gets the APNs token through the Capacitor push plugin, and finally sends `PUT /api/push/native` with the token, the
 public key, and the environment ([`src/platform/capacitor.ts`](../src/platform/capacitor.ts),
 [`src/web/push.ts`](../src/web/push.ts)). Disable sends `DELETE /api/push/native`. The Android app registers the same
-way (see [The Android App](#the-android-app)). Tapping a notification doesn't open its task yet, and the token is sent again
+way (see [The Android App](#the-android-app)). Tapping a notification doesn't open its task yet.
+
+When the app starts signed in, or signs in, with permission already granted and a registration on the server, it
+registers with the OS again, which iOS needs before the app can read its tray. It sends `PUT /api/push/native` again
+only if the app now answers `clears` and the server's registration has `clears: false`. Otherwise the token is sent
 only when push is turned on, after sign-in or with Enable.
 
 The environment comes from the build configuration: Debug builds say `sandbox`, every other build `production`. The
@@ -199,21 +212,21 @@ To run it on a device, the Apple Developer account needs:
 - A provisioning profile for each App ID, both from the same team so the shared group matches. Automatic signing
   makes them once the team is set on both targets.
 
-None of this delivers anything until the gateway has its `APNS_*` secrets (see
-[Gateway Configuration](#gateway-configuration)).
+Delivery also needs the gateway's `APNS_*` secrets (see [Gateway Configuration](#gateway-configuration)).
 
 ## The Android App
 
 The gateway sends FCM a data-only message, `data = { "e": "<envelope>" }`, with `android.priority` `HIGH` for
-urgent alerts, so no notification is shown until the app's own code opens the envelope.
+urgent alerts and `NORMAL` otherwise, so no notification is shown until the app's own code opens the envelope.
 
 - [`ToodoMessagingService.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/ToodoMessagingService.java)
   replaces the push plugin's `FirebaseMessagingService` through a `tools:node="remove"` manifest entry. It opens `e`
-  even when the app process isn't running, because FCM starts the service for high-priority data messages, and posts
+  even when the app process isn't running, because FCM starts the service for data messages, and posts
   the notification on the channel `toodo`. A notification with the same tag replaces the earlier one. When the
-  envelope can't be opened it posts a generic "Toodo" / "New notification". The tap intent carries
-  `google.message_id` and the carried notification keys, so the push plugin reports the tap as
-  `pushNotificationActionPerformed`, also when the tap launched the app, and the web app opens the chat place or task
+  envelope can't be opened it posts a generic "Toodo" / "New notification". A clear signal is the exception: it
+  cancels the notification with its tag, posts nothing, and doesn't reach the push plugin's listeners.
+  The tap intent carries `google.message_id` and the carried notification keys (`taskId`, `chat`, `channelId`,
+  `threadId`, `tag`), so the push plugin reports the tap as `pushNotificationActionPerformed`, also when the tap launched the app, and the web app opens the chat place or task
   it names (`listenForNativeOpen` in `src/web/push.ts`, the same on iOS). The carried keys are also set as string
   extras on the notification itself, so the push plugin's `getDeliveredNotifications()` returns them in `data`.
 - [`PushEnvelope.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushEnvelope.java) opens the
@@ -223,8 +236,9 @@ urgent alerts, so no notification is shown until the app's own code opens the en
   key, a 32-byte raw X25519 private key, encrypted under an Android Keystore AES key in the private preferences
   file `toodo_push_key`. The file is excluded from backup and device transfer, so a new phone makes a new key.
 - [`PushKeyPlugin.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushKeyPlugin.java) is the
-  `ToodoPushKey` Capacitor plugin: `get()` creates the key on first call and answers `{ publicKey }` only. The
-  server rejects an `environment` for `fcm`, so registration sends `{ platform: "fcm", token, publicKey }`.
+  `ToodoPushKey` Capacitor plugin: `get()` creates the key on first call and answers `{ publicKey, clears: true }`.
+  The server rejects an `environment` for `fcm`, so registration sends
+  `{ platform: "fcm", token, publicKey, clears: true }`.
 
 Delivery uses the Firebase project `project-b2bc1fd7-a0aa-4a3e-ae3`. The `google-services.json` file is gitignored and is not committed;
 CI writes it from the `GOOGLE_SERVICES_JSON` repository secret, while local builds copy it into
@@ -237,19 +251,78 @@ device's tray (`Platform.clearChatNotifications`, matched by `readChatNotificati
 [`src/web/chat-notifications.ts`](../src/web/chat-notifications.ts)): those whose carried `channelId` and `threadId`
 name the place and whose tag is `chat-<message id>` up to the message read, or the thread's `thread-<id>-awaiting`.
 The apps list and remove them through the push plugin; on iOS that works only once push registered in the session,
-and otherwise they stay. The browser and the desktop app close them through the service worker's
-`getNotifications()`. Other devices keep theirs.
+and otherwise they stay. A browser closes them through the service worker's `getNotifications()`; the desktop app has
+no service worker, so this closes nothing there. Reading a place clears only that device's tray. Notifications of
+finished decisions leave other devices too (see [Clearing Finished Decisions](#clearing-finished-decisions)).
 
 ## Delivery
 
-A native device gets exactly what a browser would: the same settings (`PUT /api/push/settings`), the same chat holds
-while another device is in use, the same retries after 1, 2, and 4 seconds when the gateway can't be reached or
-answers 429 or 5xx, the same 30 second deadline per device and change, and the same last-failure record in the
+A native device gets the same notifications as a browser: the same settings (`PUT /api/push/settings`), the same
+chat holds while another device is in use, the same retries after 1, 2, and 4 seconds when the gateway can't be reached
+or answers 429 or 5xx, the same 30 second deadline per device and change, and the same last-failure record in the
 settings. The `POST /api/push/test` test notification works for it too. Providers keep a message for an offline
 device for a day (`TIME_TO_LIVE`).
 
 When the gateway answers `404` or `410`, the server drops the registration, as it drops a Web Push subscription its
 push service reports gone. The app then has to register again.
+
+## Clearing Finished Decisions
+
+A notification about a decision, an agent's question waiting on the person, leaves the tray once the decision is over:
+answered on any device, cancelled, or closed by the agent. Other decisions' notifications stay. The server records the
+tag of each such notification when it raises it
+([`server/src/storage/decision-alerts.ts`](../server/src/storage/decision-alerts.ts)):
+
+| Tag | The decision is over when |
+| --- | --- |
+| `chat-<message id>`, on a message with open choices or a form | It is answered or the agent closed it, or the message is gone |
+| `chat-<message id>` of another message in a waiting thread, `thread-<id>-awaiting` | The thread no longer waits |
+
+After every chat change, the server finds the decisions that are now over and sends their clear signals.
+A notification of such a decision that has not gone out yet, such as one held while another device is in use, is
+dropped instead of sent.
+
+### The Clear Signal
+
+Each app registered with `clears: true`, which only the Android app says, gets the sealed JSON
+`{ "clear": true, "tag": "<tag>" }`, whatever its notification settings and without waiting for a device in use. It
+takes the same `POST /v1/push` as a notification, so the gateway can't tell them apart by content, and carries the
+notification's collapse id. Its urgency is always `normal`, because Android lowers the priority of an app whose
+high-priority pushes show nothing; a dozing device may therefore get it late. It shows and sounds nothing. Older
+Android builds don't say `clears`, since they would show the signal as a notification.
+
+### Clearing on iOS
+
+An iPhone clears a finished decision with the next notification it gets, not at once. Every notification the server
+delivers to an `apns` device, except the test notification, carries `"settled": ["<tag>", ...]` in its sealed JSON:
+the tags of the decisions settled last, newest first, at most 20 (`SETTLED_TAGS` in
+[`server/src/push/deliver.ts`](../server/src/push/deliver.ts)). A decision that still waits is never listed, also when
+it was raised again under a tag settled before. The Notification Service Extension removes the delivered notifications
+with those tags before it shows the new one. iOS runs the extension for every alert push, so this also works after the
+app was force-quit.
+
+The field is left out when nothing has settled, and when the envelope would be longer than `MAX_ENVELOPE_BYTES` with
+it, so it never costs a notification. App versions without support ignore it. Android apps and browsers never get it.
+
+The server doesn't send iOS a signal of its own when a decision ends:
+
+- A background push isn't reliable: Apple may defer or drop it, and it doesn't launch an app the user force-quit.
+- An alert push always shows something. An extension may show nothing only with Apple's
+  `com.apple.developer.usernotifications.filtering` entitlement, which Apple grants on request and the app doesn't
+  have.
+
+### Checking while the App Is Open
+
+The app also asks. On start and sign-in, when it comes back to the foreground, and on each chat change,
+it sends the decision tags its tray shows to `POST /api/push/settled` with `{ "tags": [...] }` and removes those the
+answer `{ "tags": [...] }` lists as over. A request takes at most 200 tags of at most 64 characters. Tags the server
+never recorded are left out, as are those it settled more than 30 days ago once it has pruned them. Any signed-in
+caller may ask.
+
+This is the only way browsers clear: Web Push subscriptions never get the clear signal, because Safari ends
+subscriptions whose pushes show nothing. On iOS it clears what no later notification has cleared yet.
+
+The desktop app runs the same check, but it has no service worker to list notifications through, so it removes none.
 
 ## Gateway Configuration
 
@@ -264,8 +337,11 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON  # project_id, client_email, pr
 ```
 
 A platform with any of its secrets missing answers `503 unavailable`. `GET https://push.toodo.dev/healthz` reports
-`apns` and `fcm` as `true` once each is configured. FCM is configured; the APNs key doesn't exist yet, so `apns`
-stays `false` and iOS delivery answers `503 unavailable` until its secrets are set.
+`apns` and `fcm` as `true` once each is configured; both are at `push.toodo.dev`. Its APNs key covers the sandbox and
+production environments, since the gateway sends to both with one key.
+
+An iPhone whose registration was refused with `503` doesn't register again by itself once notifications are allowed:
+turn on Receive notifications on this device in Settings > Notifications.
 
 ## Server Configuration
 
@@ -295,5 +371,8 @@ The same run minted an FCM OAuth 2.0 token inside the Worker (RS256 through WebC
 send was refused only because that project had the FCM API disabled.
 
 Local `wrangler dev` doesn't negotiate HTTP/2 upstream (cloudflare/workerd#4841), so APNs delivery works only when
-deployed. FCM HTTP v1 also takes HTTP/1.1, so it isn't affected (not measured locally). A push actually arriving on a device hasn't been measured: that needs the APNs key, a
-Toodo Firebase project, and the apps.
+deployed. FCM HTTP v1 also takes HTTP/1.1, so it isn't affected (not measured locally).
+
+`push.toodo.dev` was measured with its APNs key on 2026-12-28: a push to a made-up token came back
+`400 BadDeviceToken` from both environments, while APNs answers a bad provider token `403 InvalidProviderToken`. So
+APNs accepts the gateway's key. A push arriving on an iPhone hasn't been measured.

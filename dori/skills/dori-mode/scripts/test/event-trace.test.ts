@@ -59,7 +59,7 @@ test("a consumed take receipt records when and in which session the lead took ea
   expect(buildTrace("toodo:chat:1", loadTrace(f.dir, "toodo:chat:1") ?? { delivered: false })?.open).toEqual(["taken"]);
   f.clock.at = T0 + 5_000;
   leadTake(f.dir, { maxBytes: 16_384, now: f.clock.now(), session: "sess-1" });
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   const trace = buildTrace("toodo:chat:1", loadTrace(f.dir, "toodo:chat:1") ?? { delivered: false });
   expect(trace).toEqual({
     id: "toodo:chat:1", line: "INBOUND 11 1 owner hello", meta: META,
@@ -73,16 +73,14 @@ test("a consumed take receipt records when and in which session the lead took ea
   // A replayed receipt (a crash before it was dropped) keeps the first take.
   mkdirSync(takesDir(f.dir), { recursive: true });
   writeFileSync(join(takesDir(f.dir), `${T0 + 9_000}-replay.json`), JSON.stringify({ offset: 0, ids: ["toodo:chat:1"], at: T0 + 9_000, session: "sess-2" }));
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   expect(loadTrace(f.dir, "toodo:chat:1")).toMatchObject({ takenAt: T0 + 5_000, takenSession: "sess-1" });
 });
 
-test("buildTrace: a reported lane outcome, a pruned event, and an unknown id", () => {
+test("buildTrace: a taken event, a pruned one, and an unknown id", () => {
   const event = { id: "e", line: "LANE_CLOSED alpha", at: T0 };
-  const reported = buildTrace("e", { event, delivered: true, takenAt: T0 + 2, outcome: { lane: "alpha", since: T0, events: ["e"], reportedAt: T0 + 9, note: "told" } });
-  expect(reported?.steps.at(-1)).toEqual({ step: "reported", at: T0 + 9, detail: "lane alpha: told" });
-  expect(reported?.open).toEqual([]);
-  expect(buildTrace("e", { event, delivered: true, outcome: { lane: "alpha", since: T0, events: ["e"] } })?.open).toEqual(["taken", "reported"]);
+  expect(buildTrace("e", { event, delivered: true, takenAt: T0 + 2 })?.open).toEqual([]);
+  expect(buildTrace("e", { event, delivered: true })?.open).toEqual(["taken"]);
   expect(buildTrace("e", { tombstoned: true, delivered: false })?.steps).toEqual([{ step: "pruned", detail: "body expired; dedupe tombstone kept" }]);
   expect(buildTrace("e", { delivered: false })).toBeUndefined();
   expect(traceText({ id: "e", line: "X", meta: { lane: "alpha" }, steps: [{ step: "enqueued", at: T0 }], open: ["delivered"] }))

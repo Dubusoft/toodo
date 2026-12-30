@@ -7,16 +7,19 @@ import { claimDone, type FlowDeps, objectDone } from "../src/done-flow.ts";
 import { answerLane } from "../src/lane-answer.ts";
 import { laneOps, LaneOpsError } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
-import { openOperations, operationId, plan, settleOperation } from "../src/operations.ts";
-import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
-import { queueDecisionAnswer } from "../src/decision-delivery.ts";
+import { openOperations, operationId, plan } from "../src/operations.ts";
+import {
+  decisionTargetOf, type OwnerDecision, patchOne, readDecisions, updateDecisions,
+} from "../src/decision-store.ts";
+import { DECISION_DELIVERY_HANDOVER_MS, decisionDeliveryTick, queueDecisionAnswer } from "../src/decision-delivery.ts";
 import { routeOwnerMessage } from "../src/decision-inbound.ts";
-import { relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
+import { closeDismissedDecisions, relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
 import { laneSendText, sendToLane } from "../src/lane-send.ts";
-import { answeredLine, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
+import { answeredLine, closeOwnerDecision, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
 import { sendVerified } from "../src/panes.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { LANE_QUESTION_TOOL_DOC } from "../src/runner/decision-text.ts";
 import { DEFAULT_POLICY } from "../src/runner/policy.ts";
 import type { RunnerEventBodies } from "../src/runner/protocol.ts";
 import { commandDispatcher } from "../src/runner/serve.ts";
@@ -58,9 +61,10 @@ const memoryState = (): RunnerState => {
 /**
  * The pane as the runner's send sees it: `refuse` throws as runner/lanes.ts does for a pane that did not take the text;
  * `asking` shows a question prompt (runner/lanes.ts refuses a send with refuseWhileAsking and types any other);
- * `unconfirmed` takes the text without the pane confirming it.
+ * `unconfirmed` takes the text without the pane confirming it;
+ * `onScreen` keys the owner's choice into the lane's question prompt instead of typing the text (`answeredOnScreen`).
  */
-type Pane = "refuse" | "take" | "down" | "asking" | "unconfirmed";
+type Pane = "refuse" | "take" | "down" | "asking" | "unconfirmed" | "onScreen";
 
 const setup = async () => {
   const s = withState();
@@ -72,6 +76,7 @@ const setup = async () => {
   await base.registry.update(lane.key, () => lane);
   const control: { pane: Pane } = { pane: "refuse" };
   const typed: string[] = [];
+  const answers: unknown[] = [];
   const cmdIds: string[] = [];
   const labels: string[] = [];
   const waiting = new Map<string, (body: RunnerEventBodies["cmd.result"]) => void>();
@@ -85,7 +90,12 @@ const setup = async () => {
         if (control.pane === "asking" && command.body.refuseWhileAsking) {
           return { detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${command.body.key} shows a question prompt; not typed` } };
         }
+        if (control.pane === "onScreen") {
+          if (command.body.answer) answers.push(command.body.answer);
+          return { detail: "answered on screen", result: { delivery: "delivered", answeredOnScreen: true } };
+        }
         typed.push(command.body.text);
+        if (command.body.answer) answers.push(command.body.answer);
         return { detail: "typed", result: { delivery: control.pane === "unconfirmed" ? "unconfirmed" : "delivered" } };
       },
     },
@@ -110,12 +120,12 @@ const setup = async () => {
   cleanups.push(() => { ops.close(); messages.close(); });
   const events: string[] = [];
   const pass = (): Promise<void> => deliverLaneMessages(deps, ops, messages, (_id, line) => { events.push(line); });
-  return { world, clock, deps, ops, messages, control, typed, cmdIds, labels, events, pass };
+  return { world, clock, deps, ops, messages, control, typed, answers, cmdIds, labels, events, pass };
 };
 
 test("a steering message refused while the lane's input line is busy stays queued and is typed once it clears; the ack closes it", async () => {
   const t = await setup();
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done: read dori lane status demo-lane" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done: read dori lane status demo-lane" });
   await t.pass();
   expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: `send failed (pane hc:t1 idle): RUNNER_CMD_FAILED RUNNER_LANE_SEND_FAILED demo-lane: ${REFUSAL}` });
   expect(t.typed).toEqual([]);
@@ -124,7 +134,7 @@ test("a steering message refused while the lane's input line is busy stays queue
   t.clock.at += MIN;
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("delivered");
-  expect(t.typed).toEqual([`[LEAD] not done: read dori lane status demo-lane. Confirm you got this message: dori report ack ${ID}`]);
+  expect(t.typed).toEqual([`[system] not done: read dori lane status demo-lane. Confirm you got this message: dori report ack ${ID}`]);
 
   ackLaneMessage(t.messages, lane.key, ID, t.clock.now());
   t.clock.at += 30 * MIN;
@@ -136,7 +146,7 @@ test("a steering message refused while the lane's input line is busy stays queue
 test("a steering message sent while the lane's runner is disconnected is typed after it reconnects, under a new attempt id", async () => {
   const t = await setup();
   t.control.pane = "down";
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("queued");
   expect(t.messages.get(ID)?.blocked).toContain("RUNNER_UNAVAILABLE");
@@ -149,34 +159,31 @@ test("a steering message sent while the lane's runner is disconnected is typed a
   expect(t.cmdIds).toEqual([`op:demo-lane/lane-message/${ID}:2`]);
 });
 
-test("a send that may have been typed before a crash is never typed again: left alone while in flight, ambiguous once stale", async () => {
+test("a send a crash interrupted is left alone while in flight, then sent again once under its own cmdId", async () => {
   const t = await setup();
   t.control.pane = "take";
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
-  const opId = operationId({ lane: lane.key, action: "lane-message", target: ID });
-  plan(t.ops, T0, { lane: lane.key, action: "lane-message", target: ID });
-  settleOperation(t.ops, T0, opId, "attempted", "attempted");
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
+  const spec = { lane: lane.key, action: "lane-message", target: ID };
+  t.ops.put({ ...plan(t.ops, T0, spec), state: "attempted", attempts: 1 });
 
   // Another process's attempt still within ATTEMPT_IN_FLIGHT_MS: not reconciled under it, nothing typed.
   await t.pass();
-  expect(t.ops.get(opId)?.state).toBe("attempted");
+  expect(t.ops.get(operationId(spec))?.state).toBe("attempted");
   expect(t.cmdIds).toEqual([]);
 
-  // Past it the attempt was interrupted: its read-back cannot tell, so the message is never retyped.
+  // Past it the attempt was interrupted: this runner has no record of its cmdId, so it types the text now, once.
   t.clock.at += ATTEMPT_IN_FLIGHT_MS;
   await t.pass();
-  expect(t.ops.get(opId)?.state).toBe("ambiguous");
-  expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: "an interrupted delivery may or may not have been typed; not retyped" });
-  t.clock.at += 30 * MIN;
   await t.pass();
-  expect(t.cmdIds).toEqual([]);
-  expect(t.typed).toEqual([]);
-  expect(t.events).toEqual([`LANE_MESSAGE_UNCONFIRMED demo-lane ${ID} not delivered: an interrupted delivery may or may not have been typed; not retyped after 20 min; about demo-lane done status`]);
+  expect(t.ops.get(operationId(spec))?.state).toBe("verified");
+  expect(t.messages.get(ID)?.state).toBe("delivered");
+  expect(t.cmdIds).toEqual([`op:demo-lane/lane-message/${ID}:1`]);
+  expect(t.typed).toHaveLength(1);
 });
 
 test("a pane that never shows a prompt gets one LANE_MESSAGE_UNCONFIRMED naming the message, the pane and the refusal; the message stays queued", async () => {
   const t = await setup();
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   for (let i = 0; i < 6; i++) {
     await t.pass();
     t.clock.at += 10 * MIN;
@@ -208,7 +215,7 @@ test("an objection refused by the pane is kept and delivered by a later pass; it
   await t.pass();
   expect(t.messages.get(objection)?.state).toBe("delivered");
   expect(t.typed).toHaveLength(1);
-  expect(t.typed[0]).toStartWith("[LEAD] not done: the Done check of demo-lane did not pass.");
+  expect(t.typed[0]).toStartWith("[system] not done: the Done check of demo-lane did not pass.");
 });
 
 test("sendVerified names why a pane did not take the text: other text in its input line, or no prompt", async () => {
@@ -251,15 +258,41 @@ test("closing a lane's decision types the close text into that lane once and pri
   expect(t.typed).toHaveLength(1);
 });
 
+test("a lane question the owner dismissed closes cancelled once without a post in its thread, and its close dismisses the lane's question call and says why", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  seedDecision(t.deps.config.stateDir, {
+    id: "d1", state: "open", source: "lane", lane: lane.key, channel: "555", thread: "1000", question: "Which store?", options: ["sqlite", "json"],
+    recommend: 1, reason: "r", waiting: "w", blocking: true, openedAt: T0, target: decisionTargetOf(lane), doc: LANE_QUESTION_TOOL_DOC,
+    toodo: { place: "toodo:thread/7", message: 5 }, dismissed: { channel: "toodo:thread/7", message: "60", at: T0 },
+  });
+  const posts: string[] = [];
+  const ctx = {
+    config: t.deps.config, now: t.clock.now, home: "/home/x",
+    toodo: () => ({ reply: async (_place: unknown, body: string) => { posts.push(body); return { id: 6 }; } }) as never,
+  };
+  const logs: string[] = [];
+  const [d] = await closeDismissedDecisions(t.deps, ctx, (line) => { logs.push(line); });
+  expect(d).toMatchObject({ state: "closed", cancelled: true, relay: { state: "relayed", message: "decision-close-d1" } });
+  // The owner closed the form themselves: a confirmation post would push a notification about their own action.
+  expect(posts).toEqual([]);
+  expect(t.typed).toEqual(["[LEAD] Your question d1 (Which store?) was cancelled. The owner closed it without answering; go on with your own judgment. "
+    + "Confirm you got this message: dori report ack decision-close-d1"]);
+  expect(t.answers).toEqual([{ questions: ["Which store?"], answers: [], cancelled: true }]);
+  expect(logs).toEqual(["DECISION_CLOSED_DISMISSED d1 lane=demo-lane"]);
+  expect(await closeDismissedDecisions(t.deps, ctx, () => {})).toEqual([]);
+  expect(t.typed).toHaveLength(1);
+});
+
 test("a remote lane gets the close text through its machine's runner, with the runner's dori in the ack line", async () => {
   const t = await setup();
   t.control.pane = "take";
   const remote: Lane = { ...lane, key: "mac-lane", machine: "mac-mini" };
   await t.deps.registry.update(remote.key, () => remote);
-  closedDecision(t.deps.config.stateDir, remote.key, { kind: "request", options: [], choice: undefined, closeText: "The code is in ~/in/code.txt" });
+  closedDecision(t.deps.config.stateDir, remote.key, { choice: undefined, closeText: "The code is in ~/in/code.txt" });
   const d = await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
   expect(t.labels).toEqual(["mac-mini"]);
-  expect(t.typed).toEqual(["[LEAD] Answer to your request d1 (Which store?). The code is in ~/in/code.txt. Confirm you got this message: ~/.toodo/runner/bin/dori report ack decision-close-d1"]);
+  expect(t.typed).toEqual(["[LEAD] Answer to your question d1 (Which store?). The code is in ~/in/code.txt. Confirm you got this message: ~/.toodo/runner/bin/dori report ack decision-close-d1"]);
   expect(d.relay?.state).toBe("relayed");
 });
 
@@ -292,18 +325,18 @@ test("dori lane send to a lane showing a question prompt is refused, types nothi
   expect(sent.line).toStartWith(`LANE_SEND_REFUSED demo-lane ${id}: send failed (pane hc:t1 idle): `);
   expect(sent.line).toContain("RUNNER_LANE_ASKING demo-lane shows a question prompt");
   expect(t.messages.get(id)?.state).toBe("superseded");
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   t.control.pane = "take";
   t.clock.at += 30 * MIN;
   await t.pass();
-  expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
+  expect(t.typed).toEqual([`[system] not done. Confirm you got this message: dori report ack ${ID}`]);
 });
 
 test("a lane the owner took over keeps its steering queued and gets it after the release; dori lane send to it is refused and types nothing", async () => {
   const t = await setup();
   t.control.pane = "take";
   await t.deps.registry.patch(lane.key, { ownerTakeover: { since: new Date(T0).toISOString(), lease: "lease-1" } });
-  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[system] not done" });
   await t.pass();
   expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: OWNER_TAKEOVER_REFUSAL });
   const id = `lane-send-demo-lane-${T0}`;
@@ -319,7 +352,7 @@ test("a lane the owner took over keeps its steering queued and gets it after the
   t.clock.at += MIN;
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("delivered");
-  expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
+  expect(t.typed).toEqual([`[system] not done. Confirm you got this message: dori report ack ${ID}`]);
 });
 
 test("dori lane answer hands the answer to the lane's runner and words each outcome for the lead", async () => {
@@ -417,6 +450,25 @@ test("a close text the pane keeps refusing is retried, never typed by the genera
   expect(t.typed).toEqual([]);
 });
 
+test("the close text of a question that timed out in its lane waits behind another prompt without using up its attempts", async () => {
+  const t = await setup();
+  t.control.pane = "asking";
+  closedDecision(t.deps.config.stateDir, lane.key, { timedOutInLane: T0 });
+  await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
+  for (let i = 0; i < 5; i++) {
+    t.clock.at += MIN;
+    expect((await retryDecisionRelays(t.deps))[0]?.relay).toMatchObject({ state: "failed", attempts: 0 });
+  }
+  const enqueued: string[] = [];
+  await ownerDecisionTick(tickDeps(t, enqueued));
+  expect(enqueued).toEqual([]);
+  expect(t.typed).toEqual([]);
+  t.control.pane = "take";
+  t.clock.at += MIN;
+  expect((await retryDecisionRelays(t.deps))[0]?.relay).toMatchObject({ state: "relayed" });
+  expect(t.typed).toHaveLength(1);
+});
+
 test("a close text the pane refused once is typed once by the supervisor's retry, and no DECISION_RELAY_FAILED is raised", async () => {
   const t = await setup();
   closedDecision(t.deps.config.stateDir, lane.key);
@@ -436,7 +488,7 @@ test("a close text the pane refused once is typed once by the supervisor's retry
   expect(t.typed).toEqual(["[LEAD] Answer to your question d1 (Which store?). Choice 2. json. Use json; keep the old file. Confirm you got this message: dori report ack decision-close-d1"]);
 });
 
-test("an answer that already reached the lane directly is not relayed again; a lead decision relays only with --relay-to", async () => {
+test("an answer that already reached the lane directly is not relayed again, and a lead decision is never relayed", async () => {
   const t = await setup();
   t.control.pane = "take";
   const revision = { rev: 1, channel: "1000", message: "m1", edit: 0, hash: "h", choice: 2, target: decisionTargetOf(lane), at: T0, delivery: { id: "decision-d1-r1", state: "queued", updatedAt: T0 } };
@@ -455,14 +507,34 @@ test("an answer that already reached the lane directly is not relayed again; a l
 
   closedDecision(t.deps.config.stateDir, lane.key, { source: "lead" });
   const lead = await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
-  expect(relayLine(lead)).toStartWith("DECISION_RELAY_SKIPPED demo-lane d1: the lead opened this decision without --relay-to");
+  expect(relayLine(lead)).toBeUndefined();
   expect(t.typed).toEqual([]);
+});
 
-  // Another decision: d1's close message is already delivered, and the same id is never typed again.
-  closedDecision(t.deps.config.stateDir, lane.key, { id: "d2", source: "lead", relayTo: lane.key });
-  const relayTo = await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
-  expect(relayLine(relayTo)).toStartWith("DECISION_RELAYED demo-lane d2 decision-close-d2");
-  expect(t.typed).toEqual(["[LEAD] Answer to your question d2 (Which store?). Choice 2. json. Use json; keep the old file. Confirm you got this message: dori report ack decision-close-d2"]);
+test("an answer typed into a session relaunched before its ack does not count as reached: its decision closes", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  const { stateDir } = t.deps.config;
+  const target = decisionTargetOf(lane);
+  seedDecision(stateDir, {
+    id: "d1", state: "open", source: "lane", lane: lane.key, channel: "555", thread: "1000", question: "Which store?", options: ["sqlite", "json"], recommend: 1,
+    reason: "r", waiting: "w", blocking: true, openedAt: T0, target,
+    revisions: [{ rev: 1, channel: "1000", message: "m1", edit: 0, hash: "h", choice: 2, target, at: T0, delivery: { id: "decision-d1-r1", state: "queued", updatedAt: T0 } }],
+  });
+  t.messages.put({ id: "decision-d1-r1", lane: lane.key, subject: "decision:d1", text: "[dori] Owner answered d1", state: "delivered", at: T0, updatedAt: T0 });
+  const relaunched: Lane = { ...lane, lastRecoveryAt: T0 + MIN };
+  await t.deps.registry.update(lane.key, () => relaunched);
+  const enqueued: string[] = [];
+  const deps = tickDeps(t, enqueued);
+  await decisionDeliveryTick(deps, t.messages, async () => [relaunched]);
+  expect(enqueued).toEqual(['DECISION_ANSWER_UNDELIVERED demo-lane d1 r1 decision-d1-r1: lane demo-lane was relaunched, replaced or moved; the decision closes by itself, hand the answer to lane demo-lane yourself with dori lane send naming d1; the owner chose choice=2 "json"']);
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("delivered");
+  expect(readDecisions(stateDir).decisions[0]).toMatchObject({ state: "closed", choice: 2, relay: { state: "failed", reason: "handed to the lead" } });
+  t.clock.at += 30 * MIN;
+  expect(await retryDecisionRelays(t.deps)).toEqual([]);
+  await ownerDecisionTick(deps);
+  expect(enqueued).toHaveLength(1);
+  expect(t.typed).toEqual([]);
 });
 
 /** A text with every character a shell would act on, and a line break. */
@@ -483,15 +555,11 @@ test("a multi-line close text with shell characters is typed into the lane verba
   expect(t.typed).toEqual([`[LEAD] Answer to your question d1 (Which store?). Choice 2. json. ${SHELLY} Confirm you got this message: dori report ack decision-close-d1`]);
 });
 
-test("OWNER_DECISION_ANSWERED says the same thing for a lane's decision and request: the close types --text into the lane", () => {
-  const base = { id: "d1", state: "answered", source: "lane", lane: "demo-lane", channel: "555", thread: "1000", question: "q", options: ["a", "b"], recommend: 1,
-    reason: "r", waiting: "w", blocking: true, openedAt: T0, answers: [{ channel: "1000", message: "m1", at: T0 }] } as const;
-  const tail = (line: string): string => line.slice(line.indexOf("; run dori decision close"));
-  const decision = answeredLine(base);
-  const request = answeredLine({ ...base, kind: "request", options: [] });
-  expect(tail(decision)).toBe(tail(request));
-  expect(tail(decision)).toContain("types --text into lane demo-lane");
-  expect(tail(decision)).toStartWith("; run dori decision close d1 --text - <<'EOF'");
+test("OWNER_DECISION_ANSWERED says the decision closes by itself and the lead hands the answer to the lane", () => {
+  const line = answeredLine({ id: "d1", state: "answered", source: "lane", lane: "demo-lane", channel: "555", thread: "1000", question: "q", options: ["a", "b"], recommend: 1,
+    reason: "r", waiting: "w", blocking: true, openedAt: T0, answers: [{ channel: "1000", message: "m1", at: T0, choice: 2 }] });
+  expect(line).toStartWith("OWNER_DECISION_ANSWERED demo-lane d1 blocking ");
+  expect(line).toEndWith(': q choice=2 "b"; the decision closes by itself, hand the answer to lane demo-lane yourself with dori lane send naming d1');
 });
 
 /** The store holding lane decision d1 whose answer r1 (decision-d1-r1) is queued (or only intended) for `target`. */
@@ -520,6 +588,55 @@ test("a direct decision answer reaches a lane that kept working after it asked, 
   expect(t.typed).toEqual(["[dori] Owner answered d1 (Which?): 1. a. Revision r1. Confirm with: dori report ack decision-d1-r1"]);
 });
 
+test("a late answer refused by another prompt is never handed over, and is typed once it is gone", async () => {
+  const t = await setup();
+  const { stateDir } = t.deps.config;
+  queuedAnswer(stateDir, decisionTargetOf(lane), "intended");
+  patchOne(stateDir, "d1", (d) => ({ ...d, doc: LANE_QUESTION_TOOL_DOC, timedOutInLane: T0 }));
+  queueDecisionAnswer(stateDir, t.messages, "d1", T0);
+  const enqueued: string[] = [];
+  const reconcile = () => decisionDeliveryTick(tickDeps(t, enqueued), t.messages, async () => [lane]);
+  // A failure before the prompt does not count on: the runner answered since.
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")?.failingSince).toBe(T0);
+  t.control.pane = "asking";
+  t.clock.at += MIN;
+  await t.pass();
+  t.clock.at += DECISION_DELIVERY_HANDOVER_MS + MIN;
+  await t.pass();
+  await reconcile();
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("queued");
+  expect(t.messages.get("decision-d1-r1")?.blocked).toContain("RUNNER_LANE_ASKING");
+  expect(t.messages.get("decision-d1-r1")?.failingSince).toBeUndefined();
+  expect(enqueued).toEqual([]);
+
+  t.control.pane = "take";
+  t.clock.at += MIN;
+  await t.pass();
+  expect(t.typed).toHaveLength(1);
+  expect(t.answers).toEqual([]);
+  ackLaneMessage(t.messages, lane.key, "decision-d1-r1", t.clock.now());
+  await reconcile();
+  expect(readDecisions(stateDir).decisions[0]).toMatchObject({ state: "closed", choice: 1 });
+});
+
+test("a late answer still queued when the lane asks its question again answers that call", async () => {
+  const t = await setup();
+  const { stateDir } = t.deps.config;
+  queuedAnswer(stateDir, decisionTargetOf(lane), "intended");
+  patchOne(stateDir, "d1", (d) => ({ ...d, doc: LANE_QUESTION_TOOL_DOC, timedOutInLane: T0 }));
+  queueDecisionAnswer(stateDir, t.messages, "d1", T0);
+  t.control.pane = "asking";
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("queued");
+  // As openOwnerDecision leaves the decision the repeated question reuses.
+  patchOne(stateDir, "d1", ({ timedOutInLane: _, ...d }) => d);
+  t.clock.at += MIN;
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("delivered");
+  expect(t.answers).toEqual([{ questions: ["Which?"], answers: [{ id: "q1", selected: ["a"] }] }]);
+});
+
 test("a direct decision answer is typed only into the lane session that asked; a relaunched lane's copy is superseded untyped", async () => {
   const t = await setup();
   t.control.pane = "take";
@@ -534,6 +651,27 @@ test("a direct decision answer is typed only into the lane session that asked; a
   await t.pass();
   expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "superseded", blocked: "lane demo-lane was relaunched, replaced or moved" });
   expect(t.typed).toHaveLength(1);
+});
+
+test("a decision answer the runner keyed into the lane's question prompt ends acked and is never typed", async () => {
+  const t = await setup();
+  t.control.pane = "onScreen";
+  queuedAnswer(t.deps.config.stateDir, decisionTargetOf(lane));
+  t.messages.put({ id: "decision-d1-r1", lane: lane.key, subject: "decision:d1", text: "[dori] Owner answered d1", state: "queued", at: T0, updatedAt: T0 });
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "acked", ackedAt: T0, deliveredAt: T0 });
+  expect(t.messages.get("decision-d1-r1")?.blocked).toBeUndefined();
+  expect(t.typed).toEqual([]);
+});
+
+test("a decision answer the runner typed stays delivered until the lane acks it", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  queuedAnswer(t.deps.config.stateDir, decisionTargetOf(lane));
+  t.messages.put({ id: "decision-d1-r1", lane: lane.key, subject: "decision:d1", text: "[dori] Owner answered d1", state: "queued", at: T0, updatedAt: T0 });
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "delivered", deliveredAt: T0 });
+  expect(t.messages.get("decision-d1-r1")?.ackedAt).toBeUndefined();
 });
 
 /** Routing's owner message "1" to lane decision d1 asked by `lane`, with the immediate attempt wired as the supervisor does. */

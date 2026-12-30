@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
+import { CLIENT_HEADER } from "../../../src/lib/api.ts";
 import { changesData, COMMANDS, READ_COMMANDS } from "./rpc.ts";
 import { startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
@@ -23,13 +24,12 @@ describe("commands", () => {
   });
 
   test("read commands are served and leave out the MCP token", () => {
-    for (const command of READ_COMMANDS) expect(COMMANDS.has(command)).toBe(true);
+    // The two outside the bindings answer older clients with an empty list.
+    expect([...READ_COMMANDS].filter((command) => !COMMANDS.has(command))).toEqual(["list_guidelines", "list_effective_guidelines"]);
     expect(READ_COMMANDS.has("mcp_server_info")).toBe(false);
     expect(changesData("list_tasks")).toBe(false);
+    expect(changesData("list_guidelines")).toBe(false);
     expect(changesData("list_effective_guidelines")).toBe(false);
-    expect(changesData("add_global_guideline")).toBe(true);
-    expect(changesData("list_sticky_notes")).toBe(false);
-    expect(changesData("create_sticky_note")).toBe(true);
     expect(changesData("mcp_server_info")).toBe(false);
     expect(changesData("get_backup_status")).toBe(false);
     expect(changesData("create_task")).toBe(true);
@@ -61,76 +61,23 @@ describe("arguments", () => {
     });
   });
 
-  test("global guidelines are added on their own, listed with a workspace's, and announced without one", async () => {
-    const announced = spyOn(server.services, "guidelinesChanged");
+  test("older clients that list guidelines get an empty list, whatever the table holds", async () => {
     const workspace = (await rpc("create_workspace", { workspace: { name: "guides", description: null, repository: null } })).body;
-    const local = (await rpc("add_guideline", { guideline: { workspaceId: workspace.id, kind: "memory", body: "Local" } })).body;
-    const global = (await rpc("add_global_guideline", { guideline: { kind: "rule", body: " Global " } })).body;
-    expect(global).toMatchObject({ workspaceId: null, kind: "rule", body: "Global" });
-    expect(announced.mock.calls).toEqual([[workspace.id], [null]]);
-
-    expect((await rpc("list_guidelines", { workspaceId: workspace.id })).body).toEqual([local]);
-    expect((await rpc("list_effective_guidelines", { workspaceId: workspace.id })).body).toEqual([global, local]);
-    expect((await rpc("list_effective_guidelines", {})).body).toEqual([global]);
-
-    const updated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body;
-    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", effect: "unrated", body: "Changed" });
-    const rated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed", effect: "no_effect" } })).body;
-    expect(rated).toEqual({ ...updated, effect: "no_effect" });
-    const ratedRule = await rpc("update_guideline", { guideline: { id: global.id, kind: "rule", body: "Changed", effect: "helped" } });
-    expect(ratedRule.body).toMatchObject({ code: "rejected" });
-    // Without an effect, the stored one stays.
-    expect((await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body).toEqual(rated);
-    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(rated);
-    expect((await rpc("list_effective_guidelines", { workspaceId: null })).body).toEqual([]);
-    expect(announced.mock.calls.slice(2)).toEqual([[null], [null], [null], [null]]);
-    announced.mockRestore();
-  });
-
-  test("sticky notes are posted once per client id, changed only while open, and announced", async () => {
-    const announced = spyOn(server.services, "stickyNotesChanged");
-    const workspace = (await rpc("create_workspace", { workspace: { name: "notes", description: null, repository: null } })).body;
-    const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: " Fix login ", clientId: "n1" } })).body;
-    expect(note).toMatchObject({ workspaceId: null, body: "Fix login", status: "posted", threadId: null, taskIds: [], overdue: false, autopilot: true });
-    expect((await rpc("create_sticky_note", { note: { body: "Posted again", clientId: "n1" } })).body).toEqual(note);
-    expect((await rpc("list_sticky_notes", { filter: { open: true } })).body).toEqual([note]);
-
-    const edited = (await rpc("update_sticky_note", { id: note.id, edit: { workspaceId: workspace.id, body: "Fix sign-in" } })).body;
-    expect(edited).toMatchObject({ id: note.id, workspaceId: workspace.id, body: "Fix sign-in", status: "posted", autopilot: true });
-    const manual = await rpc("update_sticky_note", { id: note.id, edit: { workspaceId: null, body: "Fix sign-in", autopilot: false } });
-    expect(manual.body).toMatchObject({ id: note.id, autopilot: false });
-    expect((await rpc("update_sticky_note", { id: note.id, edit: { body: "x", autopilot: "no" } })).body.message).toContain("expected a boolean");
-    const removed = (await rpc("remove_sticky_note", { id: note.id })).body;
-    expect(removed).toMatchObject({ id: note.id, status: "dismissed", closeNote: "removed by owner" });
-    expect((await rpc("list_sticky_notes", { filter: { open: true } })).body).toEqual([]);
-    expect((await rpc("list_sticky_notes", { filter: { open: false, before: null } })).body).toEqual([removed]);
-
-    const refused = await rpc("update_sticky_note", { id: note.id, edit: { body: "Too late" } });
-    expect(refused.body).toMatchObject({ kind: "rejected", code: "stickyNoteClosed" });
-    expect((await rpc("remove_sticky_note", { id: 999 })).body).toMatchObject({ kind: "notFound", code: "stickyNoteNotFound" });
-    expect((await rpc("create_sticky_note", { note: { body: " ", clientId: "n2" } })).body).toMatchObject({ code: "invalidInput" });
-    expect((await rpc("create_sticky_note", { note: { body: "By hand", clientId: "n3", autopilot: false } })).body.autopilot).toBe(false);
-    expect(announced.mock.calls.length).toBe(6);
-    announced.mockRestore();
-  });
-
-  test("the owner answers a note the lead asks about, which posts it again for the lead", async () => {
-    const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: "Ship", clientId: "a1" } })).body;
-    expect((await rpc("answer_sticky_note", { id: note.id, answer: "Beta" })).body).toMatchObject({ kind: "rejected", code: "rejected" });
     server.services.storage.db.run(
-      "UPDATE sticky_notes SET status = 'asking', question = 'Which build?', held_until = 4102444800 WHERE id = ?1",
-      [note.id],
+      `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
+         (?1, 'memory', 'Local', 1, 1), (NULL, 'rule', 'Global', 2, 2)`,
+      [workspace.id],
     );
-    expect((await rpc("answer_sticky_note", { id: note.id, answer: "  " })).body).toMatchObject({ code: "invalidInput" });
-    const announced = spyOn(server.services, "stickyNotesChanged");
-    const answered = (await rpc("answer_sticky_note", { id: note.id, answer: " The beta build " })).body;
-    expect(answered).toMatchObject({
-      id: note.id, status: "posted", question: "Which build?", answer: "The beta build", answeredAt: expect.any(Number),
-    });
-    expect(server.services.storage.getStickyNote(note.id)?.heldUntil).toBeNull();
-    expect(announced.mock.calls).toEqual([["answer"]]);
-    announced.mockRestore();
-    expect((await rpc("answer_sticky_note", { id: 999, answer: "x" })).body).toMatchObject({ code: "stickyNoteNotFound" });
+    for (const [command, args] of [
+      ["list_guidelines", { workspaceId: workspace.id }],
+      ["list_effective_guidelines", { workspaceId: workspace.id }],
+      ["list_effective_guidelines", { workspaceId: null }],
+    ] as const) {
+      const answer = await rpc(command, args);
+      expect([answer.status, answer.body]).toEqual([200, []]);
+    }
+    const add = await rpc("add_guideline", { guideline: { workspaceId: workspace.id, kind: "memory", body: "New" } });
+    expect([add.status, add.body.code]).toEqual([404, "unknownCommand"]);
   });
 
   test("arguments of the wrong type are refused as serde words it", async () => {
@@ -186,6 +133,70 @@ describe("arguments", () => {
         expect({ name, args, status: answer.status < 500 ? "client" : answer.body }).toEqual({ name, args, status: "client" });
       }
     }
+  });
+
+  test("a command that changes tasks tells the open apps so once, naming the app that ran it", async () => {
+    const announced = async (command: string, args: unknown, headers: Record<string, string> = {}) => {
+      const stream = server.services.events.stream(null);
+      stream.ready();
+      const response = await server.fetch("POST", `/api/rpc/${command}`, { token: WEB, body: JSON.stringify(args), headers });
+      const events = stream.ready();
+      stream.close();
+      return {
+        body: await response.json() as any,
+        changed: events.filter((event) => event.name === "tasks-changed").map((event) => JSON.parse(event.data)),
+      };
+    };
+    const app = { [CLIENT_HEADER]: "app-1" };
+    const byApp = [{ workspaceId: null, client: "app-1" }];
+    const workspace = (await rpc("create_workspace", { workspace: { name: "announced" } })).body;
+    const fields = { workspaceId: workspace.id, taskType: "feat", title: "One", description: "", criteria: [{ text: "Works", kind: "manual" }] };
+    const created = await announced("create_task", { task: fields }, app);
+    expect(created.changed).toEqual(byApp);
+    const { id, criteria } = created.body;
+    const decision = server.services.storage.writeTaskNote(id, { kind: "decision", body: "Cache the token", author: "agent" }).note;
+    for (const [command, args] of [
+      ["start_task", { id }],
+      ["pause_task", { id }],
+      ["start_task", { id }],
+      ["check_criterion", { taskId: id, criterionId: criteria[0].id, met: true }],
+      ["close_note", { taskId: id, noteId: decision.id }],
+      ["complete_task", { id }],
+      ["reopen_task", { id, reason: "Not finished" }],
+    ] as const) {
+      expect({ command, changed: (await announced(command, args, app)).changed }).toEqual({ command, changed: byApp });
+    }
+    expect((await announced("start_task", { id })).changed).toEqual([{ workspaceId: null, client: null }]);
+    expect((await announced("start_task", { id }, app)).changed).toEqual([]);
+    expect((await announced("get_task", { id }, app)).changed).toEqual([]);
+  });
+
+  test("a command that changes workspaces tells the open apps so once, and that tasks changed when theirs come or go", async () => {
+    const announced = async (command: string, args: unknown, headers: Record<string, string> = { [CLIENT_HEADER]: "app-1" }) => {
+      const stream = server.services.events.stream(null);
+      stream.ready();
+      const response = await server.fetch("POST", `/api/rpc/${command}`, { token: WEB, body: JSON.stringify(args), headers });
+      const events = stream.ready();
+      stream.close();
+      return { body: await response.json() as any, events: events.map((event) => [event.name, JSON.parse(event.data)]) };
+    };
+    const workspaces = ["workspaces-changed", { client: "app-1" }];
+    const tasks = ["tasks-changed", { workspaceId: null, client: "app-1" }];
+    const created = await announced("create_workspace", { workspace: { name: "shared" } });
+    expect(created.events).toEqual([workspaces]);
+    const { id } = created.body;
+    for (const [command, args, events] of [
+      ["update_workspace", { workspace: { ...created.body, name: "renamed" } }, [workspaces]],
+      ["delete_workspace", { id }, [workspaces, tasks]],
+      ["restore_workspace", { id }, [workspaces, tasks]],
+      ["purge_workspace", { id }, []],
+      ["delete_workspace", { id }, [workspaces, tasks]],
+      ["purge_workspace", { id }, [workspaces, tasks]],
+      ["list_workspaces", {}, []],
+    ] as const) {
+      expect({ command, events: (await announced(command, args)).events as unknown }).toEqual({ command, events });
+    }
+    expect((await announced("create_workspace", { workspace: { name: "unnamed app" } }, {})).events).toEqual([["workspaces-changed", { client: null }]]);
   });
 
   test("missing options are null and a null body is no arguments", async () => {

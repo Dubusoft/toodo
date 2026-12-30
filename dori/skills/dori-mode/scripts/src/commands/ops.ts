@@ -31,7 +31,7 @@ export const opsCommand: CliCommand = {
         as === "verified" ? "resolved by the lead: the effect is in place" : "resolved by the lead: the effect did not happen; may retry");
       if (done) console.log(operationLine(done));
       console.log(op?.action === SCHEDULE_ACTION ? `OPS_RESOLVED ${id}${as === "retry" ? "; the supervisor runs it again on its next pass" : ""}`
-        : `OPS_RESOLVED ${id}; run dori close ${op?.lane} to finish its close`);
+        : `OPS_RESOLVED ${id}; the supervisor's next pass finishes its close`);
     } finally { store.close(); }
   },
 };

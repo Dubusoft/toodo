@@ -1,21 +1,17 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Capacitor's own consumer rules keep its plugins (including the app's), and proguard-android-optimize.txt keeps the
+# WebView's @JavascriptInterface bridges.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# @capgo/capacitor-updater looks these up by name to stamp each page load for its notifyAppReady guard. Its consumer
+# rules keep WebViewFeature's members but not its name, and declare addDocumentStartJavaScript as returning void, so
+# neither matches and R8 renames the class and removes the method.
+-keep class androidx.webkit.WebViewFeature {
+    public static final java.lang.String DOCUMENT_START_SCRIPT;
+    public static boolean isFeatureSupported(java.lang.String);
+}
+-keep class androidx.webkit.WebViewCompat {
+    public static *** addDocumentStartJavaScript(android.webkit.WebView, java.lang.String, java.util.Set);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep file names and line numbers in stack traces; the mapping file deobfuscates the rest.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

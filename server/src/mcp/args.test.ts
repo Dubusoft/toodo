@@ -39,14 +39,6 @@ test("A rejected field is named by its path", () => {
     "tasks[1].task_type: unknown variant `bogus`",
   );
   expect(rejection(() => R.createTask({ workspace_id: 1, title: "x" }))).toBe("missing field `task_type`");
-  for (const both of [{}, { scope: "global", workspace_id: 1 }, { scope: null, workspace_id: null }]) {
-    const refused = rejection(() => R.getGuidelines(both));
-    expect(refused).toContain('get_guidelines {"scope": "global"}');
-    expect(refused).toContain('get_guidelines {"workspace_id": 1}');
-  }
-  expect(rejection(() => R.getGuidelines({ scope: "local" }))).toBe("scope: unknown variant `local`, expected `global`");
-  expect(R.getGuidelines({ scope: "global" })).toEqual({ scope: "global", workspace_id: null });
-  expect(R.getGuidelines({ workspace_id: 3 })).toEqual({ scope: null, workspace_id: 3 });
 });
 
 test("Every integer argument takes a numeric string", () => {
@@ -80,6 +72,8 @@ test("Every integer argument takes a numeric string", () => {
     "create_task.depends_on",
     "check_criterion.task_id",
     "check_criterion.criterion_id",
+    "add_progress_note.supersedes",
+    "close_note.note_id",
     "add_related.related_id",
     "add_dependency.depends_on",
     "remove_dependency.depends_on",

@@ -63,6 +63,35 @@ test("a reply needs replyTo and replyToken, published as replyTo and token; only
   ]);
 });
 
+test("a report's requestId reaches the outbox; without one nothing is added, and a malformed one is refused", async () => {
+  const t = await setup();
+  const base = { kind: "progress", key: "lane-a", token: "tok-a", text: "x" };
+  expect(await t.ask({ ...base, requestId: "0f8b-1" })).toEqual({ ok: true });
+  expect(await t.ask(base)).toEqual({ ok: true });
+  for (const requestId of ["", "a b", "x".repeat(65), 7]) {
+    expect(await t.ask({ ...base, requestId })).toMatchObject({ ok: false, code: "RUNNER_LANE_BAD_REQUEST" });
+  }
+  expect(t.published).toEqual([
+    ["lane.report", { key: "lane-a", kind: "progress", text: "x", requestId: "0f8b-1" }],
+    ["lane.report", { key: "lane-a", kind: "progress", text: "x" }],
+  ]);
+});
+
+test("a secret exec grant a stopping runner did not get answers RUNNER_STOPPING, not a refusal", async () => {
+  const net = memoryNetwork();
+  const stopping = { ok: false, code: "RUNNER_STOPPING", detail: "send the request again" } as const;
+  serveLaneSocket(net.listener, {
+    tokenFor: () => true, secretLane: () => ({ tokenHash: "h", execAllowed: true }), secrets: async () => stopping,
+  }, () => {}, () => {});
+  const link = await net.connect();
+  const reply = new Promise<string>((resolve) => { link.onLine(resolve); });
+  // The grant answers on a later microtask, so each queued line is delivered as it is sent.
+  net.pairs[0]!.supervisor.send = ((send) => (line: string) => { send(line); net.pairs[0]!.pump(); })(net.pairs[0]!.supervisor.send);
+  link.send(`${JSON.stringify({ kind: "secret", key: "lane-a", token: "t", exec: true })}\n`);
+  net.pairs[0]!.pump();
+  expect(JSON.parse(await reply)).toEqual(stopping);
+});
+
 test("authentication precedes capture and only done captures; retries keep bytes and revision", async () => {
   let reads = 0;
   const t = await setup({ fileReaders: { lstat: ((path: string) => { reads++; return lstatSync(path); }) as typeof lstatSync } });

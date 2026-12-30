@@ -2,7 +2,7 @@ import { freshnessTick, sweepActLine } from "../freshness.ts";
 import { openLaneReports } from "../lane-report-store.ts";
 import { type CliCommand, every } from "./context.ts";
 
-/** `dori freshness [--loop MIN]`: nudge silent idle lanes; a working lane is left alone. */
+/** `dori freshness [--loop MIN]`: escalate silent idle lanes to the lead; a working lane is left alone. */
 export const freshnessCommand: CliCommand = {
   options: {
     loop: { type: "string" },

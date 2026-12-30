@@ -1,6 +1,6 @@
 import { useMessages } from "@/lib/i18n";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { CircleSlash, Flag, GitMerge, Pencil, RotateCcw, StickyNote } from "lucide-react";
+import { CircleSlash, Flag, GitMerge, Pencil, RotateCcw, StickyNote, X } from "lucide-react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Button, IconButton } from "@/components/button";
@@ -14,6 +14,8 @@ import {
 } from "@/lib/queries";
 import { isNotAdopted } from "@/lib/task-graph";
 import { type TaskContext, Markdown, taskRef } from "@/components/task-common";
+import { TaskPicker } from "@/components/task-picker";
+import { cn } from "@/lib/utils";
 
 
 /**
@@ -297,26 +299,16 @@ export function ShippedByForm({
 }) {
   const m = useMessages();
   const concludeTask = useConcludeTask();
-  // Only work that shipped can carry this task's work with it.
-  const shippers = tasks
-    .filter(
-      (other) =>
-        other.id !== task.id &&
-        other.status === "done" &&
-        (other.resolution === "merged" || other.resolution === "completed"),
-    )
-    .sort((a, b) => b.id - a.id);
-  const [shipper, setShipper] = useState("");
+  const [shipper, setShipper] = useState<Task | null>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
-  const ready = shipper !== "" && note.trim() !== "";
-  const guard = useDiscardGuard(shipper !== "" || note.trim() !== "", onDone, concludeTask.isPending);
-  // Selector does not take autoFocus, so its trigger is focused here, once, like the attribute.
-  const picker = useRef<HTMLButtonElement>(null);
-  useEffect(() => picker.current?.focus(), []);
+  const ready = shipper !== null && note.trim() !== "";
+  const guard = useDiscardGuard(shipper !== null || note.trim() !== "", onDone, concludeTask.isPending);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    concludeTask.mutate({ id: task.id, note: note.trim(), shippedWith: Number(shipper) }, { onSuccess: onDone });
+    if (shipper === null) return;
+    concludeTask.mutate({ id: task.id, note: note.trim(), shippedWith: shipper.id }, { onSuccess: onDone });
   }
 
   return (
@@ -329,22 +321,43 @@ export function ShippedByForm({
       <p className="text-xs text-muted-foreground">
         {m.details.outcome.shippedDescription(task.id)}
       </p>
-      <Selector
-        ref={picker}
-        label={m.details.outcome.shippedTask(task.id)}
-        isLabelHidden
-        // As tall as the form's buttons, on a phone too.
-        size="sm"
-        controlClassName="max-md:min-h-11"
-        placeholder={m.details.outcome.chooseTask}
-        value={shipper}
-        options={shippers.map((other) => ({
-          value: String(other.id),
-          label: `${taskRef(other.id, task.workspaceId, context)} ${other.title}`,
-        }))}
-        onChange={setShipper}
-      />
+      {shipper === null ? (
+        <TaskPicker
+          label={m.details.outcome.shippedTask(task.id)}
+          placeholder={m.details.outcome.chooseTask}
+          tasks={tasks}
+          of={task.workspaceId}
+          context={context}
+          hasAutoFocus
+          // Only work that shipped can carry this task's work with it.
+          accepts={(other) =>
+            other.id !== task.id && other.status === "done" && (other.resolution === "merged" || other.resolution === "completed")
+          }
+          onPick={(other) => {
+            setShipper(other);
+            noteField.current?.focus();
+          }}
+        />
+      ) : (
+        <div role="group" aria-label={m.details.outcome.shippedTask(task.id)} className="flex min-w-0 items-center gap-1 text-sm">
+          {/* The server may have found it, so it is named from the task itself, not from the loaded ones. */}
+          <span className="min-w-0 truncate" title={shipper.title}>
+            {taskRef(shipper.id, task.workspaceId, { ...context, byId: new Map([[shipper.id, shipper]]) })} {shipper.title}
+          </span>
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={m.details.outcome.chooseAnotherTask}
+            tooltip={m.details.outcome.chooseAnotherTask}
+            icon={<X />}
+            className="max-md:min-h-11 max-md:min-w-11"
+            isDisabled={concludeTask.isPending}
+            onClick={() => setShipper(null)}
+          />
+        </div>
+      )}
       <TextArea
+        ref={noteField}
         rows={3}
         label={m.details.outcome.shippedNote(task.id)}
         isLabelHidden
@@ -388,6 +401,50 @@ export function ShippedByForm({
         </p>
       )}
     </form>
+  );
+}
+
+/** The most of a conclusion shown at first, in pixels: past it, what the work produced would start below the screen. */
+const CONCLUSION_PX = 240;
+
+/** A conclusion, cut at `CONCLUSION_PX` with a button that shows the rest when it is longer. */
+function ClampedConclusion({ source }: { source: string }) {
+  const m = useMessages();
+  const text = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [whole, setWhole] = useState(false);
+  // The Markdown view loads after the first render, and the panel's width changes how many lines the text takes.
+  useEffect(() => {
+    const element = text.current;
+    if (element === null) return;
+    const observer = new ResizeObserver(() => setLong(element.offsetHeight > CONCLUSION_PX));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const cut = long && !whole;
+  return (
+    <>
+      <div
+        className={cn(cut && "overflow-hidden mask-b-from-80%")}
+        style={cut ? { maxHeight: CONCLUSION_PX } : undefined}
+        // A link past the cut that takes the keyboard's focus is shown.
+        onFocus={() => setWhole(true)}
+      >
+        <div ref={text}>
+          <Markdown source={source} className="text-foreground" />
+        </div>
+      </div>
+      {long && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="-ml-3 max-md:min-h-11"
+          label={whole ? m.details.outcome.showLess : m.details.outcome.showWhole}
+          aria-expanded={whole}
+          onClick={() => setWhole(!whole)}
+        />
+      )}
+    </>
   );
 }
 
@@ -449,7 +506,7 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
       <div className="flex items-start gap-1 rounded-md bg-muted/60 px-2 py-1">
         <StickyNote aria-hidden className="mt-1 size-3 shrink-0 text-muted-foreground" />
         <div aria-label={m.details.outcome.note(task.id)} className="min-w-0 flex-1">
-          <Markdown source={task.completionNote} className="text-foreground" />
+          <ClampedConclusion source={task.completionNote} />
         </div>
         <IconButton
           ref={pencil}

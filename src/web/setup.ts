@@ -10,6 +10,9 @@ import { DEFAULT_ACCESS, type DeviceAccess } from "@/web/devices";
 import { activeServer } from "@/web/server";
 import { failureMessage } from "@/web/session";
 
+/** The fewest characters the server takes as its password (`passwordProblem` on the server). */
+export { MIN_PASSWORD_LENGTH } from "@/lib/api";
+
 /**
  * What `GET /api/setup` says: whether the server still waits to be set up (`needed`), whether it takes its password
  * from this browser (`password`: over HTTPS, on its own machine, or from a private network, as for a password
@@ -17,9 +20,6 @@ import { failureMessage } from "@/web/session";
  * than the server, must send the setup code that `toodo init` and the server's log print on its machine (`code`).
  */
 export type SetupState = { readonly needed: boolean; readonly password: boolean; readonly link: boolean; readonly code: boolean };
-
-/** The fewest characters the server takes as its password (`passwordProblem` on the server). */
-export const MIN_PASSWORD_LENGTH = 12;
 
 /** toodo.dev's sign-in, where linking the account goes when this server cannot start it from here. */
 const ACCOUNT_SIGN_IN_URL = `${DEFAULT_REMOTE_SERVICE}/account/?mode=signin`;

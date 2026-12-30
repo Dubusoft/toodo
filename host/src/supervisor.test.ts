@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { LaneTerminalOutput } from "../../src/lib/api.ts";
 import { LANE_CONVERSATION_WAIT_MS } from "../../src/lib/lane-conversation.ts";
-import type { GitHubTokenBroker } from "./github-token.ts";
-import type { GitHubTokenResult, HostToWorker } from "./protocol.ts";
+import type { HostToWorker } from "./protocol.ts";
 import { type Spawn, type SupervisorEvent, SupervisorHost, type SupervisorTunables, type Timers, type WorkerEvents } from "./supervisor.ts";
 
 class FakeTimers implements Timers {
@@ -33,7 +32,7 @@ class FakeTimers implements Timers {
 
 type FakeWorker = { events: WorkerEvents; posted: HostToWorker[]; terminated: boolean };
 
-const setup = (tunables: Partial<SupervisorTunables> = {}, githubTokens?: GitHubTokenBroker["tokens"]) => {
+const setup = (tunables: Partial<SupervisorTunables> = {}) => {
   const timers = new FakeTimers();
   const workers: FakeWorker[] = [];
   const spawn: Spawn = (events) => {
@@ -42,7 +41,6 @@ const setup = (tunables: Partial<SupervisorTunables> = {}, githubTokens?: GitHub
     return { post: (message) => { worker.posted.push(message); }, terminate: () => { worker.terminated = true; } };
   };
   const host = new SupervisorHost(spawn, {
-    githubTokens,
     timers,
     tunables: {
       heartbeatIntervalMs: 30_000, heartbeatTimeoutMs: 90_000, backoffBaseMs: 1_000, backoffMaxMs: 8_000,
@@ -91,26 +89,19 @@ describe("SupervisorHost", () => {
     expect(await answer).toEqual({ ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } });
   });
 
-  test("a GitHub token answer goes only to the Worker generation that requested it", async () => {
-    const old = Promise.withResolvers<GitHubTokenResult>();
-    const current = Promise.withResolvers<GitHubTokenResult>();
-    const { host, timers, latest } = setup({}, (repo, purpose) =>
-      repo === "acme/app" && purpose === "merge" ? current.promise : old.promise);
+  test("hands an order for a review summary to the running Worker and resolves with its answer", async () => {
+    const { host, timers, latest } = setup({ requestTimeoutMs: 5_000 });
+    const order = { period: "week", from: "2026-11-02", to: "2026-11-08", workspaceId: null, requestedAt: 1 } as const;
+    await expect(host.reviewSummary(order)).rejects.toThrow("the supervisor is idle");
     host.start();
-    const first = latest();
-    first.events.message({ type: "ready" });
-    first.events.message({ type: "github-token", id: 7, repo: "acme/old", purpose: "observe" });
-    first.events.exit(1);
-    timers.advance(1_000);
     latest().events.message({ type: "ready" });
-    latest().events.message({ type: "github-token", id: 7, repo: "acme/app", purpose: "merge" });
-    old.resolve({ ok: false, error: "sign-in", detail: "Old account" });
-    const result = { ok: true, repo: "acme/app", purpose: "merge", token: "new", expiresAt: 600_000,
-      installationId: 3, botLogin: "app[bot]" } as const;
-    current.resolve(result);
-    await current.promise;
-    expect(first.posted).toEqual([]);
-    expect(latest().posted).toEqual([{ type: "github-token", id: 7, result }]);
+    const answer = host.reviewSummary(order);
+    expect(latest().posted).toEqual([{ type: "review-summary", id: 1, order }]);
+    latest().events.message({ type: "review-summary", id: 1, reply: { ok: true } });
+    expect(await answer).toEqual({ ok: true });
+    const silent = host.reviewSummary(order);
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });
 
   test("hands GitHub event pages to the Worker only while it runs", () => {
@@ -140,7 +131,7 @@ describe("SupervisorHost", () => {
       { type: "schedules", id: 2, request: { op: "list" } },
     ]);
     const job = {
-      id: "job-1", kind: "install", tool: "hc", provider: null, machine: "local", state: "running", command: "hc update", startedAt: 1, endedAt: null,
+      id: "job-1", kind: "install", tool: "hc", provider: null, account: null, machine: "local", state: "running", command: "hc update", startedAt: 1, endedAt: null,
       log: "$ hc update\n", exitCode: null, version: null, signIn: null, problem: null,
     } as const;
     latest().events.message({ type: "schedules", id: 2, reply: { ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } } });
@@ -199,20 +190,24 @@ describe("SupervisorHost", () => {
     const start = host.manualStart({ task: 7 as never, requestId: "req-1" });
     const discard = host.manualDiscard({ laneKey: "wm-7-abc", requestId: "req-1" });
     const terminal = host.terminal({ op: "check", laneKey: "wm-7-abc" });
-    const end = host.manualEnd({ task: 7, laneKey: "wm-7-abc" });
+    const end = host.endLane({ laneKey: "wm-7-abc" });
+    const moved = host.taskLanes({ op: "pause", task: 7 });
     expect(latest().posted).toEqual([
       { type: "manual-start", id: 1, request: { task: 7, requestId: "req-1" } },
       { type: "manual-discard", id: 2, request: { laneKey: "wm-7-abc", requestId: "req-1" } },
       { type: "lane-terminal", id: 3, request: { op: "check", laneKey: "wm-7-abc" } },
-      { type: "manual-end", id: 4, request: { task: 7, laneKey: "wm-7-abc" } },
+      { type: "lane-end", id: 4, request: { laneKey: "wm-7-abc" } },
+      { type: "task-lanes", id: 5, request: { op: "pause", task: 7 } },
     ]);
-    const ended = { type: "manual-lane-ended", task: 7, laneKey: "wm-7-abc", cause: "owner" } as const;
+    const ended = { type: "lane-ended", task: 7, laneKey: "wm-7-abc", cause: "owner" } as const;
     const notices: unknown[] = [];
-    const stop = host.onManualLaneEnded((event) => { notices.push(event); });
+    const stop = host.onLaneEnded((event) => { notices.push(event); });
     latest().events.message(ended);
     expect(notices).toEqual([ended]);
     stop();
-    latest().events.message({ type: "manual-end", id: 4, reply: { outcome: "ended" } });
+    latest().events.message({ type: "task-lanes", id: 5, reply: { outcome: "done" } });
+    latest().events.message({ type: "lane-end", id: 4, reply: { outcome: "ended" } });
+    expect(await moved).toEqual({ outcome: "done" });
     latest().events.message({ type: "lane-terminal", id: 3, reply: { ok: true, gen: 2 } });
     latest().events.message({ type: "manual-discard", id: 2, reply: { outcome: "closed" } });
     latest().events.message({ type: "manual-start", id: 1, reply: { outcome: "staged", laneKey: "wm-7-abc" } });
@@ -220,6 +215,10 @@ describe("SupervisorHost", () => {
     expect(await discard).toEqual({ outcome: "closed" });
     expect(await terminal).toEqual({ ok: true, gen: 2 });
     expect(await end).toEqual({ outcome: "ended" });
+    const machines = host.laneMachines({ workspaces: [] });
+    expect(latest().posted.at(-1)).toEqual({ type: "lane-machines", id: 6, request: { workspaces: [] } });
+    latest().events.message({ type: "lane-machines", id: 6, reply: { ok: true, workspaces: [] } });
+    expect(await machines).toEqual({ ok: true, workspaces: [] });
     const silent = host.terminal({ op: "close", lease: "l1" });
     timers.advance(5_000);
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
@@ -240,6 +239,17 @@ describe("SupervisorHost", () => {
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });
 
+  test("answers a tool output request by id", async () => {
+    const { host, latest } = setup({ terminalTimeoutMs: 5_000 });
+    host.start();
+    latest().events.message({ type: "ready" });
+    const request = { laneKey: "ap-7-1", entry: "0123456789abcdef", line: 42 };
+    const read = host.toolOutput(request);
+    expect(latest().posted).toEqual([{ type: "lane-tool-output", id: 1, request }]);
+    latest().events.message({ type: "lane-tool-output", id: 1, reply: { ok: true, output: "built" } });
+    expect(await read).toEqual({ ok: true, output: "built" });
+  });
+
   test("answers a lane folder request by id with the terminal deadline, and rejects while the Worker is down", async () => {
     const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
     await expect(host.dir({ laneKey: "ap-7-1", path: "src" })).rejects.toThrow("the supervisor is idle");
@@ -251,6 +261,19 @@ describe("SupervisorHost", () => {
     latest().events.message({ type: "lane-dir", id: 1, reply: { ok: true, dir } });
     expect(await read).toEqual({ ok: true, dir });
     const silent = host.dir({ laneKey: "ap-7-1", path: "" });
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
+  test("answers a request for a lane's commands by id with the terminal deadline", async () => {
+    const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
+    host.start();
+    latest().events.message({ type: "ready" });
+    const read = host.commands({ laneKey: "ap-7-1" });
+    expect(latest().posted).toEqual([{ type: "lane-commands", id: 1, request: { laneKey: "ap-7-1" } }]);
+    latest().events.message({ type: "lane-commands", id: 1, reply: { ok: true, commands: [{ name: "goal" }] } });
+    expect(await read).toEqual({ ok: true, commands: [{ name: "goal" }] });
+    const silent = host.commands({ laneKey: "ap-7-1" });
     timers.advance(5_000);
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });

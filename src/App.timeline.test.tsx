@@ -8,8 +8,8 @@ import {
   herdr,
   mocked,
   openDetails,
-  openOptions,
   optionNames,
+  pickTask,
   renderApp,
   renderWorkspace,
   row,
@@ -34,15 +34,19 @@ describe("App: timeline", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^herdr/ }));
     const details = await openDetails("Build UI");
     const add = await within(details).findByRole("combobox", { name: "Add dependency to #3" });
-    const groups = within(openOptions(add)).getAllByRole("group");
-    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["herdr", "toodo"]);
-    expect(within(groups[1]).getByRole("option", { name: "#1 Add low level API" })).toBeInTheDocument();
+    // A task of another workspace names it.
+    fireEvent.change(add, { target: { value: "i" } });
+    const options = within(document.getElementById(add.getAttribute("aria-controls")!)!).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringMatching(/^#4Write docs/),
+      expect.stringMatching(/^toodo#1Add low level API/),
+    ]);
 
     mocked.listTasks.mockResolvedValue({
       status: "ok",
       data: [api, { ...ui, status: "planned", dependsOn: [1] }, docs],
     });
-    chooseOption(add, "#1 Add low level API");
+    pickTask(add, 1);
     const dependencies = await screen.findByRole("group", { name: "Linked tasks of #3" });
     await waitFor(() => expect(within(dependencies).getByRole("button", { name: "Open toodo #1" })).toBeInTheDocument());
     expect(mocked.addDependency).toHaveBeenCalledWith(3, 1, false);
@@ -411,7 +415,7 @@ describe("App: timeline", () => {
   });
 
   it("lists the threads waiting on a decision first under Needs attention with the question they wait on, and opens a lane-less task's in chat", async () => {
-    const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, awaitingQuestion: "[decision d1] Which path?", unread: 0, lastMessageAt: 12, lastMessage: "[progress] Still building", stickyNoteId: null };
+    const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, awaitingQuestion: "[decision d1] Which path?", unread: 0, lastMessageAt: 12, lastMessage: "[progress] Still building" };
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(3, 1, "Add UI", { status: "in_progress" })] });
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [waiting, { ...waiting, id: 6, title: "#4 Answered", awaitingAt: null, awaitingQuestion: null }] });

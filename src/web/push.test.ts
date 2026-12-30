@@ -1,15 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatPlace } from "@/lib/api";
 import { readChatNotification } from "@/web/chat-notifications";
 import {
-  chatAddress,
   chatTargetAt,
   decodeBase64Url,
   listenForOpenChat,
-  listenForOpenStickyNotes,
   listenForOpenTask,
   pushSupport,
-  stickyNotesAt,
 } from "@/web/push";
 
 const TOKEN_KEY = "toodo-server-token";
@@ -417,7 +414,7 @@ describe("push in the mobile app", () => {
    * The Capacitor shell on `os`, whose push plugin hands out `apns-token` once registered; only iOS names an environment.
    * The OS permission stands at `permission` until asked, and the person then answers `answer`.
    */
-  function installApp(os: "ios" | "android" = "ios", permission = "granted", answer = "granted") {
+  function installApp(os: "ios" | "android" = "ios", permission = "granted", answer = "granted", clears = false) {
     const listeners: Record<string, (data: { value: string }) => void> = {};
     const PushNotifications = {
       checkPermissions: vi.fn(async () => ({ receive: permission })),
@@ -429,7 +426,11 @@ describe("push in the mobile app", () => {
       register: vi.fn(async () => listeners.registration?.({ value: "apns-token" })),
     };
     const ToodoPushKey = {
-      get: vi.fn(async () => (os === "ios" ? { publicKey: devicePublicKey, environment: "sandbox" } : { publicKey: devicePublicKey })),
+      get: vi.fn(async () => ({
+        publicKey: devicePublicKey,
+        ...(os === "ios" && { environment: "sandbox" }),
+        ...(clears && { clears }),
+      })),
     };
     vi.stubGlobal("Capacitor", { isNativePlatform: () => true, getPlatform: () => os, Plugins: { PushNotifications, ToodoPushKey } });
     return { PushNotifications, ToodoPushKey };
@@ -544,8 +545,8 @@ describe("push in the mobile app", () => {
       expect(push.pushActive()).toBe(true);
     });
 
-    it.each(["granted", "denied"])("does not ask when the permission is %s", async (permission) => {
-      const { PushNotifications } = installApp("ios", permission);
+    it("does nothing when the permission is denied", async () => {
+      const { PushNotifications } = installApp("ios", "denied");
       const fetch = serve({});
       const push = await freshPush();
 
@@ -553,6 +554,54 @@ describe("push in the mobile app", () => {
 
       expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
       expect(requests(fetch)).toEqual([]);
+    });
+
+    it("does not ask when the permission is granted already", async () => {
+      const { PushNotifications } = installApp("ios", "granted");
+      const off = { publicKey, device: true, subscription: null, native: null };
+      const fetch = serve({ "GET /api/push": () => json(off) });
+      const push = await freshPush();
+
+      await push.promptPushAfterSignIn();
+
+      // Notifications are off for this device, so it is not registered again.
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(requests(fetch)).toEqual(["GET /api/push"]);
+    });
+
+    it("registers again with a server that does not know the app handles the clear signal", async () => {
+      installApp("android", "granted", "granted", true);
+      const answer = (clears: boolean) => () =>
+        json({ publicKey, device: true, subscription: null, native: { ...native, clears } });
+      const fetch = serve({ "GET /api/push": answer(false), "PUT /api/push/native": answer(true) });
+      const push = await freshPush();
+
+      await push.promptPushAfterSignIn();
+
+      expect(requests(fetch)).toEqual(["GET /api/push", "PUT /api/push/native"]);
+      expect(body(fetch, 1)).toStrictEqual({
+        platform: "fcm",
+        token: "apns-token",
+        publicKey: devicePublicKey,
+        clears: true,
+      });
+    });
+
+    it.each([
+      { reason: "the server knows already", handles: true, server: { ...native, clears: true } },
+      { reason: "the server is older", handles: true, server: native },
+      { reason: "the app does not handle the signal", handles: false, server: { ...native, clears: false } },
+    ])("registers with the OS but not the server again when $reason", async ({ handles, server }) => {
+      const { PushNotifications } = installApp("android", "granted", "granted", handles);
+      const fetch = serve({
+        "GET /api/push": () => json({ publicKey, device: true, subscription: null, native: server }),
+      });
+      const push = await freshPush();
+
+      await push.promptPushAfterSignIn();
+
+      expect(PushNotifications.register).toHaveBeenCalledOnce();
+      expect(requests(fetch)).toEqual(["GET /api/push"]);
     });
 
     it.each([
@@ -732,9 +781,8 @@ describe("listenForNativeOpen", () => {
     const { listenForNativeOpen } = await freshPush();
     const openChat = vi.fn();
     const openTask = vi.fn();
-    const openStickyNotes = vi.fn();
-    const stop = listenForNativeOpen({ openChat, openStickyNotes, openTask });
-    return { openChat, openStickyNotes, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
+    const stop = listenForNativeOpen({ openChat, openTask });
+    return { openChat, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
   }
 
   it.each([
@@ -765,28 +813,6 @@ describe("listenForNativeOpen", () => {
 
     expect(app.openTask.mock.calls).toEqual([[7]]);
     expect(app.openChat).not.toHaveBeenCalled();
-    app.stop();
-  });
-
-  it.each(["7", 7])("opens the sticky notes board for a tap that names the sticky note %j", async (stickyNoteId) => {
-    const app = await installApp();
-
-    app.tap({ stickyNoteId });
-
-    expect(app.openStickyNotes).toHaveBeenCalledOnce();
-    expect(app.openChat).not.toHaveBeenCalled();
-    expect(app.openTask).not.toHaveBeenCalled();
-    app.stop();
-  });
-
-  it.each(["abc", 0, -3, 1.5, "9007199254740993"])("ignores a tap with the junk sticky note id %j", async (stickyNoteId) => {
-    const app = await installApp();
-
-    app.tap({ stickyNoteId });
-
-    expect(app.openStickyNotes).not.toHaveBeenCalled();
-    expect(app.openChat).not.toHaveBeenCalled();
-    expect(app.openTask).not.toHaveBeenCalled();
     app.stop();
   });
 
@@ -848,55 +874,6 @@ describe("listenForOpenTask", () => {
   });
 });
 
-describe("listenForOpenStickyNotes", () => {
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "serviceWorker");
-  });
-
-  it("opens the board when the service worker asks for it and ignores other messages", () => {
-    const container = new EventTarget();
-    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
-    const open = vi.fn();
-    const stop = listenForOpenStickyNotes(open);
-
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 4 } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: "x" } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 0 } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes" } }));
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "other", stickyNoteId: 5 } }));
-
-    expect(open).toHaveBeenCalledOnce();
-    stop();
-  });
-
-  it("stops listening when asked", () => {
-    const container = new EventTarget();
-    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
-    const open = vi.fn();
-    const stop = listenForOpenStickyNotes(open);
-
-    stop();
-    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 4 } }));
-
-    expect(open).not.toHaveBeenCalled();
-  });
-});
-
-describe("stickyNotesAt", () => {
-  it.each([
-    { search: "?sticky=4", asked: true },
-    { search: "?task=3&sticky=12", asked: true },
-    { search: "?sticky=0", asked: false },
-    { search: "?sticky=x", asked: false },
-    { search: "?sticky=-2", asked: false },
-    { search: "?sticky=1.5", asked: false },
-    { search: "?sticky", asked: false },
-    { search: "", asked: false },
-  ])("reads $search as $asked", ({ search, asked }) => {
-    expect(stickyNotesAt(search)).toBe(asked);
-  });
-});
-
 describe("listenForOpenChat", () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, "serviceWorker");
@@ -942,20 +919,85 @@ describe("chatTargetAt", () => {
   ])("reads $search", ({ search, target }) => {
     expect(chatTargetAt(search)).toEqual(target);
   });
+});
 
-  it("reads the address chatAddress writes, which keeps the page's path and hash in place of its query", () => {
-    const before = location.href;
-    history.replaceState(null, "", "/app/?view=list&task=4#host=abc");
-    onTestFinished(() => history.replaceState(null, "", before));
+describe("clearing the notifications of settled decisions", () => {
+  /** A service worker showing the notifications of two decisions; `close` of each records that it left the tray. */
+  function installTray() {
+    const shown = ["chat-4", "thread-6-awaiting"].map((tag) => ({ tag, close: vi.fn() }));
+    const getNotifications = vi.fn(async () => shown);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration: async () => ({ getNotifications }) },
+    });
+    return { shown, getNotifications };
+  }
 
-    const address = chatAddress({ channel: 2, thread: 5, message: 9 });
-    expect(address).toBe(`${location.origin}/app/?chat=2&thread=5&message=9#host=abc`);
-    expect(chatTargetAt(new URL(address).search)).toEqual({ channel: 2, thread: 5, message: 9 });
+  beforeEach(() => {
+    localStorage.setItem(TOKEN_KEY, "device-token");
+  });
 
-    const forTask = chatAddress({ channel: 2, thread: 5, task: 4 });
-    expect(forTask).toBe(`${location.origin}/app/?chat=2&thread=5&task=4#host=abc`);
-    expect(chatTargetAt(new URL(forTask).search)).toEqual({ channel: 2, thread: 5, task: 4, message: null });
-    expect(chatAddress({ channel: 3, thread: null, message: 7 })).toBe(`${location.origin}/app/?chat=3&message=7#host=abc`);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    Reflect.deleteProperty(navigator, "serviceWorker");
+  });
+
+  it("asks the server about the shown tags and closes the settled ones", async () => {
+    const { shown } = installTray();
+    const fetch = serve({ "POST /api/push/settled": () => json({ tags: ["chat-4"] }) });
+    const push = await freshPush();
+
+    await push.clearSettledNotifications();
+
+    expect(requests(fetch)).toEqual(["POST /api/push/settled"]);
+    expect(body(fetch, 0)).toEqual({ tags: ["chat-4", "thread-6-awaiting"] });
+    expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it.each([
+    { failure: "the server is older", answer: () => new Response("not found", { status: 404 }) },
+    { failure: "the answer is not tags", answer: () => json({ tags: [4] }) },
+    {
+      failure: "the device is offline",
+      answer: (): Response => {
+        throw new TypeError("Failed to fetch");
+      },
+    },
+  ])("keeps the tray when $failure", async ({ answer }) => {
+    const { shown } = installTray();
+    const fetch = serve({ "POST /api/push/settled": answer });
+    const push = await freshPush();
+
+    await expect(push.clearSettledNotifications()).resolves.toBeUndefined();
+
+    expect(fetch).toHaveBeenCalled();
+    expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it("folds the calls made while one runs into one more run", async () => {
+    const { getNotifications } = installTray();
+    const fetch = serve({ "POST /api/push/settled": () => json({ tags: [] }) });
+    const push = await freshPush();
+
+    const { clearSettledNotifications: clear } = push;
+    await Promise.all([clear(), clear(), clear()]);
+
+    expect(getNotifications).toHaveBeenCalledTimes(2);
+    expect(requests(fetch)).toEqual(["POST /api/push/settled", "POST /api/push/settled"]);
+
+    await clear();
+    expect(getNotifications).toHaveBeenCalledTimes(3);
+  });
+
+  it("does nothing while signed out", async () => {
+    localStorage.clear();
+    const { getNotifications } = installTray();
+    const push = await freshPush();
+
+    await push.clearSettledNotifications();
+
+    expect(getNotifications).not.toHaveBeenCalled();
   });
 });
 

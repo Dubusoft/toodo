@@ -20,12 +20,8 @@ export type Tunables = {
   readonly leadDiet: boolean;
   readonly cacheTtlMin: number;
   readonly leadContextCapTokens: number;
+  /** Seconds between issue checks and discovery of newly watched repositories. */
   readonly githubPollSeconds: number;
-  /**
-   * Seconds between full polls of a repo the GitHub event queue covers (github-signals.ts): its events re-read the PRs
-   * they name at once, so the full poll only reconciles what an event missed.
-   */
-  readonly githubReconcileSeconds: number;
   readonly githubTimeoutMs: number;
   /** The toodo-server event stream the supervisor follows for task status changes and readiness (toodo-events.ts). */
   readonly toodoEvents: ToodoEventsConfig;
@@ -33,28 +29,25 @@ export type Tunables = {
   readonly toodoWriter: ToodoClientConfig;
   /** Opening keywords of a `--mode ulw` lane (the default): clear, contained work. */
   readonly launchKeywords: string;
+  /** The opening words of a lane that records a session (session-record.ts), which needs none of ulw's work. */
+  readonly recordKeywords: string;
   /** Opening keywords of a `--mode mass-ulw` lane: wide changes or vague instructions that need investigation first. */
   readonly massLaunchKeywords: string;
   /** `--thinking` level for lanes; absent or blank keeps whatever `agentCommand` carries. The lead never reads it. */
   readonly laneThinking: string;
   readonly sessionsDir: string;
-  /** Minutes of silence before an idle lane's first freshness nudge; a working lane is never nudged. Must be positive. */
-  readonly nudgeAfterMin: number;
   /**
-   * Period of an idle silent lane's repeated nudges: after the first one at nudgeAfterMin, it is nudged again each time
-   * its silence reaches a multiple of nudgeEveryMin past nudgeAfterMin (defaults: 10, 20, 40, 60, 80, ... minutes;
-   * freshness.ts nextNudgeMin). A report or reply restarts the schedule. Must be positive.
-   */
-  readonly nudgeEveryMin: number;
-  /**
-   * Minutes after an idle lane's first freshness nudge of a silence before the lead hears urgent IDLE-ESCALATE; each
-   * further one for the same silence waits twice as long, while the lane keeps getting nudged. Must be positive.
+   * Minutes an idle lane may stay silent before the lead hears urgent IDLE-ESCALATE (freshness.ts); each further one
+   * for the same silence waits twice as long. A working lane never raises it. Must be positive.
    */
   readonly idleEscalateMin: number;
   readonly closeAfterMin: number;
+  /** Minutes after its done claim that a lane that continues a closed one stays open for the owner's next message. */
+  readonly continueHoldMin: number;
   /**
    * Minutes after a claim's window starts that the claim keeps waiting for the supervisor's merge, when its only failing
-   * Done signals are `merged` PRs it bound at their still-current head with no failed check and no conflict.
+   * Done signals are `merged` PRs it bound, or `pr` branches of PRs it bound, at their still-current head with no
+   * failed check and no conflict.
    */
   readonly mergeWaitMaxMin: number;
   /**
@@ -64,8 +57,6 @@ export type Tunables = {
   readonly mergeStallMin: number;
   /** Digest events wait for an urgent one, but never longer than this. */
   readonly digestMaxDelayMin: number;
-  /** Minutes after a lane claimed done or finished (LANE_DONE_CLAIMED, LANE_CLOSED, CI_MERGED) for the lead to tell the owner and run dori reported before UNREPORTED. */
-  readonly reportTimeoutMin: number;
   /** Event kinds (eventPolicy syntax) that open a decision obligation, closed by dori resolved <eventId> (decision-obligations.ts). */
   readonly resolveKinds: readonly string[];
   /** Minutes after a decision event for the lead to run dori resolved <eventId> before UNRESOLVED. */
@@ -115,22 +106,20 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   cacheTtlMin: 5,
   leadContextCapTokens: 250_000,
   githubPollSeconds: 90,
-  githubReconcileSeconds: 1_200,
   githubTimeoutMs: 30_000,
   toodoEvents: { enabled: true, url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "web-token") },
   toodoWriter: { url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "mcp-token") },
   launchKeywords: "ulw set goal and work",
+  recordKeywords: "Set goal and work",
   massLaunchKeywords: "/mass-ulw set goal and work",
   laneThinking: "medium",
   sessionsDir: omoSessionsDir(home),
-  nudgeAfterMin: 10,
-  nudgeEveryMin: 20,
   idleEscalateMin: 30,
   closeAfterMin: 5,
+  continueHoldMin: 30,
   mergeWaitMaxMin: 60,
   mergeStallMin: 15,
   digestMaxDelayMin: 60,
-  reportTimeoutMin: 5,
   resolveKinds: DEFAULT_RESOLVE_KINDS,
   resolveTimeoutMin: 15,
   ownerRemindAfterMin: 1440,

@@ -238,8 +238,8 @@ function SectionHeading({
 /**
  * The chat's places: the channels alone, in the order people set by dragging them (or holding one on a touch
  * screen, or Alt with an arrow key). A topic gets a channel of its own, which people delete once it is over. The
- * chat lists no threads: a task's thread opens in its lane or the chat, and a thread that follows no task (a
- * sticky note's question) opens from where it is asked about, such as the header's decision mark or the note.
+ * chat lists no threads: a task's thread opens in its lane or the chat, and a thread that follows no task
+ * opens from where it is asked about, such as the header's decision mark.
  */
 export function PlaceList({
   channels,

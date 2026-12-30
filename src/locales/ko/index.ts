@@ -8,7 +8,6 @@ import { chat } from "@/locales/ko/chat";
 import { settings } from "@/locales/ko/settings";
 import { review } from "@/locales/ko/review";
 import { alerts } from "@/locales/ko/alerts";
-import { sticky } from "@/locales/ko/sticky";
 import { demo } from "@/locales/ko/demo";
 
-export const ko: Catalog = { common, app, tasks, details, chat, settings, review, alerts, sticky, demo };
+export const ko: Catalog = { common, app, tasks, details, chat, settings, review, alerts, demo };

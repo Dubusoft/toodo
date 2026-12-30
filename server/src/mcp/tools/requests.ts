@@ -2,8 +2,8 @@
 // their JSON schemas are those of `tools.json`.
 
 import type * as B from "../../../../src/lib/api.ts";
+import { SEARCH_FIELDS } from "../../storage/search.ts";
 import {
-  ArgumentError,
   aliased,
   bool,
   defaulted,
@@ -25,13 +25,12 @@ import {
 
 export const taskStatus = variants("planned", "in_progress", "in_review", "done");
 export const taskType = variants("feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd");
-export const guidelineKind = variants("rule", "memory");
-export const guidelineEffect = variants("unrated", "helped", "no_effect", "harmful");
 const checkKind = variants("manual", "url");
 const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
-export const reportFormat = variants("markdown", "csv");
+export const reportFormat = variants("markdown", "brief", "csv");
 const progressNoteKind = variants("progress", "decision");
+const decidedBy = variants("owner", "agent");
 /** The orders list_tasks lists tasks in: by ID, by what finishing each one frees, or by due date. */
 const listOrder = variants("id", "unblocks", "due");
 export const threadStatus = variants("open", "closed");
@@ -69,6 +68,7 @@ const taskIds: Decoder<number[]> = untagged<number[]>(
 
 const list = <T>(item: Decoder<T>) => defaulted(vec(item), () => [] as T[]);
 const flag = defaulted(bool, () => false);
+const nullable = <T>(decode: Decoder<T>): Decoder<T | null> => (value) => (value === null ? null : decode(value));
 
 const chatFormDetail = struct("ChatFormDetail", { label: required(string), text: required(string) });
 
@@ -77,14 +77,21 @@ const chatFormItemFields = struct("ChatFormItem", {
   question: required(string),
   details: list(chatFormDetail),
   options: required(vec(string)),
+  option_descriptions: optional(vec(nullable(string))),
   recommend: optional(i64),
   allow_text: flag,
+  one_time: flag,
 });
 
-/** A form item as `reply_in_chat` takes it, with `allow_text` in snake case. */
+/** A form item as `reply_in_chat` takes it, with its longer names in snake case. */
 const chatFormItem: Decoder<B.ChatFormItem> = (value) => {
-  const { allow_text, ...item } = chatFormItemFields(value);
-  return { ...item, allowText: allow_text };
+  const { option_descriptions, allow_text, one_time, ...item } = chatFormItemFields(value);
+  return {
+    ...item,
+    ...(option_descriptions === null ? {} : { optionDescriptions: option_descriptions }),
+    allowText: allow_text,
+    ...(one_time ? { oneTime: true } : {}),
+  };
 };
 
 const chatForm = struct("ChatForm", { title: required(string), items: required(vec(chatFormItem)) });
@@ -215,6 +222,18 @@ export const addProgressNote = struct("AddProgressNote", {
   task_id: required(i64),
   note: required(string),
   kind: optional(progressNoteKind),
+  decided_by: optional(decidedBy),
+  supersedes: optional(i64),
+  effect_key: optional(string),
+  verbose: optional(bool),
+});
+
+export type AddProgressNote = ReturnType<typeof addProgressNote>;
+
+export const closeNote = struct("CloseNote", {
+  task_id: required(i64),
+  note_id: required(i64),
+  note: optional(string),
   verbose: optional(bool),
 });
 
@@ -257,6 +276,7 @@ export const completeTask = struct("CompleteTask", {
 
 export const searchTasks = struct("SearchTasks", {
   query: required(string),
+  fields: optional(vec(variants(...SEARCH_FIELDS))),
   workspace_id: optional(i64),
   status: optional(taskStatus),
   limit: optional(u32),
@@ -273,40 +293,39 @@ export const reviewReport = struct("ReviewReportRequest", {
   label: optional(string),
 });
 
-export const getTask = struct("GetTask", { id: required(i64) });
-
-const guidelineScope = struct("GetGuidelines", {
-  scope: optional(variants("global")),
+const summaryPeriod = {
+  period: required(reviewPeriodKind),
+  date: optional(string),
+  from: optional(string),
+  to: optional(string),
   workspace_id: optional(i64),
-});
-
-/** Exactly one of `scope: "global"`, for the global guidelines, and `workspace_id`, for those
- * a task of that workspace follows. */
-export const getGuidelines: Decoder<
-  { scope: "global"; workspace_id: null } | { scope: null; workspace_id: number }
-> = (value) => {
-  const read = guidelineScope(value);
-  if (read.scope !== null && read.workspace_id === null) return { scope: read.scope, workspace_id: null };
-  if (read.scope === null && read.workspace_id !== null) return { scope: null, workspace_id: read.workspace_id };
-  throw new ArgumentError(
-    `send exactly one of scope and workspace_id: call get_guidelines {"scope": "global"} for the global guidelines, or get_guidelines {"workspace_id": 1} with the workspaceId of your task for every guideline it follows`,
-  );
 };
 
-export const addGuideline = struct("AddGuideline", {
-  workspace_id: required(i64),
-  kind: optional(guidelineKind),
+export const getReviewSummary = struct("GetReviewSummary", summaryPeriod);
+
+export const saveReviewSummary = struct("SaveReviewSummary", {
+  ...summaryPeriod,
+  lines: required(vec(struct("SummaryLine", { text: required(string), task_ids: list(i64), nothing_left: flag }))),
+  topics: list(struct("SummaryTopic", { name: required(string), task_ids: required(vec(i64)) })),
+  as_of: optional(i64),
+});
+
+export const getTask = struct("GetTask", { id: required(i64) });
+
+export const getTaskContext = struct("GetTaskContext", { id: required(i64), limit: optional(i64) });
+
+export const getTaskDocument = struct("GetTaskDocument", {
+  id: required(i64),
+  offset: optional(i64),
+  limit: optional(i64),
+});
+
+export const putTaskDocument = struct("PutTaskDocument", {
+  task_id: required(i64),
+  name: required(string),
+  source: optional(string),
   body: required(string),
 });
-
-export const updateGuideline = struct("UpdateGuideline", {
-  id: required(i64),
-  kind: optional(guidelineKind),
-  body: optional(string),
-  effect: optional(guidelineEffect),
-});
-
-export const removeGuideline = struct("RemoveGuideline", { id: required(i64) });
 
 export const related = struct("Related", { task_id: required(i64), related_id: required(i64) });
 
@@ -336,6 +355,12 @@ export const closeChatActions = struct("CloseChatActions", {
   id: required(i64),
   decided_key: optional(string),
   decided_note: optional(string),
+});
+
+/** `notice` must be given, `null` to clear it, so a call that forgets it clears nothing. */
+export const setFormNotice = struct("SetFormNotice", {
+  id: required(i64),
+  notice: required(optional(string).decode),
 });
 
 export const attachToTask = struct("AttachToTask", {
@@ -378,54 +403,7 @@ export const listThreads = struct("ListThreads", {
   task_id: optional(i64),
 });
 
-const threadRequest = struct("CreateThread", {
-  title: required(string),
-  task_id: optional(i64),
-  lead_questions: optional(bool),
-});
-
-/** A title and exactly one of `task_id`, the task whose thread it is, and `lead_questions: true`, the
- * task-less thread of the lead's questions to the owner; `task_id` is null for the latter. */
-export const createThread: Decoder<{ title: string; task_id: number | null }> = (value) => {
-  const read = threadRequest(value);
-  const leadQuestions = read.lead_questions === true;
-  if ((read.task_id === null) === !leadQuestions) {
-    throw new ArgumentError(
-      `send exactly one of task_id and lead_questions: create_thread {"task_id": 5, "title": "..."} opens the thread of task 5, and create_thread {"lead_questions": true, "title": "..."} the thread of the lead's questions to the owner`,
-    );
-  }
-  return { title: read.title, task_id: read.task_id };
-};
-
-export const listStickyNotes = struct("ListStickyNotes", {
-  open: defaulted(bool, () => true),
-  workspace_id: optional(i64),
-  before: optional(i64),
-});
-
-const stickyNoteRef = struct("GetStickyNote", { id: optional(i64), thread_id: optional(i64) });
-
-/** Exactly one of `id`, the note's, and `thread_id`, a thread it was asked about in before
- * questions moved to the board. */
-export const getStickyNote: Decoder<{ id: number; thread_id: null } | { id: null; thread_id: number }> = (value) => {
-  const read = stickyNoteRef(value);
-  if (read.id !== null && read.thread_id === null) return { id: read.id, thread_id: null };
-  if (read.id === null && read.thread_id !== null) return { id: null, thread_id: read.thread_id };
-  throw new ArgumentError(
-    `send exactly one of id and thread_id: get_sticky_note {"id": 5} reads sticky note 5, and get_sticky_note {"thread_id": 9} the note asked about in thread 9`,
-  );
-};
-
-export const askStickyNote = struct("AskStickyNote", {
-  id: required(i64),
-  question: required(string),
-});
-
-export const closeStickyNote = struct("CloseStickyNote", {
-  id: required(i64),
-  task_ids: list(i64),
-  note: optional(string),
-});
+export const createThread = struct("CreateThread", { title: required(string), task_id: required(i64) });
 
 export const updateThread = struct("UpdateThread", {
   id: required(i64),

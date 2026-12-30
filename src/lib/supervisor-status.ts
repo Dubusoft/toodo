@@ -116,8 +116,8 @@ export type SupervisorLaneDag = {
  * The newest item of a working lane's conversation as one line, which its runner keeps from watching the lane's omo
  * session live (the watch its Conversation tab reads), so the app can say what the lane does without opening it.
  * `doing` names the item's kind as the chat's activity does (`ChatActivityDoing`): `writing` for an assistant reply,
- * `thinking`, or the kind of the tool it runs or ran last (`reading`, `editing`, `running`, ...); a string, so a kind
- * a newer runner adds still arrives. `text` is the item's own words, sanitized on the runner: for a reply, its newest
+ * `thinking`, the kind of the tool it runs or writes a call to (`reading`, `editing`, `running`, ...), or `working`
+ * between those; a string, so a kind a newer runner adds still arrives. `text` is the item's own words, sanitized on the runner: for a reply, its newest
  * non-empty line; for a tool call, its one-line title; each only when it holds no command, path, code, link, or
  * secret (`activityStep`), and cut to LANE_ACTIVITY_TEXT_MAX characters. `step` is the to-do step the lane marked
  * under way, sanitized the same way. `at` is the epoch milliseconds the runner saw the item at.
@@ -161,7 +161,7 @@ export type SupervisorLane = {
      * `pr-open`, the checks of its pull requests (`pending`, `passed`, `failed`), so the app can show the line in its
      * own language. Strings, so a stage a newer Dori adds still arrives; absent from an older supervisor.
      */
-    readonly state?: { readonly stage: string; readonly checks?: string };
+    readonly state?: { readonly stage: string };
   };
   /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
   readonly prUrl?: string;
@@ -171,11 +171,35 @@ export type SupervisorLane = {
    */
   readonly webManual?: true;
   /**
+   * The Toodo workspace the owner opened the lane in to work without a task, whose name then names the lane: only a
+   * lane with no `task` has it. Absent on every other lane, and from an older supervisor.
+   */
+  readonly workspace?: number;
+  /**
+   * The tasks the work of a closed lane the owner opened was recorded on, in the order of its topics, each once: the
+   * first names a lane with no `task`. For showing alone: the lane never worked on them, so nothing it does moves them.
+   * Absent until the record wrote a task, when there was nothing to record, and from an older supervisor.
+   */
+  readonly recordedTasks?: readonly number[];
+  /**
    * The owner took this lane (not web-manual) over as the writer of its web terminal: while this is set no automatic input
-   * (steering, nudges, goal resume, claim settlement or merges) reaches it, and the lane goes back to its automatic flow
+   * (steering, goal resume, claim settlement or merges) reaches it, and the lane goes back to its automatic flow
    * once the writer detaches. Absent on every other lane, and from an older supervisor.
    */
   readonly takeover?: true;
+  /**
+   * Why a failed model call stopped the lane while its `status` still reads working: `login` until an AI account of its
+   * machine signs in again, `limit` for a usage limit, `other` for any other failure omo does not retry. Absent while
+   * its model calls work, and from an older supervisor or runner.
+   */
+  readonly modelStop?: "login" | "limit" | "other";
+  /**
+   * When (epoch ms) the lane closes, while its work is done and it only stays open for the owner's next message. Absent
+   * on every other lane, and from an older supervisor.
+   */
+  readonly closesAt?: number;
+  /** The lane's omo session id: absent until its runner reported it, and from an older supervisor. */
+  readonly omoSession?: string;
   /**
    * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
    * nobody was watching the panel then, an error when the screen could not be read.
@@ -191,6 +215,13 @@ export type SupervisorLane = {
    * (`laneAnswerPath`). Absent with `asking` from an older supervisor.
    */
   readonly question?: SupervisorLaneQuestion;
+  /**
+   * The lane's question prompt is one it asked with its question tool: the owner form it opened in the lane's
+   * conversation is still open, or the lane's runner reports the tool call pending (the form opens moments later).
+   * That form is the one place to answer it, so `question` is left out for that prompt. Absent otherwise, and from an
+   * older supervisor.
+   */
+  readonly questionInForm?: true;
   /**
    * The lane's workflow runs, read with its screen while a panel is watching: `null` when nobody was, or when its omo
    * has reported none (an agent without the DAG bridge, a runner too old to read it); an error when the read failed.
@@ -267,7 +298,7 @@ export type SupervisorQuotaAccount = {
 export type SupervisorStatusSnapshot = {
   /** Epoch milliseconds the supervisor collected the snapshot at. */
   readonly at: number;
-  /** The pages of `dori status`. */
+  /** The text of `dori status`, for the web apps up to 2.1.1, which show it. */
   readonly status: readonly string[];
   /**
    * The `/quota` text read through the shared quota cache, `fetchedAt` being when the usage

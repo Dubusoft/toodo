@@ -1,29 +1,23 @@
-// The contract between Dori and GitHub's REST API, called with the toodo.dev GitHub App's short-lived installation
-// tokens instead of the gh CLI. The supervisor Worker gets each token from the host (host/src/github-token.ts), which
-// mints it on toodo.dev for one repository and one purpose (src/lib/remote-access.ts); no token is kept on disk.
-import type { GitHubTokenError, GitHubTokenPurpose, GitHubTokenReply } from "../../../../../src/lib/remote-access.ts";
-import type { GhJson } from "./gh-json.ts";
+// The contract between Dori and GitHub's REST API, which github-api.ts calls through the supervisor host's gh CLI and
+// the account it is signed in to (runtime/gh.ts).
+import { ghSignInFix } from "./runtime/gh.ts";
 
-export type { GitHubTokenError, GitHubTokenPurpose, GitHubTokenReply };
+/** A missing host sign-in must hold a claim, not count as evidence against the lane. */
+export class GitHubAuthError extends Error {
+  static check(result: GitHubResult<unknown>): void {
+    const auth = !result.ok && GitHubAuthError.from(result);
+    if (auth) throw auth;
+  }
 
-/**
- * Why no token came back: toodo.dev's own error code, or `unavailable` when nothing can mint one (no host, signed out,
- * timeout).
- */
-export type GitHubTokenFailure = { readonly ok: false; readonly error: GitHubTokenError | "unavailable"; readonly detail: string };
-
-/** One token answer: a token minted for exactly the requested repository and purpose, or why there is none. */
-export type GitHubTokenResult = ({ readonly ok: true } & GitHubTokenReply) | GitHubTokenFailure;
-
-/**
- * Hands out installation tokens: `repo` is `owner/name` (any case), `purpose` the fixed permission profile. The
- * provider may answer a read purpose from a short cache; a write purpose is minted for the one operation that asks.
- */
-export type GitHubTokens = (repo: string, purpose: GitHubTokenPurpose) => Promise<GitHubTokenResult>;
+  static from(result: { readonly error: string; readonly status?: number }): GitHubAuthError | undefined {
+    if (result.status === 401) return new GitHubAuthError(`GitHub HTTP 401: ${ghSignInFix()}`);
+    return result.error.startsWith("gh is not ready: ") ? new GitHubAuthError(result.error) : undefined;
+  }
+}
 
 /**
- * A pull request as the call sites read it, in the shapes `gh pr view --json` gave them (upper-case enums), so a caller
- * that moved off gh keeps its checks. `state` is MERGED only when GitHub says the PR was merged.
+ * A pull request as the call sites read it, with GitHub's GraphQL-style upper-case enums the callers check.
+ * `state` is MERGED only when GitHub says the PR was merged.
  */
 export type GitHubPull = {
   readonly number: number;
@@ -52,15 +46,12 @@ export type GitHubRollupItem =
   }
   | { readonly __typename: "StatusContext"; readonly context: string; readonly state: string };
 
-/** A newly opened or found pull request, as `dori pr create|status` prints it. */
-export type GitHubPullReceipt = { readonly repo: string; readonly number: number; readonly url: string; readonly head: string; readonly headSha: string; readonly base: string };
-
 /** The result of a merge request: `sha` is the merge commit GitHub reports. */
 export type GitHubMergeResult = { readonly merged: boolean; readonly sha: string; readonly message: string };
 
 /**
- * GitHub's REST API with App tokens. Every method answers like `ghJson` did (`ok`/`value`, or `error`/`code`), never by
- * throwing: `code` is 1 for an HTTP or transport refusal, 124 for a timeout and 0 for an answer of the wrong shape, and
+ * GitHub's REST API through gh. Every method answers with a `GitHubResult` (`ok`/`value`, or `error`/`code`), never by
+ * throwing: `code` is 1 for an HTTP or gh refusal, 124 for a timeout and 0 for an answer of the wrong shape, and
  * `status` carries the HTTP status when GitHub answered.
  */
 export type GitHubApi = {
@@ -95,10 +86,14 @@ export type GitHubApi = {
   readonly defaultBranch: (repo: string) => Promise<GitHubResult<string>>;
   /** GET /repos/{repo}/actions/workflows: whether any workflow is active. */
   readonly hasActiveWorkflow: (repo: string) => Promise<GitHubResult<boolean>>;
+  /**
+   * Whether the head of a recent pull request into `base`, other than `except`, has a check that GitHub Actions did
+   * not make: a check run of another app, or a commit status.
+   */
+  readonly hasOutsideChecks: (repo: string, base: string, except: number) => Promise<GitHubResult<boolean>>;
   /** GET /repos/{repo}/git/matching-refs/heads/{ref}: whether exactly that branch exists. */
   readonly branchExists: (repo: string, ref: string) => Promise<GitHubResult<boolean>>;
   /** POST /repos/{repo}/pulls. */
-  readonly createPull: (repo: string, request: { readonly head: string; readonly base: string; readonly title: string; readonly body: string }) => Promise<GitHubResult<GitHubPull>>;
   /** PUT /repos/{repo}/pulls/{n}/merge with merge_method "merge" and `sha` as the expected head (409 when it moved). */
   readonly mergePull: (repo: string, number: number, sha: string) => Promise<GitHubResult<GitHubMergeResult>>;
   /** GET /repos/{repo}/issues/{n}: OPEN or CLOSED. */
@@ -110,5 +105,7 @@ export type GitHubApi = {
 /** A conditional read: 304 carries nothing; 200 the JSON body, its ETag, and the next page as a relative path. */
 export type GitHubConditional = { readonly status: 200 | 304; readonly body?: unknown; readonly etag?: string; readonly next?: string };
 
-/** A `GhJson` answer that also carries GitHub's HTTP status when there was one. */
-export type GitHubResult<T> = Extract<GhJson<T>, { readonly ok: true }> | { readonly ok: false; readonly error: string; readonly code: number; readonly status?: number };
+/** A REST answer: the value read, or why there is none, with GitHub's HTTP status when GitHub answered. */
+export type GitHubResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: string; readonly code: number; readonly status?: number };

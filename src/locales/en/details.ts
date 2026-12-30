@@ -34,7 +34,6 @@ export const details = {
     waiting: "Waiting",
     estimate: "Estimate",
     clickDetails: "Click for details",
-    notAdopted: (refs: string) => `${refs} not adopted`,
     autopilotMark: "Set for agent auto-start",
     dueOf: (id: number) => `Due date of #${id}`,
     earlier: (id: number) => `#${id} starts earlier`,
@@ -88,13 +87,51 @@ export const details = {
     decision: "Decision",
   },
   notes: {
-    latest: (id: number) => `Latest note of #${id}`,
     ofTask: (id: number) => `Notes of #${id}`,
-    more: (n: number) => `+${n} more`,
+    title: "Notes",
     count: (n: number) => `Notes (${n})`,
+    blockersOf: (id: number) => `Open blockers of #${id}`,
+    // How many notes of a kind there are, among the counts that sum up the folded notes.
+    kindCount: (kind: string, n: number) => `${kind} (${n})`,
+    // The notes that no longer stand, folded below the others: resolved blockers, and decisions replaced or withdrawn.
+    ended: (blockers: number, decisions: number) =>
+      decisions === 0
+        ? `Resolved blockers (${blockers})`
+        : blockers === 0
+          ? `Former decisions (${decisions})`
+          : `Resolved blockers and former decisions (${blockers + decisions})`,
+    endedOf: (id: number) => `Resolved blockers and former decisions of #${id}`,
+    // What ended such a note: {when} is when, {decision} the start of the decision that replaced it.
+    resolved: "Resolved {when}",
+    withdrawn: "Withdrawn {when}",
+    superseded: "Superseded {when}",
+    supersededBy: "Superseded {when} by “{decision}”",
+    // Closing a note that stands: `actionOf` names the button with the start of the note.
+    close: {
+      blocker: {
+        action: "Resolve",
+        actionOf: (note: string) => `Resolve blocker: ${note}`,
+        description: "The blocker stays in the record as resolved. You can't reopen it.",
+        text: "How it was resolved (optional)",
+        submit: "Resolve blocker",
+        endedMeanwhile: "This blocker was already resolved elsewhere",
+      },
+      decision: {
+        action: "Withdraw",
+        actionOf: (note: string) => `Withdraw decision: ${note}`,
+        description: "The decision stays in the record as withdrawn. You can't restore it.",
+        text: "Why it no longer holds (optional)",
+        submit: "Withdraw decision",
+        endedMeanwhile: "This decision was already withdrawn or replaced elsewhere",
+      },
+      discard: "Discard what you wrote",
+      discardQuestion: "Discard what you wrote?",
+      seeLatest: "The list below shows its latest state.",
+      notSaved: "What you wrote was not saved. The list below shows its latest state.",
+    },
   },
   fields: {
-    reasons: (id: number) => `Reasons of #${id}`,
+    runsOf: (id: number) => `Runs of #${id}`,
     refsOf: (id: number) => `Links of #${id}`,
     rawRefsOf: (id: number) => `Refs of #${id}`,
     technicalOf: (id: number) => `Technical details of #${id}`,
@@ -106,8 +143,19 @@ export const details = {
     planOf: (id: number) => `Plan of #${id}`,
     refs: "Links",
     technical: "Technical details",
+    technicalCount: (refs: number, runs: number) =>
+      [
+        ...(refs > 0 ? [`${refs} ${refs === 1 ? "ref" : "refs"}`] : []),
+        ...(runs > 0 ? [`${runs} ${runs === 1 ? "run" : "runs"}`] : []),
+      ].join(" · "),
     timeline: "Timeline",
-    addRelatedHint: "Add related task...",
+    changes: (n: number) => `${n} ${n === 1 ? "entry" : "entries"}`,
+    description: "Description",
+    conclusion: "Conclusion",
+    results: "Results and files",
+    linkedCount: (kind: string, n: number) => `${kind} (${n})`,
+    noneLinked: "None",
+    addRelatedHint: "Add related task by number or title",
     related: "For reference",
     relatedHint: "Neither waits on nor blocks this task",
     removeRelatedHint: "Remove related task",
@@ -119,8 +167,6 @@ export const details = {
     openRelated: (label: string) => `Open related task ${label}`,
     removeRelated: (related: number, id: number) => `Remove related task #${related} from #${id}`,
     estimate: (estimate: string) => `Estimate ${estimate}`,
-    issueOf: (id: number) => `Issue of #${id}`,
-    issue: "Issue",
   },
   refKinds: {
     lane: "Lane",
@@ -130,12 +176,27 @@ export const details = {
   attachments: {
     count: (n: number) => (n === 0 ? "Files" : `Files (${n})`),
     ofTask: (id: number) => `Files of #${id}`,
+    photosOf: (id: number) => `Images of #${id}`,
+    actionsOf: (name: string) => `Actions for ${name}`,
+    downloadFile: "Download",
     choose: "Files to attach to the task",
     add: "Attach files",
     uploading: "Uploading...",
     download: (name: string) => `Download ${name}`,
     removeFile: (name: string) => `Remove ${name}`,
     remove: "Remove",
+  },
+  // Long texts agents keep with a task, such as a lane's report, read in the app.
+  documents: {
+    count: (n: number) => `Documents (${n})`,
+    ofTask: (id: number) => `Documents of #${id}`,
+    length: (n: number) => `${n.toLocaleString("en-US")} characters`,
+    // The source of a document copied from a text file attached to the task.
+    fromFile: "Copy of an attached file",
+    loading: "Loading the document...",
+    loadingRest: (percent: number) => `Loading the rest of the document... (${percent}%)`,
+    failed: (error: string) => `The document could not be read: ${error}`,
+    restFailed: (error: string) => `The rest of the document could not be read: ${error}`,
   },
   sheet: {
     title: "Task details",
@@ -151,6 +212,7 @@ export const details = {
     panelShown: "Panel to show",
     machine: "Machine",
     model: "Model",
+    omoSession: "omo session",
     key: "Lane key",
     details: "Details",
     opened: "Opened",
@@ -188,8 +250,13 @@ export const details = {
     statusAge: (age: string) => `Status as of ${age} ago`,
     gone: "This lane is no longer open.",
     // Above a closed lane's view: one with the workflow it saved as it closed, and one with its conversation alone.
-    closedNote: "This lane is closed. You can still see the workflow it last reported and read its conversation.",
-    closedConversationNote: "This lane is closed. You can still read its conversation.",
+    closedNote:
+      "This lane is closed. You can still see the workflow it last reported and read its conversation. A message here starts a new lane that continues its work.",
+    closedConversationNote:
+      "This lane is closed. You can still read its conversation. A message here starts a new lane that continues its work.",
+    // One the owner opened in a workspace without a task, which no lane continues.
+    closedDirectNote:
+      "This lane is closed. You can still read its conversation, and its work folder is kept. To work on, open a new lane in the workspace.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
     /** The hint in a task's details, which move to the lane's screen. */
@@ -201,17 +268,34 @@ export const details = {
     takeOver: "Take over",
     takeOverHint: "Dori runs this lane. Take over to type into its terminal yourself: Dori's automatic input waits until you release control.",
     takeOverTitle: "Take over this lane?",
-    takeOverQuestion: "While you type in this lane, Dori stops sending it nudges, CI and rebase messages, decision answers and resume commands, and holds any done claim. When you release control, the lane goes back to its automatic flow.",
+    takeOverQuestion: "While you type in this lane, Dori stops sending it CI and rebase messages, decision answers and resume commands, and holds any done claim. When you release control, the lane goes back to its automatic flow.",
     releaseTakeover: "Release control",
     takenOverNote: "Dori's automatic input to this lane waits until you release control.",
     ownerInControl: "Owner in control",
     ownerInControlHint: "Another browser or tab took over this lane's terminal, so Dori's automatic input waits. Release control there to take over here.",
     endLane: "End lane",
     endLaneTitle: "End this lane?",
-    endLaneQuestion: "Its agent stops and its task is paused. Work done so far is kept.",
+    // What ending the lane does, said before the owner confirms it. The server's rule for the task is `stopEndedTask`.
+    endOutcome: {
+      agent: "Its agent stops now.",
+      conversation: "You can still read its conversation.",
+      noTask: "No task changes: this lane has none.",
+      taskInOtherLane: (task: number) => `Task #${task} stays as it is: another open lane works on it.`,
+      taskIfOpen: (task: number) => `Task #${task}, if still open, is paused, and no agent starts it again by itself.`,
+      taskStays: (task: number) => `Task #${task} stays as it is.`,
+      taskPaused: (task: number) => `Task #${task} is paused.`,
+      taskPausedOffAutopilot: (task: number) =>
+        `Task #${task} is paused and its agent auto-start is turned off, so no agent starts it again by itself.`,
+      taskOffAutopilot: (task: number) =>
+        `Task #${task} stays paused and its agent auto-start is turned off, so no agent starts it again by itself.`,
+      pullRequest: "An open pull request stays open. Dori neither merges nor closes it.",
+      merged: "If it is merged already, Dori finishes the task as usual instead of pausing it.",
+      work: "Work not committed or pushed stays in the lane's folder.",
+    },
     endingLane: "Ending...",
     endFailed: (reason: string) => `Could not end the lane: ${reason}`,
     endUnconfirmed: (detail: string) => `Could not confirm that the lane ended: ${detail}`,
+    laneEnded: "The lane ended. Its work is kept.",
     terminal: "Terminal",
     // The terminal's tab beside the conversation, which an open lane's panel shows first.
     terminalDebug: "Terminal (debug)",
@@ -228,12 +312,15 @@ export const details = {
       emptyWorking: "The lane is working. Its messages show here as they come.",
       // A closed lane's, which gets no more.
       emptyClosed: "No messages.",
+      emptyDirect: "The agent is ready. Write what it should do.",
       unsupported: "This lane's runner cannot show conversations yet.",
       failed: (reason: string) => `Could not read the conversation: ${reason}`,
       // The lane's runner could not read the session in time; trying again may succeed.
       slow: "Reading the conversation took too long. Try again in a moment.",
       // Over the oldest entries shown, while the page of entries before them loads, or why it could not be loaded.
       loadingEarlier: "Loading earlier messages...",
+      // Between the messages of two sessions of the lane, before those of the later one.
+      otherSession: "Another session starts here",
       loadEarlierFailed: (reason: string) => `Earlier messages could not be loaded: ${reason}`,
       // Over the oldest entries shown when the session holds earlier ones that the lane's runner cannot read page by
       // page: why, and where they still are. An open lane's adds `earlierInTerminal`, beside a button to its terminal.
@@ -249,6 +336,9 @@ export const details = {
       // The row that folds two or more consecutive calls of one tool: how many it made, and how many of them failed.
       emptyOutput: "No output",
       outputTruncated: "Output truncated",
+      // Under an unfolded call that ended, while its output is read and when it could not be.
+      loadingOutput: "Loading output...",
+      outputFailed: (reason: string) => `The output could not be loaded: ${reason}`,
       // After the entries while the lane's session works with no call running and no message being written.
       working: "Working…",
       // How long the lane's agent thought before a message, the duration as omo's terminal writes it, such as `1.2s`.
@@ -257,6 +347,34 @@ export const details = {
       thinking: (duration: string) => `Thinking… ${duration}`,
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
+      // The composer of a lane without a task, whose files go to its machine: each file's path goes into the message.
+      attach: "Attach files",
+      attaching: "Adding the file...",
+      attachFailed: (name: string, reason: string) => `Could not add ${name}: ${reason}`,
+      attachTooLarge: (kb: number) => `files are at most ${kb} KB. Images are made smaller by themselves; split or shorten other files.`,
+      // A closed lane's composer, whose message starts the lane that continues it.
+      continuePlaceholder: "Continue this work in a new lane",
+      // Under a text sent from a closed lane: while the new lane starts, and before a button that opens it.
+      startingNewLane: "Starting a new lane...",
+      sentToNewLane: "Sent to",
+      openLane: (key: string) => `Open ${key}`,
+      // Over the conversation, each before a button that opens the lane: the one this lane continues, and the one that
+      // continues it.
+      continues: "Continues",
+      continuedIn: "Continued in",
+      // Over the composer of a lane that waits for the owner's next message, then one of the two closing times.
+      answerDone: "This lane finished its work. You can keep writing here.",
+      closesAt: (time: string) => `This lane closes around ${time}.`,
+      closesSoon: "This lane closes soon.",
+      // Why a closed lane was not continued, and what to do next.
+      notContinued: {
+        "no-session": () => "Not sent: this lane left no conversation to continue. Ask Dori in the chat to start new work.",
+        manual: () => "Not sent: you opened this lane yourself, so it cannot be continued. Open a new lane or start its task again, or ask Dori in the chat.",
+        "runner-away": () => "Not sent: the machine this lane ran on is not connected. Bring its Dori runner back, then retry.",
+        "runner-outdated": () => "Not sent: Dori on the machine this lane ran on is too old. Update it, then retry.",
+        "no-slot": () => "Not sent: the machine this lane ran on has no room for another lane now. Retry once a lane there finishes.",
+        "start-failed": (reason: string) => `The new lane did not start. Your message is kept: retry to start it again. (${reason})`,
+      },
       send: "Send",
       systemMessage: "System message",
       sending: "Sending",
@@ -267,6 +385,7 @@ export const details = {
       sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
       sendAsking: "Not sent: the lane is waiting on a question or approval prompt. Answer it, then send the message again.",
       askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
+      formQuestionHint: "The lane is waiting on your answer to its question. Answer it in the question form above.",
       openTerminal: "Open terminal",
       // The composer's `@` menu of the files and folders in the lane's working folder, one folder at a time.
       filesMenu: "Files",
@@ -276,6 +395,23 @@ export const details = {
       filesServerOutdated: "Update Toodo on the server to list files here.",
       filesRunnerOutdated:
         "This lane's runner cannot list files yet. Update Dori on its machine and check that the runner is connected.",
+      // The composer's `/` menu of the commands the lane's agent takes.
+      commandsMenu: "Commands",
+      commandsLoading: "Loading commands...",
+      commandsFailed: (reason: string) => `Could not list the commands: ${reason}`,
+      commandsServerOutdated: "Update Toodo on the server to list commands here.",
+      commandsRunnerOutdated:
+        "This lane's runner cannot list commands yet. Update Dori on its machine and check that the runner is connected.",
+      commandsNoBridge:
+        "This lane's agent cannot list its commands here. Use them in the terminal, or open a new lane once Dori is up to date.",
+      // Under a sent text that ran as a command, by what became of it.
+      commandOutcome: {
+        started: "Started in the lane",
+        ran: "Done. The command said nothing.",
+        terminal: "Not run: this command works only in the lane's terminal. Use it in the Terminal tab.",
+        busy: "Not run: the lane is working, and this command would cut that work off. Send it again once the lane stops.",
+        running: "Running. The result shows here once it is done.",
+      },
       // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
       questionLabel: "The lane's question",
       // The card's title when the prompt has no header of its own.
@@ -290,9 +426,6 @@ export const details = {
       answerTakeover: "Not answered: you control this lane's terminal. Answer there, or release control and try again.",
       answerUnsupported: "This lane's runner cannot answer questions from here yet. Answer in the terminal.",
       answerFailed: (reason: string) => `Could not answer the question: ${reason}`,
-      // Under a lane's request card the thread waits on: the field for an answer in the owner's own words, which goes
-      // to the task's thread. `decision` is the request's id as its card shows it, such as `d17`.
-      decisionAnswer: (decision: string) => `Your own answer to ${decision}`,
       // The lane's to-do list, as its agent's omo `todo` tool last showed it, pinned under the conversation.
       todos: "To-dos",
       todosLabel: "The lane's to-do list",
@@ -408,7 +541,12 @@ export const details = {
   criteria: {
     checkedBy: "Checked by {who}{when}",
     ofTask: (id: number) => `Criteria of #${id}`,
+    title: "Criteria",
     count: (met: number, total: number) => `Criteria (${met} of ${total} met)`,
+    allMet: (n: number) => (n === 1 ? "1 criterion met" : `All ${n} met`),
+    // Of a finished task that did not meet them all, whose other criteria show above the fold.
+    metTitle: "Met criteria",
+    metCount: (n: number) => `${n}`,
     check: (criterion: number, id: number) => `Check criterion ${criterion} of #${id}`,
     evidence: (id: number) => `Evidence for criterion ${id}`,
     discardEvidence: (id: number) => `Discard evidence for criterion ${id}`,
@@ -481,15 +619,18 @@ export const details = {
     reopenSubmit: "Reopen",
     outcomeHint: "What happened, e.g. the change was reverted. This becomes the completion note.",
     changeOutcome: "Change outcome",
-    chooseTask: "Choose a task...",
+    chooseTask: "Find the task by number or title",
+    chooseAnotherTask: "Choose another task",
     shippedHint: "How the other task shipped this work. This becomes the completion note.",
     submitShipped: "Complete as shipped",
     editNoteTooltip: "Edit note",
+    showWhole: "Show the whole conclusion",
+    showLess: "Show less",
     noteHint: "What did this achieve? Impact, decisions, follow-ups. Reviews include this note.",
     saveNote: "Save note",
-    concludeDescription: (id: number) => `Finish #${id} without completing it. It is marked not adopted. Tasks that depend on it stay blocked.`,
+    concludeDescription: (id: number) => `Finish #${id} without completing it. It is marked not adopted, and tasks that depend on it are released.`,
     reopenDescription: (id: number) => `Reopen #${id}: it is paused, and Resume continues the work. Its outcome and completion note are cleared and kept, with your reason, as a progress note.`,
-    outcomeDescription: (id: number, resolution: string) => `#${id} is done as ${resolution}. Correct how it ended; the earlier outcome and note are kept as a progress note. Tasks that depend on it wait while it is not adopted.`,
+    outcomeDescription: (id: number, resolution: string) => `#${id} is done as ${resolution}. Correct how it ended; the earlier outcome and note are kept as a progress note. Tasks that depend on it are released whichever way it ended.`,
     shippedDescription: (id: number) => `Complete #${id} as shipped by another done task. It becomes done, and tasks that depend on it can start.`,
   },
   wait: {

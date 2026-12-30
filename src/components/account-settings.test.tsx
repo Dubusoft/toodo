@@ -87,7 +87,7 @@ describe("AccountSettings", () => {
     openAdvanced();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect server" }));
     const confirm = screen.getByRole("alertdialog", { name: "Disconnect this server?" });
-    expect(confirm).toHaveTextContent("Dori runners");
+    expect(confirm).toHaveTextContent("runners that work for it");
     expect(confirm).toHaveTextContent("this app returns to its first screen");
     expect(confirm).toHaveTextContent("The server's tasks and data stay on that machine");
     expect(openUrl).not.toHaveBeenCalled();

@@ -22,6 +22,12 @@ test("the blocking question dialog is read with its header, question and options
   expect(screenQuestion(DIALOG)).toEqual({ header: "Deploy", question: "QA442 which target should I deploy to?", options: ["staging", "production"], pending: 1, ownAnswer: true });
 });
 
+test("a dialog on a terminal too narrow for its key hints is the same question", () => {
+  const wrapped = DIALOG.replace(/  c comment\s+esc cancel/, "\n c comment\n esc cancel");
+  expect(wrapped).not.toBe(DIALOG);
+  expect(screenQuestion(wrapped)).toEqual(screenQuestion(DIALOG));
+});
+
 test("the async question widget is read with its option chips and pending count", () => {
   expect(screenQuestion(WIDGET)).toEqual({ header: "Region", question: "QA442B which region?", options: ["seoul", "tokyo"], pending: 2, ownAnswer: true, widget: true });
 });
@@ -121,9 +127,9 @@ test("a question left in scrollback, or only quoted by the transcript, is no pro
 
 test("the LANE_ASKING line the supervisor raises for a runner's lane.asking is urgent and a decision, with text and options", () => {
   const line = askingLine("ask-lane", screenQuestion(DIALOG) ?? { question: "", options: [], pending: 0 });
-  expect(line).toBe("LANE_ASKING ask-lane waits on an on-screen question, not dori report: [Deploy] QA442 which target should I deploy to? | options: staging / production");
+  expect(line).toBe("LANE_ASKING ask-lane waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): [Deploy] QA442 which target should I deploy to? | options: staging / production");
   expect(eventClass(line)).toBe("lead-urgent");
   expect(isDecision(line, DEFAULT_RESOLVE_KINDS)).toBe(true);
-  expect(askingLine("ask-lane", screenQuestion(WIDGET) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question, not dori report: [Region] QA442B which region? | options: seoul / tokyo | 2 questions pending");
-  expect(askingLine("ask-lane", screenQuestion(PERMISSION) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question, not dori report: Permission required: eval Tool: eval Patterns: - * | options: Allow once / Allow always / Deny / Deny with feedback");
+  expect(askingLine("ask-lane", screenQuestion(WIDGET) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): [Region] QA442B which region? | options: seoul / tokyo | 2 questions pending");
+  expect(askingLine("ask-lane", screenQuestion(PERMISSION) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): Permission required: eval Tool: eval Patterns: - * | options: Allow once / Allow always / Deny / Deny with feedback");
 });

@@ -5,6 +5,7 @@ import {
   ANSWER_WITHIN,
   type ChatAction,
   type ChatPlace,
+  DISMISSED_FORM_BODY,
   FIRST_CHANNEL,
   chatAttachmentId,
   chatChannelId,
@@ -38,6 +39,7 @@ import {
   chooseChatAction,
   closeChatActions,
   deleteUserMessage,
+  dismissChatForm,
   markChatHandled,
   pendingChatDeletions,
   pendingChatMessages,
@@ -45,6 +47,7 @@ import {
   postKeyedAgentMessage,
   postUserMessage,
   saveChatFormDraft,
+  setChatFormNotice,
   submitChatForm,
 } from "./chat.ts";
 import { StorageError, type StorageFailure } from "./errors.ts";
@@ -53,7 +56,7 @@ import { insertTask, insertWorkspace, openMemoryDatabase } from "./testing.ts";
 const GENERAL: ChatPlace = { kind: "channel", id: FIRST_CHANNEL };
 
 function say(db: Database, place: ChatPlace, body: string, clientId: string, at = 100) {
-  return postUserMessage(db, { place, body, clientId, attachments: [] }, at);
+  return postUserMessage(db, { place, body, clientId, attachments: [], replyTo: null }, at);
 }
 
 function reply(db: Database, post: Partial<AgentPost> & { body: string }, at = 100) {
@@ -179,7 +182,7 @@ describe("deleting chat messages", () => {
     const db = openMemoryDatabase();
     const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
     const file = createChatAttachment(db, { fileKey: "k-shot", uploader: "user", name: "shot.png", contentType: "image/png", size: 3 }, 100);
-    const shot = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Look", clientId: "c1", attachments: [file.id] }, 100);
+    const shot = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Look", clientId: "c1", attachments: [file.id], replyTo: null }, 100);
     const asked = say(db, GENERAL, "Status?", "c2");
     const answer = reply(db, { body: "Fine", handles: [asked.id] });
 
@@ -276,7 +279,7 @@ describe("chat channels and threads", () => {
     const work = createChatChannel(db, "work", 100);
     const here: ChatPlace = { kind: "channel", id: work.id };
     const file = createChatAttachment(db, { fileKey: "k-shot", uploader: "user", name: "shot.png", contentType: "image/png", size: 3 }, 100);
-    const own = postUserMessage(db, { place: here, body: "Own", clientId: "c1", attachments: [file.id] }, 100);
+    const own = postUserMessage(db, { place: here, body: "Own", clientId: "c1", attachments: [file.id], replyTo: null }, 100);
     const thread = createChatThread(db, { channel: work.id, title: "Deploy", task: ship }, 100);
     const inThread = reply(db, { place: { kind: "thread", id: thread.id }, body: "In thread", actions: yesNo() });
     chooseChatAction(db, { message: inThread.id, key: "yes", clientId: "c2" }, 100);
@@ -625,7 +628,10 @@ describe("chat actions and attachments", () => {
       ],
     };
     const asked = reply(db, { place, body: "Questions", form });
-    expect([asked.actions, asked.form]).toEqual([[], { form, draft: [], draftAt: null, submitted: null }]);
+    expect([asked.actions, asked.form]).toEqual([
+      [],
+      { form, draft: [], draftAt: null, submitted: null, notice: null },
+    ]);
 
     const mine = { item: "D2", choice: null, text: "Mine" };
     const saved = saveChatFormDraft(db, asked.id, [mine], 150);
@@ -640,8 +646,12 @@ describe("chat actions and attachments", () => {
     expect(invalid([{ item: "D1", choice: 3, text: null }]).kind).toBe("chat_form_answers_invalid");
     expect(invalid([{ item: "D1", choice: null, text: "Free" }]).kind).toBe("chat_form_answers_invalid");
     expect(invalid([mine, mine]).kind).toBe("chat_form_answers_invalid");
-    const submit = (answers: { item: string; choice: number | null; text: string | null }[], clientId: string, at: number) =>
-      submitChatForm(db, { message: asked.id, answers, clientId }, at);
+    const submit = (
+      answers: { item: string; choice: number | null; text: string | null }[],
+      clientId: string,
+      at: number,
+      note: string | null = null,
+    ) => submitChatForm(db, { message: asked.id, answers, clientId, note }, at);
     expect(failure(() => submit([mine], "c0", 200))).toEqual({
       kind: "chat_form_answers_invalid",
       message: asked.id,
@@ -652,13 +662,29 @@ describe("chat actions and attachments", () => {
     const { answer, offered } = submit([mine, { item: "D1", choice: 2, text: null }], "c1", 200);
     const answers = [{ item: "D1", choice: 2, text: null }, mine];
     expect([answer.author, answer.body, answer.threadId]).toEqual(["user", 'Q1 → 2. B\nQ2 → "Mine"', thread.id]);
-    expect(answer.formOf).toEqual({ messageId: asked.id, answers });
-    expect(offered.form?.submitted).toEqual({ at: 200, answerId: answer.id, answers });
+    expect(answer.formOf).toEqual({ messageId: asked.id, answers, note: null });
+    expect(offered.form?.submitted).toEqual({ at: 200, answerId: answer.id, answers, note: null });
     expect([offered.form?.draft, offered.form?.draftAt]).toEqual([answers, 200]);
     expect(pendingChatMessages(db, true, 200).map((m) => [m.id, m.formOf])).toEqual([[answer.id, answer.formOf]]);
     // Sending it again, or the same answers again, returns it; other answers are a correction.
     expect(submit(answers, "c1", 250).answer.id).toBe(answer.id);
     expect(submit(answers, "c2", 250).answer.id).toBe(answer.id);
+    expect(submit(answers, "c2b", 250, "   ").answer.id).toBe(answer.id);
+    // The same answers with a note are a new submission; the note is trimmed and closes the summary.
+    const noted = submit(answers, "n1", 260, "  Ship it Friday ");
+    expect(noted.answer.id).not.toBe(answer.id);
+    expect([noted.answer.body, noted.answer.formOf?.note]).toEqual([
+      'Q1 → 2. B\nQ2 → "Mine"\nNote → "Ship it Friday"',
+      "Ship it Friday",
+    ]);
+    expect(noted.offered.form?.submitted).toEqual({ at: 260, answerId: noted.answer.id, answers, note: "Ship it Friday" });
+    expect(submit(answers, "n2", 270, "Ship it Friday").answer.id).toBe(noted.answer.id);
+    expect(failure(() => submit(answers, "n3", 270, "x".repeat(1001)))).toEqual({
+      kind: "chat_form_answers_invalid",
+      message: asked.id,
+      problem: "the note has 1001 characters, more than the limit of 1000; shorten it",
+    });
+    expect(submit(answers, "n4", 280, "x".repeat(1000)).answer.formOf?.note?.length).toBe(1000);
     const corrected = submit([{ item: "D1", choice: 1, text: null }, mine], "c3", 300);
     expect(corrected.answer.id).not.toBe(answer.id);
     expect(corrected.offered.form?.submitted?.answerId).toBe(corrected.answer.id);
@@ -670,7 +696,7 @@ describe("chat actions and attachments", () => {
 
     const plain = reply(db, { place, body: "No form" });
     expect(failure(() => saveChatFormDraft(db, plain.id, [], 300))).toEqual({ kind: "chat_form_not_found", message: plain.id });
-    expect(failure(() => submitChatForm(db, { message: answer.id, answers, clientId: "c4" }, 300)).kind).toBe(
+    expect(failure(() => submitChatForm(db, { message: answer.id, answers, clientId: "c4", note: null }, 300)).kind).toBe(
       "not_an_agents_message",
     );
     expect(closeChatActions(db, asked.id, 400).actionsClosed).toEqual({ at: 400 });
@@ -680,6 +706,123 @@ describe("chat actions and attachments", () => {
       at: 400,
     });
     expect(failure(() => submit(answers, "c5", 500)).kind).toBe("chat_actions_closed");
+  });
+
+  test("a one-time value is in no draft or message body, and its submissions lose it once the form closes", () => {
+    const db = openMemoryDatabase();
+    const form = {
+      title: "Sign in",
+      items: [
+        { id: "Q1", question: "Which code?", details: [], options: [], recommend: null, allowText: true, oneTime: true },
+        { id: "Q2", question: "Which site?", details: [], options: [], recommend: null, allowText: true },
+      ],
+    };
+    const asked = reply(db, { place: GENERAL, body: "Questions", form });
+    const site = { item: "Q2", choice: null, text: "The store" };
+    const answers = (code: string) => [{ item: "Q1", choice: null, text: code }, site];
+    expect(saveChatFormDraft(db, asked.id, answers("493027"), 150).form?.draft).toEqual([site]);
+    const submit = (code: string, clientId: string, at: number) =>
+      submitChatForm(db, { message: asked.id, answers: answers(code), clientId, note: null }, at).answer;
+    submit("493027", "c1", 200);
+    const corrected = submit("581640", "c2", 210);
+    expect([corrected.body, corrected.formOf?.answers]).toEqual(['Q1 → ***\nQ2 → "The store"', answers("581640")]);
+
+    const closed = closeChatActions(db, asked.id, 300);
+    expect([closed.form?.draft, closed.form?.submitted?.answers]).toEqual([[site], answers("")]);
+    const stored = JSON.stringify([allMessages(db), db.query("SELECT * FROM chat_form_answers").all(), db.query("SELECT * FROM chat_forms").all()]);
+    expect(stored).not.toMatch(/493027|581640/);
+  });
+
+  test("a form closed without answering records a message with no answers and closes its actions", () => {
+    const db = openMemoryDatabase();
+    const form = {
+      title: "Plan",
+      items: [{ id: "D1", question: "Which?", details: [], options: ["A", "B"], recommend: 1, allowText: false }],
+    };
+    const asked = reply(db, { place: GENERAL, body: "Questions", form });
+    const answers = [{ item: "D1", choice: 2, text: null }];
+    const submitted = submitChatForm(db, { message: asked.id, answers, clientId: "c1", note: "Later" }, 200).answer;
+
+    // The closing reaches the agent where the form is, as a submission without answers that replaces the earlier one.
+    const { answer, offered } = dismissChatForm(db, { message: asked.id, clientId: "c2" }, 300);
+    expect([answer.author, answer.body, answer.channelId]).toEqual(["user", DISMISSED_FORM_BODY, FIRST_CHANNEL]);
+    expect(answer.formOf).toEqual({ messageId: asked.id, answers: [], note: null });
+    expect(offered.form?.submitted).toEqual({ at: 300, answerId: answer.id, answers: [], note: null });
+    expect([offered.actionsClosed, offered.decided]).toEqual([{ at: 300 }, null]);
+    expect(pendingChatMessages(db, true, 300).map((m) => [m.id, m.formOf])).toEqual([
+      [submitted.id, { messageId: asked.id, answers, note: "Later" }],
+      [answer.id, answer.formOf],
+    ]);
+
+    // Sending it again returns it though the form is closed now; a new closing or submission is refused.
+    expect(dismissChatForm(db, { message: asked.id, clientId: "c2" }, 400).answer.id).toBe(answer.id);
+    expect(failure(() => dismissChatForm(db, { message: asked.id, clientId: "c3" }, 400))).toEqual({
+      kind: "chat_actions_closed",
+      message: asked.id,
+      at: 300,
+    });
+    expect(failure(() => submitChatForm(db, { message: asked.id, answers, clientId: "c4", note: null }, 400)).kind).toBe(
+      "chat_actions_closed",
+    );
+    const plain = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo() });
+    expect(failure(() => dismissChatForm(db, { message: plain.id, clientId: "c5" }, 400))).toEqual({
+      kind: "chat_form_not_found",
+      message: plain.id,
+    });
+    // Neither the resent closing nor a refused one stores a message, and a refused one leaves the actions open.
+    expect(allMessages(db).map((m) => [m.id, m.actionsClosed])).toEqual([
+      [asked.id, { at: 300 }],
+      [submitted.id, null],
+      [answer.id, null],
+      [plain.id, null],
+    ]);
+  });
+
+  test("a form carries the agent's notice, set and cleared only while it takes answers", () => {
+    const db = openMemoryDatabase();
+    const form = {
+      title: "Plan",
+      items: [{ id: "D1", question: "Which?", details: [], options: ["A", "B"], recommend: 1, allowText: false }],
+    };
+    const asked = reply(db, { place: GENERAL, body: "Questions", form });
+    const noticed = setChatFormNotice(db, asked.id, "  Still waiting.  ");
+    expect(noticed.form).toEqual({ form, draft: [], draftAt: null, submitted: null, notice: "Still waiting." });
+    expect(noticed.actionsClosed).toBeNull();
+    expect(setChatFormNotice(db, asked.id, "Still waiting.")).toEqual(noticed);
+    expect(allMessages(db)).toEqual([noticed]);
+
+    // A refused notice keeps the earlier one.
+    expect(failure(() => setChatFormNotice(db, asked.id, "   "))).toEqual({
+      kind: "chat_form_notice_invalid",
+      message: asked.id,
+      problem: "it must be 1 to 500 characters, not 0",
+    });
+    expect(failure(() => setChatFormNotice(db, asked.id, "x".repeat(501))).kind).toBe("chat_form_notice_invalid");
+    expect(allMessages(db)[0]?.form?.notice).toBe("Still waiting.");
+    expect(setChatFormNotice(db, asked.id, ` ${"x".repeat(500)} `).form?.notice?.length).toBe(500);
+    expect(setChatFormNotice(db, asked.id, null).form?.notice).toBeNull();
+
+    // A submission leaves the form open, so it keeps its notice and takes another.
+    setChatFormNotice(db, asked.id, "Went on without it.");
+    const answers = [{ item: "D1", choice: 2, text: null }];
+    const { answer, offered } = submitChatForm(db, { message: asked.id, answers, clientId: "c1", note: null }, 200);
+    expect(offered.form?.notice).toBe("Went on without it.");
+    expect(setChatFormNotice(db, asked.id, "Taken.").form?.submitted?.answerId).toBe(answer.id);
+
+    const plain = reply(db, { place: GENERAL, body: "No form" });
+    expect(failure(() => setChatFormNotice(db, plain.id, "Hi"))).toEqual({
+      kind: "chat_form_not_found",
+      message: plain.id,
+    });
+    expect(failure(() => setChatFormNotice(db, answer.id, "Hi")).kind).toBe("not_an_agents_message");
+    closeChatActions(db, asked.id, 400);
+    for (const notice of ["Late", null]) {
+      expect(failure(() => setChatFormNotice(db, asked.id, notice))).toEqual({
+        kind: "chat_actions_closed",
+        message: asked.id,
+        at: 400,
+      });
+    }
   });
 
   test("uploads go once on a message of their own side and stale ones are dropped", () => {
@@ -692,15 +835,15 @@ describe("chat actions and attachments", () => {
       kind: "chat_attachment_not_free",
       attachment: mine.id,
     });
-    const sent = postUserMessage(db, { place: GENERAL, body: "See", clientId: "c1", attachments: [mine.id] }, 100);
+    const sent = postUserMessage(db, { place: GENERAL, body: "See", clientId: "c1", attachments: [mine.id], replyTo: null }, 100);
     expect(sent.attachments.map((a) => [a.name, a.messageId])).toEqual([["shot.png", sent.id]]);
     expect(allMessages(db, GENERAL)[0]?.attachments).toEqual(sent.attachments);
     expect(
-      failure(() => postUserMessage(db, { place: GENERAL, body: "Again", clientId: "c2", attachments: [mine.id] }, 100))
+      failure(() => postUserMessage(db, { place: GENERAL, body: "Again", clientId: "c2", attachments: [mine.id], replyTo: null }, 100))
         .kind,
     ).toBe("chat_attachment_not_free");
     expect(
-      failure(() => postUserMessage(db, { place: GENERAL, body: "None", clientId: "c3", attachments: [chatAttachmentId(99)] }, 100)),
+      failure(() => postUserMessage(db, { place: GENERAL, body: "None", clientId: "c3", attachments: [chatAttachmentId(99)], replyTo: null }, 100)),
     ).toEqual({ kind: "chat_attachment_not_found", attachment: 99 });
     // The failed messages were not stored.
     expect(allMessages(db)).toHaveLength(1);

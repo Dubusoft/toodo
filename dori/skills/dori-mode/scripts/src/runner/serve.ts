@@ -15,9 +15,11 @@ import {
   decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
-  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
-  GITHUB_OP_FEATURE, LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
-  MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
+  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_THINKING_TEXT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
+  LANE_TOOL_OUTPUT_FEATURE, LANE_CONVERSATION_FORK_FEATURE, LANE_SESSIONS_FEATURE, LANE_CONVERSATION_SESSION_FEATURE,
+  LANE_CONVERSATION_ALL_SESSIONS_FEATURE, LANE_OUTPUTS_FEATURE,
+  LANE_ACTIVITY_FEATURE, LANE_COMMANDS_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_QUESTION_RESPONSE_FEATURE,
+  LANE_KEEP_OUTPUT_FEATURE, LANE_OWNER_INPUT_FEATURE, LANE_QUESTION_DISMISS_FEATURE, LANE_SESSION_FORK_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
   type SupervisorCommandType, type SupervisorControlBodies,
@@ -37,7 +39,7 @@ import type { HcWatch } from "../runtime/hc-events.ts";
 /** The local runner's default label. */
 export const LOCAL_RUNNER = "local";
 /** How often a runner reads its host's lanes while no hc event subscription is live (serveRunner's default observe period). */
-export const OBSERVE_MS = 30_000;
+const OBSERVE_MS = 30_000;
 /**
  * While the hc event subscription is live, how old the last read may get before the timer reads again anyway: the backup
  * for a change hc has no event for (a question drawn on a screen whose agent kept its status).
@@ -62,7 +64,7 @@ export const RUNNER_JOURNAL_RETENTION_MS = 7 * 24 * 60 * 60_000;
 // Runner identity
 // ---------------------------------------------------------------------------------------------------------------
 
-export type RunnerIdentity = { readonly id: string; readonly label: string; readonly hostId: string };
+type RunnerIdentity = { readonly id: string; readonly label: string; readonly hostId: string };
 
 /**
  * Reads `<runnerDir>/runner.json`, or creates it (0600, atomic) with a new id, `label` and `hostId` on first start. A
@@ -159,16 +161,6 @@ export type SecretReplyContext = {
   reply<T extends "secret.value" | "secret.run.result" | "toodo.read.result">(type: T, body: SupervisorControlBodies[T]): void;
 };
 
-/** What `HubHooks.onGitHubOp` gets to answer a `github.op` on the connection it came in on. */
-export type GitHubOpReplyContext = {
-  /** The connection's auth session (to open the request and seal the answer), undefined on an unauthenticated link. */
-  readonly session: Session | undefined;
-  /** The envelope head of the answer (runner, gen, epoch); with type and rid it is the sealed answer's aad. */
-  readonly head: FrameHead;
-  /** Sends `github.op.result` on that connection (MAC'd like every frame); nothing when it closed. Seals nothing. */
-  reply(body: SupervisorControlBodies["github.op.result"]): void;
-};
-
 export type HubHooks = {
   /** An admitted hello (the runner's label and its hello body). */
   readonly onHello?: (label: string, body: RunnerControl<"hello">["body"]) => void;
@@ -185,14 +177,6 @@ export type HubHooks = {
    * `ok:false RUNNER_SECRET_UNSUPPORTED`.
    */
   readonly onSecret?: (label: string, frame: SecretFrame, ctx: SecretReplyContext) => void;
-  /**
-   * Every admitted, MAC-checked `github.op` (a lane's `dori pr` or `dori git-credential`, lane-pr.ts). Never journaled,
-   * its body never logged. Only when set does `hello.ok` say `githubOps` to a runner announcing GITHUB_OP_FEATURE;
-   * absent, a `github.op` is answered `ok:false RUNNER_GITHUB_OP_UNSUPPORTED`.
-   */
-  readonly onGitHubOp?: (label: string, frame: RunnerControl<"github.op">, ctx: GitHubOpReplyContext) => void;
-  /** The supervisor has GitHub App access (App mode): a `hello.ok` that says `githubOps` says `githubApp` too. */
-  readonly githubApp?: boolean;
   /** Every admitted `lanes.closed`: the label's closed lanes. Absent, or when it throws, the answer is `ok:false`. */
   readonly onClosedLanes?: (label: string) => Promise<readonly ClosedLaneBody[]>;
   /** The label's admitted connection closed (not called for a connection a newer one replaced). */
@@ -246,12 +230,38 @@ export type RunnerAccept = (() => void) & {
   laneConversationStatusSupported(label: string): boolean;
   /** Whether this connection gives how long the message being written thought when asked (`liveThought`). */
   laneConversationLiveThoughtSupported(label: string): boolean;
+  /** Whether this connection gives what the assistant thought when asked (`thinkingText`). */
+  laneConversationThinkingTextSupported(label: string): boolean;
   /** Whether this connection says where older entries start (`olderPages`) and answers pages of them (`before`). */
   laneConversationOlderSupported(label: string): boolean;
+  /** Whether this connection leaves tool outputs out when asked (`outputOnDemand`) and answers `q.lane.tool-output`. */
+  laneToolOutputSupported(label: string): boolean;
+  /** Whether this connection says if a closed lane's session can be forked when asked (`forkSource`). */
+  laneConversationForkSupported(label: string): boolean;
+  /** Whether this connection answers `q.lane.sessions` and reads one of those sessions when asked (`session`). */
+  laneSessionsSupported(label: string): boolean;
+  /** Whether this connection names the session a conversation was read from when asked (`sessionId`). */
+  laneConversationSessionSupported(label: string): boolean;
+  /** Whether this connection pages back through all of a lane's sessions when asked (`allSessions`, `visit`). */
+  laneConversationAllSessionsSupported(label: string): boolean;
+  /** Whether this connection lists and reads the files of a lane's output folder (`q.lane.outputs`). */
+  laneOutputsSupported(label: string): boolean;
   /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
   lanePromptAnswerSupported(label: string): boolean;
+  /** Whether this connection answers a lane's open question call with a `lane.send`'s `answer`. */
+  laneQuestionResponseSupported(label: string): boolean;
+  /** Whether this connection dismisses a lane's open question call with a `lane.send`'s `answer` `cancelled`. */
+  laneQuestionDismissSupported(label: string): boolean;
   /** Whether this connection lists the folders of a lane's working folder (`q.lane.dir`). */
   laneDirSupported(label: string): boolean;
+  /** Whether this connection lists a lane's commands (`q.lane.commands`) and runs one (`lane.send` `command`). */
+  laneCommandsSupported(label: string): boolean;
+  /** Whether this connection resumes a `lane.start` session by where its file lies (`--fork` for another cwd's). */
+  laneSessionForkSupported(label: string): boolean;
+  /** Whether this connection's `lane.close` takes `keepOutput`. */
+  laneKeepOutputSupported(label: string): boolean;
+  /** Whether this connection's `lane.send` and `lane.answer` take `owner`. */
+  laneOwnerInputSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -360,9 +370,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       const live = current.get(hello.body.label);
       const outcome = hub.hello(hello, live?.transport.open ? live.gen : undefined);
       cancelDeadline();
-      reply(outcome.ok && hooks.onGitHubOp && hello.body.features?.includes(GITHUB_OP_FEATURE)
-        ? { ...outcome.reply, body: { ...outcome.reply.body, githubOps: true, ...(hooks.githubApp ? { githubApp: true } : {}) } }
-        : outcome.reply);
+      reply(outcome.reply);
       if (!outcome.ok) {
         hooks.log(`${outcome.reply.body.code} runner=${hello.body.label} ${outcome.reply.body.detail}`);
         phase = "done";
@@ -502,16 +510,6 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
           else ctx.reply(answer, { rid: secret.body.rid, ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "this supervisor does not serve secrets" });
           return;
         }
-        if (frame.type === "github.op") {
-          const op = frame as RunnerControl<"github.op">;
-          const ctx: GitHubOpReplyContext = {
-            session, head: head(label, frame.gen),
-            reply: (body) => { reply(supervisorControl(ctx.head, "github.op.result", body) as Frame); },
-          };
-          if (hooks.onGitHubOp) hooks.onGitHubOp(label, op, ctx);
-          else ctx.reply({ rid: op.body.rid, ok: false, code: "RUNNER_GITHUB_OP_UNSUPPORTED", detail: "this supervisor does not serve GitHub operations" });
-          return;
-        }
         if (frame.type === "lanes.closed") {
           const rid = (frame as RunnerControl<"lanes.closed">).body.rid;
           const answerHead = head(label, frame.gen);
@@ -549,9 +547,23 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneConversationThinkingTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_THINKING_TIME_FEATURE),
     laneConversationStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STATUS_FEATURE),
     laneConversationLiveThoughtSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE),
+    laneConversationThinkingTextSupported: (name: string): boolean =>
+      announced(name, LANE_CONVERSATION_THINKING_TEXT_FEATURE),
     laneConversationOlderSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_OLDER_FEATURE),
+    laneToolOutputSupported: (name: string): boolean => announced(name, LANE_TOOL_OUTPUT_FEATURE),
+    laneConversationForkSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_FORK_FEATURE),
+    laneSessionsSupported: (name: string): boolean => announced(name, LANE_SESSIONS_FEATURE),
+    laneConversationSessionSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_SESSION_FEATURE),
+    laneConversationAllSessionsSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_ALL_SESSIONS_FEATURE),
+    laneOutputsSupported: (name: string): boolean => announced(name, LANE_OUTPUTS_FEATURE),
     lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
+    laneQuestionResponseSupported: (name: string): boolean => announced(name, LANE_QUESTION_RESPONSE_FEATURE),
+    laneQuestionDismissSupported: (name: string): boolean => announced(name, LANE_QUESTION_DISMISS_FEATURE),
     laneDirSupported: (name: string): boolean => announced(name, LANE_DIR_FEATURE),
+    laneCommandsSupported: (name: string): boolean => announced(name, LANE_COMMANDS_FEATURE),
+    laneSessionForkSupported: (name: string): boolean => announced(name, LANE_SESSION_FORK_FEATURE),
+    laneKeepOutputSupported: (name: string): boolean => announced(name, LANE_KEEP_OUTPUT_FEATURE),
+    laneOwnerInputSupported: (name: string): boolean => announced(name, LANE_OWNER_INPUT_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);
@@ -598,6 +610,24 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
         && !connection.features.includes(LANE_CONVERSATION_LIVE_THOUGHT_FEATURE)) {
         delete query.liveThought;
       }
+      if (type === "q.lane.conversation" && "thinkingText" in query
+        && !connection.features.includes(LANE_CONVERSATION_THINKING_TEXT_FEATURE)) {
+        delete query.thinkingText;
+      }
+      if (type === "q.lane.conversation" && "outputOnDemand" in query && !connection.features.includes(LANE_TOOL_OUTPUT_FEATURE)) {
+        delete query.outputOnDemand;
+      }
+      if (type === "q.lane.conversation" && "forkSource" in query && !connection.features.includes(LANE_CONVERSATION_FORK_FEATURE)) {
+        delete query.forkSource;
+      }
+      if (type === "q.lane.conversation" && "sessionId" in query
+        && !connection.features.includes(LANE_CONVERSATION_SESSION_FEATURE)) {
+        delete query.sessionId;
+      }
+      if (type === "q.lane.conversation" && "allSessions" in query
+        && !connection.features.includes(LANE_CONVERSATION_ALL_SESSIONS_FEATURE)) {
+        delete query.allSessions;
+      }
       if (type === "q.lane.conversation" && !connection.features.includes(LANE_CONVERSATION_OLDER_FEATURE)) {
         // Without `before` such a runner would answer the newest window as if it were the page.
         if ("before" in query) {
@@ -640,9 +670,9 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
 // Operator requests to the live hub (`dori runner revoke|rotate`)
 // ---------------------------------------------------------------------------------------------------------------
 
-export type RunnerAdminOp = "revoke" | "rotate" | "lane.start";
+type RunnerAdminOp = "revoke" | "rotate" | "lane.start";
 /** A queued request the supervisor has not taken within this long is answered `expired`. */
-export const RUNNER_ADMIN_TTL_MS = 2 * 60_000;
+const RUNNER_ADMIN_TTL_MS = 2 * 60_000;
 
 const adminTable = (db: Database): void => {
   db.run("CREATE TABLE IF NOT EXISTS runner_admin (id INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL, label TEXT NOT NULL, at INTEGER NOT NULL, doneAt INTEGER, result TEXT, body TEXT)");
@@ -735,7 +765,7 @@ export const realEvery: Every = (ms, tick) => {
   return () => { clearInterval(timer); };
 };
 
-export type ServeDeps = {
+type ServeDeps = {
   readonly client: RunnerClient;
   /** The client's newest connection (`trackedConnector(...).latest`), so the loop can wait for its close. */
   readonly latest: () => Transport | undefined;
@@ -906,6 +936,8 @@ export type EffectOutput<T extends SupervisorCommandType = SupervisorCommandType
   | { readonly detail: string; readonly result?: T extends keyof CommandResults ? CommandResults[T] : JsonValue };
 
 export type DispatchDeps = {
+  /** A send typed before a restart must not become replayable if the runner later enables RPC. */
+  readonly rpcSend?: (key: string) => boolean;
   readonly state: RunnerState;
   readonly policy: RunnerPolicy;
   /** `fs.realpathSync` in production: resolves symlinks and throws for a missing path. */
@@ -927,16 +959,22 @@ export type DispatchDeps = {
  * The runner's command dispatcher. For every command the supervisor sends (`runner.rotate` is handled by the client):
  * 1. policy.ts `checkCommand` (schema and the runner's own allow lists); a refusal is recorded final and answered
  *    `cmd.result failed "RUNNER_CMD_REJECTED <rule>"`.
- * 2. The intent row is committed in the state; a cmdId already recorded is not run again. A cmdId whose record is
+ * 2. The intent row is committed in the state; duplicate deliveries never start effects. A cmdId whose record is
  *    final is answered again with that record's `cmd.result` (state, detail, stored result), so a resent operation
  *    gets its answer; one still at `intent` is left alone (its effect is running, or a restart settles it).
  * 3. Right before the effect, fencing.ts `checkEffectEpoch` against a fresh read of `maxEpoch`; a stale command is
  *    recorded and answered `failed` with the `RUNNER_CMD_REJECTED stale-epoch ...` detail.
  * 4. The effect from `effects`: its detail (and structured result) is recorded `verified`, a throw `failed`. A type without one is answered
  *    `failed "RUNNER_CMD_UNSUPPORTED <type>"`.
+ * Boot alone uses `retry` for an interrupted launch or RPC send, skipping only the intent insert.
  * A frame without a usable cmdId and cmdSeq cannot be answered and is only logged.
  */
-export const commandDispatcher = (deps: DispatchDeps) => (raw: unknown): void => {
+export const commandDispatcher = (deps: DispatchDeps) => Object.assign(
+  (raw: unknown) => dispatchCommand(deps, raw, false),
+  { retry: (frame: unknown) => dispatchCommand(deps, frame, true) },
+);
+
+const dispatchCommand = (deps: DispatchDeps, raw: unknown, retry: boolean): void => {
   const body = isRecord(raw) && isRecord(raw.body) ? raw.body : undefined;
   const cmdId = body?.cmdId;
   const cmdSeq = isRecord(raw) ? raw.cmdSeq : undefined;
@@ -955,8 +993,10 @@ export const commandDispatcher = (deps: DispatchDeps) => (raw: unknown): void =>
   };
   const intent = { cmdId, cmdSeq: seq, type: type as SupervisorCommandType, epoch, ...(key !== undefined ? { key } : {}) };
   const checked = checkCommand(deps.policy, raw, deps.realpath, deps.runnerDir);
-  const recorded = deps.state.recordIntent(intent);
-  if (!recorded.fresh) {
+  const replayable = checked.ok && checked.command.type === "lane.send" && deps.rpcSend?.(checked.command.body.key);
+  const frame = checked.ok && (type === "lane.start" || type === "lane.recover" || replayable) ? raw : undefined;
+  const recorded = retry ? undefined : deps.state.recordIntent({ ...intent, frame });
+  if (recorded && !recorded.fresh) {
     const record = recorded.existing;
     if (record.state === "intent") return;
     const detail = record.result ?? "";

@@ -86,7 +86,7 @@ const autopilot = (h: World, count: number) => {
   cleanups.push(worktrees.done);
   const tasks = new Map<number, ToodoTask>(Array.from({ length: count }, (_, i) => [i + 1, {
     id: i + 1, workspaceId: 1, title: `task ${i + 1}`, description: "Do it", status: "planned", resolution: null, dependsOn: [],
-    refs: ["owner:discord:c/m", "repo:acme/app"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
+    refs: ["owner:discord:c/m", "repo:acme/app"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
   } satisfies ToodoTask]));
   const record = (id: number): ToodoTaskRecord => {
     const t = tasks.get(id)!;
@@ -102,9 +102,8 @@ const autopilot = (h: World, count: number) => {
       task: async (id) => tasks.get(id),
       tasksByIds: async (ids) => ids.map((id) => tasks.get(id)).filter((t): t is ToodoTask => t !== undefined),
       flaggedTasks: async () => [...tasks.values()],
-      guidelines: async () => [],
       workspaceRepository: async () => "acme/app",
-      ownerRefFailures: async () => new Map(),
+      ownerRefFailures: async () => new Map(), taskContext: async () => undefined,
     }),
     writer: {
       startTask: async (id, opts) => {

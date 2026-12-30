@@ -1,13 +1,13 @@
 /** The Capacitor 8 mobile shell (iOS and Android), reached through the `Capacitor` global it injects. */
-import type { ChatMessageId, ChatPlace } from "@/lib/api";
 import {
   deferUnsubscribe,
   PlatformError,
+  type AppUpdate,
   type CapacitorListenerHandle,
   type Platform,
   type Unsubscribe,
 } from "@/platform/types";
-import { readChatNotification } from "@/web/chat-notifications";
+import { readChatNotifications, settledNotifications, type PickNotifications } from "@/web/chat-notifications";
 
 type CapacitorGlobal = NonNullable<Window["Capacitor"]>;
 
@@ -23,8 +23,9 @@ export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
 
 /**
  * The plugin `pushRegister` takes the device's envelope key from, which both shells provide:
- * `get() -> { publicKey, environment? }`, creating the X25519 key on the first call. Only iOS answers an
- * environment: the server rejects one for FCM.
+ * `get() -> { publicKey, environment?, clears? }`, creating the X25519 key on the first call. Only iOS answers an
+ * environment: the server rejects one for FCM. `clears` is true on the Android builds that handle the server's silent
+ * signal to take a notification out of the tray.
  */
 export const PUSH_KEY_PLUGIN = "ToodoPushKey";
 
@@ -84,14 +85,24 @@ type SecureStoragePlugin = {
   remove(options: { key: string }): Promise<void>;
 };
 type PushKeyPlugin = {
-  get(): Promise<{ publicKey: string; environment?: "sandbox" | "production" }>;
+  get(): Promise<{ publicKey: string; environment?: "sandbox" | "production"; clears?: boolean }>;
 };
 type FilesPlugin = {
   open(options: { name: string; type: string; data: string }): Promise<void>;
 };
-type UpdaterPlugin = {
+/** The part of the plugin's `BundleInfo` the adapter reads: `builtin` is the bundle shipped inside the store build. */
+type UpdaterBundle = { id: string; version: string; status: string };
+type UpdaterPlugin = Listen<{
+  updateAvailable: { bundle: UpdaterBundle };
+  setNext: { bundle: UpdaterBundle };
+}> & {
   /** Marks the running bundle as good; a downloaded bundle that never calls it is rolled back. */
   notifyAppReady(): Promise<unknown>;
+  /** The bundle queued to run at the next background, or null when none is. */
+  getNextBundle(): Promise<UpdaterBundle | null>;
+  current(): Promise<{ bundle: UpdaterBundle }>;
+  /** Reloads the app into the bundle at once. */
+  set(options: { id: string }): Promise<void>;
 };
 type BarcodeScannerPlugin = {
   isSupported(): Promise<{ supported: boolean }>;
@@ -165,7 +176,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   async function pushRegister() {
     const ios = capacitor.getPlatform?.() === "ios";
     // The server seals every notification to the device's key, so it is read before anything is asked.
-    const { publicKey, environment } = await plugin(PUSH_KEY_PLUGIN).get();
+    const { publicKey, environment, clears } = await plugin(PUSH_KEY_PLUGIN).get();
     const push = plugin("PushNotifications");
     const { receive } = await push.requestPermissions();
     if (receive !== "granted") {
@@ -180,9 +191,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
         );
         push.register().catch(reject);
       });
-      return ios
-        ? ({ kind: "native", platform: "apns", token, publicKey, environment } as const)
-        : ({ kind: "native", platform: "fcm", token, publicKey } as const);
+      const device = { kind: "native", token, publicKey, ...(clears ? { clears: true as const } : {}) } as const;
+      return ios ? { ...device, platform: "apns" as const, environment } : { ...device, platform: "fcm" as const };
     } finally {
       handles.forEach((handle) => void Promise.resolve(handle).then((h) => h.remove()));
     }
@@ -194,17 +204,55 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     return receive === "prompt" ? "prompt" : receive === "granted" ? "granted" : "denied";
   }
 
-  async function clearChatNotifications(place: ChatPlace, upTo: ChatMessageId) {
+  /** Takes the delivered notifications that `pick` picks out of the tray. */
+  async function removeDelivered(pick: PickNotifications) {
     try {
       const push = plugin("PushNotifications");
       const { notifications } = await push.getDeliveredNotifications();
-      const read = notifications.filter((notification) => readChatNotification(place, upTo, notification));
-      if (read.length > 0) {
-        await push.removeDeliveredNotifications({ notifications: read.map(({ id, tag }) => ({ id, tag })) });
+      const done = await pick(notifications);
+      if (done.length > 0) {
+        await push.removeDeliveredNotifications({ notifications: done.map(({ id, tag }) => ({ id, tag })) });
       }
     } catch {
       // Best effort: iOS refuses both calls until push registered this session, and the tray keeps them then.
     }
+  }
+
+  /**
+   * The downloaded bundle waiting to be applied: the plugin queues it as the next one once the download succeeds, and
+   * the builtin bundle or the one already running is no update.
+   */
+  async function readyBundle(updater: UpdaterPlugin): Promise<UpdaterBundle | null> {
+    const next = await updater.getNextBundle();
+    if (next === null || next.status !== "success" || next.id === "builtin") return null;
+    return next.id === (await updater.current()).bundle.id ? null : next;
+  }
+
+  /**
+   * The live-update plugin's side of `AppUpdate`, absent in a store build older than the plugin. With `atBackground`
+   * updates the plugin downloads in the foreground and applies the bundle only when the app next goes to the
+   * background, so this tells the person a bundle is waiting and lets them reload into it sooner.
+   */
+  function liveUpdate(): Pick<AppUpdate, "ready" | "onReady" | "restart"> {
+    if (capacitor.Plugins[UPDATER_PLUGIN] === undefined) return {};
+    return {
+      ready: async () => (await readyBundle(plugin(UPDATER_PLUGIN)))?.version ?? null,
+      // Either event may announce a queued download, depending on the plugin's update flow.
+      onReady: (cb) => {
+        const updater = plugin(UPDATER_PLUGIN);
+        const stopAvailable = listen(updater.addListener("updateAvailable", ({ bundle }) => cb(bundle.version)));
+        const stopNext = listen(updater.addListener("setNext", ({ bundle }) => cb(bundle.version)));
+        return () => {
+          stopAvailable();
+          stopNext();
+        };
+      },
+      restart: async () => {
+        const updater = plugin(UPDATER_PLUGIN);
+        const bundle = await readyBundle(updater);
+        if (bundle !== null) await updater.set({ id: bundle.id });
+      },
+    };
   }
 
   async function scanQr() {
@@ -228,7 +276,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
           cb(notification.data ?? {}),
         ),
       ),
-    clearChatNotifications,
+    clearChatNotifications: (place, upTo) => removeDelivered(readChatNotifications(place, upTo)),
+    clearSettledNotifications: (settled) => removeDelivered(settledNotifications(settled)),
     onBackButton: (cb) => listen(plugin("App").addListener("backButton", ({ canGoBack }) => cb(canGoBack))),
     // Optional, unlike the other plugins: without it nothing replaces the bundle, so there is nothing to confirm.
     appReady: async () => {
@@ -248,9 +297,11 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     // Only the desktop shell has a tray and update notifications of its own.
     setShellTexts: async () => {},
     server: null,
-    // The stores update the app, so only the installed version is known and there is nothing to run.
+    // The stores update the app, so the installed version is all `status` knows and there is no installer to run; the
+    // live-update plugin only swaps the web bundle, which `ready`, `onReady`, and `restart` report and apply.
     appUpdate: {
       status: async () => ({ version: (await plugin("App").getInfo()).version, latest: null, error: null }),
+      ...liveUpdate(),
     },
   };
 }

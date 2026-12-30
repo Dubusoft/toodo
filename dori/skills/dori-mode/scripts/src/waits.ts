@@ -5,9 +5,10 @@ import type { Database } from "bun:sqlite";
 
 import { fetchHttp } from "./messenger/http.ts";
 import type { GitHubApi } from "./github-types.ts";
+import type { GitHubPass } from "./github-signals.ts";
 import type { Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
-import { checkSignal, parseSignal, type Check } from "./signals.ts";
+import { checkSignal, githubSignal, parseSignal, SignalSyntaxError, type Check } from "./signals.ts";
 import { machineLabel, REMOTE_MARGIN_MS, remoteWaitCheck } from "./remote-jobs.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
 import { syncDir } from "./durable-write.ts";
@@ -37,7 +38,7 @@ const OUTCOMES: readonly unknown[] = ["WAIT_DONE", "WAIT_TIMEOUT", "WAIT_FAILED"
  * `digest`: `WAIT_DONE_DIGEST`, delivered with the next urgent wake and never a decision. `silent`: `WAIT_DONE_SILENT`,
  * journaled for the engine only. A timeout or a failure always wakes the lead.
  */
-export const ON_SUCCESS = ["wake", "digest", "silent"] as const;
+const ON_SUCCESS = ["wake", "digest", "silent"] as const;
 export type OnSuccess = (typeof ON_SUCCESS)[number];
 const SUCCESS_KIND: Readonly<Record<OnSuccess, string>> = { wake: "WAIT_DONE", digest: "WAIT_DONE_DIGEST", silent: "WAIT_DONE_SILENT" };
 const isOnSuccess = (value: unknown): value is OnSuccess => (ON_SUCCESS as readonly unknown[]).includes(value);
@@ -130,9 +131,10 @@ export const readWaitRows = (db: Database): Wait[] =>
 
 /** CLI mutations and sweep commits serialize on one IMMEDIATE transaction; checks never hold it. */
 export class Waits {
+  /** Process-local so the first pass after a restart checks even a wait whose persisted nextAt is in the future. */
+  private checked = new Set<string>();
   /**
-   * `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. `github` (the
-   * supervisor's GitHub App) reads the local checks' GitHub signals instead of gh.
+   * Machine waits use the remote runner except for GitHub signals, which use the supervisor's gh sign-in.
    */
   constructor(
     private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall,
@@ -231,24 +233,45 @@ export class Waits {
     run: Runner,
     emit: (id: string, line: string, meta?: EventMeta) => void,
     check: (wait: Wait, signal: AbortSignal) => Promise<Check> = (wait, signal) =>
-      checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, cwd: wait.cwd, timeoutMs: WAIT_CHECK_MS }), {
-        cwd: wait.cwd, http: (req) => fetchHttp({ ...req, signal }), ...(this.github ? { github: this.github } : {}),
+      checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, ...(wait.machine ? {} : { cwd: wait.cwd }), timeoutMs: WAIT_CHECK_MS }), {
+        ...(wait.machine ? {} : { cwd: wait.cwd }), http: (req) => fetchHttp({ ...req, signal }), github: this.github,
       }),
+    pass?: Pick<GitHubPass, "repos" | "issueRepos" | "sync">,
   ): Promise<void> {
     this.reportCorruptWaits(emit);
     const due = this.locked((waits, save) => {
       const at = now();
-      const due = waits.filter((w) => w.outcome || w.nextAt <= at || (w.deadline !== undefined && w.deadline <= at));
-      if (due.length) save(waits.map((w) => due.includes(w) ? { ...w, nextAt: at + w.everyMs } : w));
+      const due = waits.filter((w) => {
+        if (w.outcome || (w.deadline !== undefined && w.deadline <= at)) return true;
+        if (pass) {
+          try {
+            const signal = parseSignal(w.until);
+            if (signal.kind === "pr" || signal.kind === "merged") {
+              // A failed check has no signal to bring it back, so it is retried on the wait's own interval.
+              return pass.sync || !this.checked.has(w.id) || pass.repos.has(signal.repo.toLowerCase())
+                || (w.failures !== undefined && w.nextAt <= at);
+            }
+            if (signal.kind === "closed" && pass.issueRepos.has(signal.repo.toLowerCase())) return true;
+          } catch (error) {
+            // Leave a malformed legacy signal to the normal bounded check and failure policy.
+            if (!(error instanceof SignalSyntaxError)) throw error;
+          }
+        }
+        return w.nextAt <= at;
+      });
+      // An early webhook check must not push back an issue wait's regular deadline.
+      if (due.length) save(waits.map((w) => due.includes(w) && w.nextAt <= at ? { ...w, nextAt: at + w.everyMs } : w));
+      if (pass) this.checked = new Set(waits.map((w) => w.id));
       return due;
     });
     await Promise.all(due.map(async (wait) => {
       const remote = this.remote;
-      // A wait on a machine is checked by its runner; the call has a network round trip on top of the check.
-      const checkOf: typeof check = wait.machine === undefined ? check
+      // Only checks dispatched to a runner need a network round trip on top of the check.
+      const local = wait.machine === undefined || githubSignal(wait.until);
+      const checkOf: typeof check = local ? check
         : remote ? remoteWaitCheck(remote, wait.machine, WAIT_CHECK_MS + REMOTE_MARGIN_MS)
         : async () => { throw new RunnerUnavailable(wait.machine ?? "", "disconnected", "runner calls are not available"); };
-      const limit = wait.machine === undefined ? WAIT_CHECK_MS : WAIT_CHECK_MS + REMOTE_MARGIN_MS;
+      const limit = local ? WAIT_CHECK_MS : WAIT_CHECK_MS + REMOTE_MARGIN_MS;
       try {
         let outcome = wait.outcome;
         let failure: string | undefined;
@@ -268,7 +291,10 @@ export class Waits {
               }),
             ]);
             if (wait.deadline !== undefined && wait.deadline <= now()) outcome = "WAIT_TIMEOUT";
-            else if (checked.error !== undefined) failure = checked.error;
+            else if (checked.githubAuth) {
+              failure = checked.detail;
+              emit(`wait-github:${wait.id}`, `HOST_GITHUB wait ${wait.key} ${failure}`);
+            } else if (checked.error !== undefined) failure = checked.error;
             else if (checked.ok) outcome = "WAIT_DONE";
           } catch (e) {
             if (wait.deadline !== undefined && wait.deadline <= now()) outcome = "WAIT_TIMEOUT";
@@ -302,7 +328,7 @@ export class Waits {
    * does (same event id and line). Anything else (another runner's wait, an unknown or settled one) is ignored.
    */
   settleRemote(label: string, waitId: string, emit: (id: string, line: string, meta?: EventMeta) => void): void {
-    this.settle(waitId, "WAIT_DONE", emit, (wait) => wait.machine === label && !wait.outcome);
+    this.settle(waitId, "WAIT_DONE", emit, (wait) => wait.machine === label && !wait.outcome && !githubSignal(wait.until));
   }
 
   /**

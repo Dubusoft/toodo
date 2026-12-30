@@ -48,7 +48,7 @@
 
 /*
  * From `md` up the chat popup (`chat-panel.tsx`) and a task's details sheet (`details-sheet.tsx`)
- * float over the window's right side like sticky notes: each keeps its own size and place, and
+ * float over the window's right side: each keeps its own size and place, and
  * where they overlap the one used last lies on top. The chat does, unless the details took a
  * pointer press or the focus since (`data-front-panel="details"` on the root, set by
  * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
@@ -56,7 +56,6 @@
 :root {
     --sidebar-width: 16rem;
 }
-@custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
 @custom-variant details-front (&:where([data-front-panel="details"] *));
 
@@ -97,7 +96,7 @@
         --sidebar-width: clamp(12rem, var(--sidebar-width-saved, 16rem), 28rem);
         --list-room: calc(var(--sidebar-width) + 12rem);
         --chat-width: clamp(24rem, var(--chat-width-saved), calc(100vw - 2rem - var(--list-room)));
-        --chat-height: clamp(20rem, var(--chat-height-saved), calc(100dvh - 7rem));
+        --chat-height: clamp(20rem, var(--chat-height-saved), calc(100dvh - 2rem));
         --details-alone-width: clamp(
             20rem,
             var(--details-width-saved),
@@ -166,13 +165,12 @@
         }
     }
     /*
-     * The chat window pops out of its floating button with a slight spring and shrinks back into
-     * it when it closes; the button's chat mark turns into a close mark while the chat is open.
-     * Used only under `motion-safe`, so reduced-motion users get none of it.
+     * The chat window grows out from the side of its button with a slight spring and shrinks back
+     * that way when it closes (`chat-panel.tsx` sets where from). Used only under `motion-safe`, so
+     * reduced-motion users get none of it.
      */
     --animate-chat-in: chat-in var(--duration-medium) var(--ease-standard);
     --animate-chat-out: chat-out var(--duration-exit) var(--ease-exit) forwards;
-    --animate-chat-icon-turn: chat-icon-turn var(--duration-medium) var(--ease-entrance);
 
     @keyframes chat-in {
         from {
@@ -191,13 +189,6 @@
         to {
             opacity: 0;
             scale: 0.2;
-        }
-    }
-    @keyframes chat-icon-turn {
-        from {
-            opacity: 0;
-            rotate: -90deg;
-            scale: 0.4;
         }
     }
 }
@@ -292,14 +283,14 @@
 /*
  * On a phone, small print (meta lines, chips, notes) is read at 14px: in the main pane, in the
  * navigation drawer (the only `<aside>` a phone shows outside main; the others sit inside it or show
- * only from `lg` up) and in the update offer, the toast fixed over the page outside main
- * (`update-banner.tsx`). The drawer's 11px print, a working lane's progress
- * line and the working-lane count in `machine-tree.tsx`, is read at 12px: a step below the 14px lane
- * names, and a size the count's pill still holds within its fixed 18px height. Timeline bars and axis
- * labels keep their size, since their layout is measured in pixels.
+ * only from `lg` up) and in the toasts fixed over the page outside main: the update offer
+ * (`update-banner.tsx`) and the connection-lost toast (`offline-screen.tsx`). The drawer's 11px
+ * print, a working lane's progress line and the working-lane count in `machine-tree.tsx`, is read at
+ * 12px: a step below the 14px lane names, and a size the count's pill still holds within its fixed
+ * 18px height. Timeline bars and axis labels keep their size, since their layout is measured in pixels.
  */
 @media screen and (width < 48rem) {
-  :is(main, aside, [data-update-offer]) .text-xs:not(.react-flow__renderer *) {
+  :is(main, aside, [data-update-offer], [data-connection-toast]) .text-xs:not(.react-flow__renderer *) {
     font-size: var(--text-sm);
     line-height: var(--text-sm--line-height);
   }
@@ -353,7 +344,7 @@ dialog.exit-confirm button {
  * over a backdrop the page shows through, so they landed on what sits there: the status bar and the notch, and on a
  * phone, where the chat fills the screen (`chat-panel.tsx`), the chat's header row with its own back and close
  * buttons. There the viewer starts below that row (`min-h-11` in `place-header.tsx`, under the safe area the chat
- * keeps clear). From `md` up the chat floats 5rem above the window's bottom (`md:bottom-20`), as tall as the owner
+ * keeps clear). From `md` up the chat floats 1rem above the window's bottom (`md:bottom-4`), as tall as the owner
  * sized it or its default; once its top comes within the 3.25rem band the controls take, the viewer starts below its
  * header row instead. The clamp is that step: zero while the chat's top lies below the band, the header row's bottom
  * edge once it lies inside. The backdrop still dims the whole screen.
@@ -363,6 +354,10 @@ dialog.exit-confirm button {
   top: var(--viewer-top);
   height: calc(100dvh - var(--viewer-top));
 }
+.task-photo-viewer {
+  top: env(safe-area-inset-top);
+  height: calc(100dvh - env(safe-area-inset-top));
+}
 @media (width < 48rem) {
   .chat-photo-viewer {
     --viewer-top: calc(env(safe-area-inset-top) + 2.75rem);
@@ -370,7 +365,7 @@ dialog.exit-confirm button {
 }
 @media (width >= 48rem) {
   .chat-photo-viewer {
-    --chat-top: calc(100dvh - 5rem - var(--chat-height, min(42rem, calc(100dvh - 7rem))));
+    --chat-top: calc(100dvh - 1rem - var(--chat-height, min(42rem, calc(100dvh - 2rem))));
     --viewer-top: max(
       env(safe-area-inset-top),
       clamp(0px, (env(safe-area-inset-top) + 3.25rem - var(--chat-top)) * 1000, var(--chat-top) + 2.75rem)
@@ -418,6 +413,15 @@ dialog.exit-confirm button {
 .astryx-selector-option-row svg.lucide {
   width: 1rem;
   height: 1rem;
+}
+
+/*
+ * The sidebar row of the chat (`chat-panel.tsx`) ends with its counts, as the sidebar's other counts do. Astryx's
+ * Button draws its end content right after the label, so the span it holds the counts (`data-counts`) in takes the
+ * room left in the row.
+ */
+.astryx-button span:has(> [data-counts]) {
+  margin-inline-start: auto;
 }
 
 /*

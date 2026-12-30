@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { laneDagFile } from "../src/lane-dag.ts";
@@ -6,6 +6,7 @@ import { treeDigest } from "../src/lane-file-contract.ts";
 import { join } from "node:path";
 import { routeReports } from "../src/lane-reports.ts";
 import { openLaneReports } from "../src/lane-report-store.ts";
+import { openLaneMessages } from "../src/lane-messages.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Ran } from "../src/run.ts";
 import { Database } from "bun:sqlite";
@@ -96,7 +97,7 @@ test("lane.start on the runner, its lane.started, then a done report make exactl
   });
   await t.deps.registry.patch("lane-a", { fileRun: FILES.run });
   await lanes.start({ cmdId: "c1", key: "lane-a", briefText: "# brief\n", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0, files: FILES });
-  expect(launchLines(calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 `);
+  expect(launchLines(calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")} OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 `);
   expect(lanes.tokenFor("lane-a", "lane-token-1")).toBe(true);
   expect(lanes.tokenFor("lane-a", "other")).toBe(false);
   const [type, started] = published[0] as [RunnerEventType, object];
@@ -123,6 +124,23 @@ test("lane.start on the runner, its lane.started, then a done report make exactl
   expect(rows.map((r) => r.eventId)).toEqual([`done-claim:lane-a:${claimed?.claim?.id}`, `done-claim:lane-a:${claimed?.claim?.id}`]);
   expect(t.journal).toEqual([]);
   expect(t.emitted).toEqual([]);
+});
+
+test("a report a lane sent again under its requestId is one report row and one journal event", async () => {
+  const t = await setup();
+  const runnerDir = join(t.s.dir, "runner");
+  mkdirSync(runnerDir, { mode: 0o700 });
+  const outbox = new Outbox(runnerDir, { now: () => T0 });
+  cleanups.push(() => { outbox.close(); });
+  for (let i = 0; i < 2; i++) outbox.append("lane.report", { key: "lane-a", kind: "milestone", text: "PR #5 open", requestId: "req-1" });
+  for (const row of outbox.unacked(0)) {
+    const sent = runnerEvent({ runner: "worker-a", gen: 1, epoch: 1 }, row.seq, row.type, row.body) as AnyRunnerEvent;
+    await acceptLaneEvent(t.hub, "worker-a", decodeFrame(encodeFrame(sent), "runner") as AnyRunnerEvent);
+  }
+  await t.route();
+  const rows = t.store.list({ lane: "lane-a" });
+  expect(rows).toHaveLength(1);
+  expect(t.journal).toEqual([`lane-report:${rows[0]?.id}`]);
 });
 
 test("the same milestone text twice is two report rows and two journal events", async () => {
@@ -154,12 +172,94 @@ test("a lane.start the runner refused, read back from the hub journal, raises on
   expect(t.emitted).toHaveLength(1);
 });
 
+test("a missing agent profile is left to the autopilot execution waiting on the start, and reported once that wait is over", async () => {
+  const t = await setup();
+  const refused = t.event("cmd.result", { cmdId: "lane-start:ap-7-1:1", cmdSeq: 1, state: "failed", detail: "RUNNER_CMD_REJECTED agent-profile" });
+  const lane = { ...(await t.deps.registry.read("lane-a"))!, key: "ap-7-1", task: 7, sandbox: true as const, status: "paused" as const, launchReservation: "token" };
+  await t.deps.registry.write(lane);
+  await acceptLaneEvent(t.hub, "worker-a", refused);
+  expect(t.emitted).toEqual([]);
+  await t.deps.registry.patch("ap-7-1", { launchUnconfirmed: true });
+  await acceptLaneEvent(t.hub, "worker-a", refused);
+  expect(t.emitted.map(([, line]) => line)).toEqual([expect.stringMatching(/^RUNNER_LAUNCH_FAILED ap-7-1 .*add agents\.sandboxed to runner-config\.json on runner worker-a/)]);
+});
+
 test("one runner event stored twice (an evacuate import of an event that already arrived) is one row", async () => {
   const t = await setup();
   const frame = t.event("lane.report", { key: "lane-a", kind: "milestone", text: "half way" });
   await acceptLaneEvent(t.hub, "worker-a", frame);
   await acceptLaneEvent(t.hub, "worker-a", frame);
   expect(t.store.list({ lane: "lane-a" })).toHaveLength(1);
+});
+
+test("an adopted runner lane without a file run can still claim done", async () => {
+  const t = await setup();
+  await t.deps.registry.patch("lane-a", { pane: "p7", resultBrief: { version: 1, criteria: [] } });
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "lane-a", kind: "done", text: "ready" }));
+  await t.route();
+  const lane = await t.deps.registry.read("lane-a");
+  expect(lane?.status).toBe("done-claimed");
+  expect(lane?.claim?.resultSha).toBeUndefined();
+  expect(t.emitted).toEqual([]);
+});
+
+test("runner refuses missing results before routing and queues one system message per claim even on replay", async () => {
+  const t = await setup(), run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
+  await t.deps.registry.patch("lane-a", { fileRun: run, pane: "p7", resultBrief: { version: 1, criteria:
+    [1, 2].map((id) => ({ id, text: `Requirement ${id}`, kind: "manual", target: null })) } });
+  const tree = { directories: [], files: [] };
+  const files = { run, revision: 1, tree, sha256: treeDigest(tree) };
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const body = { key: "lane-a", kind: "done", text: "done" };
+    const frame = t.event("lane.report", { ...body, files });
+    await acceptLaneEvent(t.hub, "worker-a", frame);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("LANE_RESULT_PROBLEM lane-a result.json"));
+    await t.route();
+    expect(log).toHaveBeenCalledTimes(3);
+    await acceptLaneEvent(t.hub, "worker-a", frame);
+    await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", body));
+    expect(t.store.list({ lane: "lane-a" })).toHaveLength(0);
+    expect((await t.deps.registry.read("lane-a"))?.claim).toBeUndefined();
+    const store = openLaneMessages(t.deps.config);
+    cleanups.push(() => store.close());
+    const messages = store.list({ lane: "lane-a" });
+    expect(messages).toHaveLength(2);
+    for (const m of messages) {
+      expect(m.state).toBe("queued");
+      expect(m.text).toStartWith("[system] done claim not recorded");
+      expect(m.text).toContain("fix result.json");
+      for (const id of [1, 2]) expect(m.text).toContain(`#${id}: add evidence or unverified`);
+    }
+  } finally { log.mockRestore(); }
+});
+
+test("a runner can correct a partial result and claim once through the stored receipt", async () => {
+  const t = await setup(), run = FILES.run;
+  await t.deps.registry.patch("lane-a", { fileRun: run, pane: "p7", resultBrief: { version: 1, criteria:
+    [1, 2, 3].map((id) => ({ id, text: `Requirement ${id}`, kind: "manual", target: null })) } });
+  const send = (revision: number, ids: number[]) => {
+    const data = Buffer.from(JSON.stringify({ conclusion: "Done.", why: "Needed.", limits: "None.",
+      criteria: ids.map((id) => ({ id, evidence: `Test ${id} passed` })) }));
+    const tree = { directories: [], files: [{ path: "result.json", bytes: data.length, base64: data.toString("base64"),
+      sha256: createHash("sha256").update(data).digest("hex") }] };
+    return t.event("lane.report", { key: "lane-a", kind: "done", text: "ready", files: { run, revision, tree, sha256: treeDigest(tree) } });
+  };
+  await acceptLaneEvent(t.hub, "worker-a", send(1, [1]));
+  const store = openLaneMessages(t.deps.config);
+  cleanups.push(() => store.close());
+  const messages = store.list({ lane: "lane-a" });
+  expect(messages).toHaveLength(1);
+  for (const id of [2, 3]) expect(messages[0]?.text).toContain(`#${id}: add evidence or unverified`);
+  expect(t.store.list()).toHaveLength(0);
+  const fixed = send(2, [1, 2, 3]);
+  await acceptLaneEvent(t.hub, "worker-a", fixed);
+  await t.route();
+  const claimed = (await t.deps.registry.read("lane-a"))?.claim;
+  expect(claimed?.resultSha).toHaveLength(64);
+  await acceptLaneEvent(t.hub, "worker-a", fixed);
+  await t.route();
+  expect((await t.deps.registry.read("lane-a"))?.claim).toEqual(claimed);
 });
 
 test("durable managed binary bytes install before their report row and claim, with no runner query", async () => {
@@ -341,7 +441,7 @@ printf "export SHARED='%s'\\n" "$PULL_VALUE"
     },
   });
   await lanes.start({ cmdId: "c1", key: "lane-a", briefText: "# brief", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: false, expectedLaneGen: 0, files: FILES });
-  expect(command).toStartWith("export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a ");
+  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a `);
   expect(command).toContain(`eval "$(DORI_SECRET_ENV_LOAD=1 ${remote ? cli : "dori"} secret env)";`);
   if (!remote) expect(command).not.toContain(cli);
   expect(command).not.toContain("launch-test-value");

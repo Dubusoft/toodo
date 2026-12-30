@@ -218,7 +218,7 @@ test("a missing lead pane keeps events and journal untouched, then delivers once
   expect(readFileSync(supervisor.eventLog, "utf8")).toContain("INBOUND hello");
 });
 
-test("a vanished lead pane is recreated as a new hc terminal at leadCwd, in memory only", async () => {
+test("a vanished lead pane is recreated as a new hc terminal at leadCwd, in the config every part holds", async () => {
   const state = withState();
   cleanups.push(state.done);
   const world = newWorld();
@@ -228,7 +228,7 @@ test("a vanished lead pane is recreated as a new hc terminal at leadCwd, in memo
   expect(await supervisor.repairLeadPane()).toBe("hc:t101");
   expect(world.calls.some((c) => c.join(" ") === "hc --json ls")).toBe(true);
   expect(world.calls.find((c) => c[0] === "hc" && c[2] === "run")).toEqual(expect.arrayContaining(["--cwd", "/repo", "--label", "dori.lead=1"]));
-  expect(base.config.leadPane).toBe("hc:t1");
+  expect(base.config.leadPane).toBe("hc:t101");
   expect(await supervisor.repairLeadPane()).toBeUndefined();
 });
 

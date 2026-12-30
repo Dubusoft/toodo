@@ -40,11 +40,11 @@ export const checkLocalSandbox = async (deps: FlowDeps, key: string): Promise<vo
 };
 
 /**
- * The runner refused the start for its sandbox rules: no `sandboxed` profile (`RUNNER_CMD_REJECTED agent-profile sandboxed`),
- * sandbox required (`... sandbox-required sandbox:false`), or its async sandbox check failed (`RUNNER_CMD_FAILED
- * RUNNER_CMD_REJECTED sandbox-unavailable <why>`). Matched as substrings, since the wrapping differs by path.
+ * The runner refused the start for its sandbox rules: sandbox required (`RUNNER_CMD_REJECTED sandbox-required`), or its
+ * async sandbox check failed (`RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable <why>`). Matched as substrings,
+ * since the wrapping differs by path. A missing agent profile is no sandbox problem (launch-profile.ts).
  */
-const SANDBOX_RULE = /agent-profile|sandbox-required|sandbox-unavailable/;
+const SANDBOX_RULE = /sandbox-required|sandbox-unavailable/;
 
 export const runnerSandboxRefusal = (key: string, machine: string | undefined, error: unknown): SandboxRefusal | undefined => {
   const detail = error instanceof LaneOpsError ? error.detail : error instanceof Error ? error.message : String(error);

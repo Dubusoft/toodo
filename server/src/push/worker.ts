@@ -1,5 +1,6 @@
 // The change worker: turns announced changes into notifications, and holds chat
-// notifications for the owner's other devices while one is in use.
+// notifications for the owner's other devices while one is in use. It also keeps track of the
+// notifications about decisions, and clears them once their decision is over.
 
 import type { Database } from "bun:sqlite";
 
@@ -7,7 +8,8 @@ import { type ChatPlace, chatChannelId, chatMessageId, chatThreadId } from "../d
 import type { DeviceId } from "../domain/device.ts";
 import type { PushKind, PushTarget } from "../domain/push.ts";
 import { isChatRead } from "../storage/chat-channels.ts";
-import { type Alert, type ChatTarget, type WatchedTask, Watch } from "./alerts.ts";
+import { raiseDecisionAlert, settleDecisionAlerts, settledAmong } from "../storage/decision-alerts.ts";
+import { type Alert, type ChatTarget, type WatchedTask, Watch, clearSignal } from "./alerts.ts";
 import { deliver } from "./deliver.ts";
 import { Presence } from "./presence.ts";
 import type { Push } from "./push.ts";
@@ -16,7 +18,7 @@ import { errorMessage } from "./transport.ts";
 /** Whether a notification of `kind` waits for a device while the owner uses another one,
  * for as long as that lasts. A chat message waits; a task's notification, which has
  * nothing to read, and the test notification never wait. */
-export function holds(kind: PushKind | null): boolean {
+function holds(kind: PushKind | null): boolean {
   switch (kind) {
     case "agent_message":
     case "important_message":
@@ -37,6 +39,8 @@ type Change =
   | { readonly kind: "tasks_seen" }
   /** A notification to send as it is, such as the agent's chat message. */
   | { readonly kind: "alert"; readonly alert: Alert }
+  /** The decision told of under `tag` is over; its notification leaves the devices. */
+  | { readonly kind: "clear"; readonly tag: string }
   /** Notifications that waited on `device` and are due there now. */
   | { readonly kind: "release"; readonly device: DeviceId; readonly alerts: readonly Alert[] };
 
@@ -81,8 +85,23 @@ export class PushWorker {
     this.#changed({ kind: "tasks_seen" });
   }
 
+  /** Sends `alert`, first recording one about a decision, so that it is cleared later. */
   alert(alert: Alert): void {
+    if (alert.kind === "important_message" || alert.kind === "awaiting_answer") this.#raise(alert);
     this.#changed({ kind: "alert", alert });
+  }
+
+  /** Clears the notifications of the decisions that are over since the last call. Called after
+   * every chat change, so no way of ending a decision has to report it. */
+  decisionsChanged(): void {
+    let settled: string[];
+    try {
+      settled = settleDecisionAlerts(this.#db, this.#push.now());
+    } catch (error) {
+      console.error(`toodo-server: cannot settle decision notifications: ${errorMessage(error)}`);
+      return;
+    }
+    for (const tag of settled) this.#changed({ kind: "clear", tag });
   }
 
   /** Records that `client` of `device` (`null`: a browser signed in without one) is
@@ -93,7 +112,7 @@ export class PushWorker {
   }
 
   /** Sends the held notifications that are due: those of a device no other one is active
-   * beside. A message people read meanwhile is dropped. */
+   * beside. A message people read, or a decision that was over, meanwhile is dropped. */
   release(): void {
     this.#release(false);
   }
@@ -125,7 +144,10 @@ export class PushWorker {
   // notifies when any of its changes did not come from the app, so an agent's change is
   // never folded into the baseline unannounced. A batch without a task change reads no
   // tasks: a change it saw would be one whose announcement is still on its way, and
-  // reading it here would fold it into the baseline before the batch that notifies.
+  // reading it here would fold it into the baseline before the batch that notifies. A
+  // notification whose decision is over by the time it would go out is not sent, and neither
+  // is a clear whose decision was raised again meanwhile. Clears go after the alerts, so none
+  // is overtaken by the notification it clears.
   async #drain(): Promise<void> {
     while (this.#pending.length > 0) {
       const batch = this.#pending;
@@ -133,21 +155,26 @@ export class PushWorker {
       let notify = false;
       let watch = false;
       const sent: Alert[] = [];
+      const cleared: string[] = [];
       const released: Extract<Change, { kind: "release" }>[] = [];
       for (const change of batch) {
         if (change.kind === "tasks") notify = watch = true;
         else if (change.kind === "tasks_seen") watch = true;
         else if (change.kind === "alert") sent.push(change.alert);
+        else if (change.kind === "clear") cleared.push(change.tag);
         else if (change.kind === "release") released.push(change);
       }
       const alerts = watch ? this.#watchTasks() : [];
-      await deliver(this.#db, this.#push, [...(notify ? alerts : []), ...sent], {
+      const clears = [...this.#settled(cleared)].map(clearSignal);
+      await deliver(this.#db, this.#push, [...(notify ? alerts : []), ...this.#undecided(sent), ...clears], {
         hold: (target, alert) => this.#hold(target, alert),
       });
       // Each device's released notifications go out beside the others', so one slow push
       // service holds up no other device.
       await Promise.all(
-        released.map((release) => deliver(this.#db, this.#push, release.alerts, { device: release.device })),
+        released.map((release) =>
+          deliver(this.#db, this.#push, this.#undecided(release.alerts), { device: release.device }),
+        ),
       );
     }
   }
@@ -177,6 +204,36 @@ export class PushWorker {
       if (alerts.length > 0) this.#changed({ kind: "release", device, alerts });
     }
     this.#schedule();
+  }
+
+  #raise(alert: Alert): void {
+    const { tag, message, chat } = alert;
+    try {
+      raiseDecisionAlert(
+        this.#db,
+        { tag, message, thread: chat?.threadId ?? null },
+        this.#push.now(),
+      );
+    } catch (error) {
+      console.error(`toodo-server: cannot record a decision notification: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Those of `tags` whose decision is over; none when that cannot be read. */
+  #settled(tags: readonly string[]): Set<string> {
+    if (tags.length === 0) return new Set();
+    try {
+      return new Set(settledAmong(this.#db, tags));
+    } catch (error) {
+      console.error(`toodo-server: cannot read which decisions are over: ${errorMessage(error)}`);
+      return new Set();
+    }
+  }
+
+  /** `alerts` without those about a decision that is over. */
+  #undecided(alerts: readonly Alert[]): Alert[] {
+    const settled = this.#settled(alerts.map((alert) => alert.tag));
+    return alerts.filter((alert) => !settled.has(alert.tag));
   }
 
   /** Whether people read the chat message `alert` tells of; a notification that cannot

@@ -7,14 +7,14 @@ import { ToodoWriteFailed, ToodoWriter } from "../src/toodo-client.ts";
 
 type Note = { kind: string; body: string; at: number };
 type Criterion = { id: number; text: string; kind: string; target: null; state: string; evidence: string | null };
-type Task = { id: number; status: string; resolution: string | null; refs: string[]; notes: Note[]; criteria: Criterion[] };
+type Task = { id: number; status: string; resolution: string | null; refs: string[]; notes: Note[]; criteria: Criterion[]; resumeRequestedAt?: number | null };
 type Call = { name: string; args: Record<string, unknown>; authorization: string | null };
 
 /**
  * A fake toodo MCP endpoint: stateless `tools/call` on `/mcp` with toodo's result shape (the task as JSON text, a refusal
  * as `isError` with `structuredContent.error`). `loseReply` applies the named tool's write and answers 500, as a reply
  * lost on the way back; `ignore` answers the write without applying it. `wrapped` answers `get_task` as toodo-server's
- * MCP does, the task wrapped with its links (`{task, dependsOn, dependents, related, guidelines, ...}`).
+ * MCP does, the task wrapped with its links (`{task, dependsOn, dependents, related, ...}`).
  */
 const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<string>; wrapped?: boolean } = {}) => {
   const calls: Call[] = [];
@@ -37,14 +37,14 @@ const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<str
         c.state = a.met === false ? "pending" : "met"; c.evidence = a.met === false ? null : String(a.evidence).trim(); return undefined;
       }
       // toodo-server's transitions (server/src/domain/status.ts): update_task sets only in_review, from in_progress; pause_task
-      // moves in_progress or in_review to planned; resume_task starts a paused (planned) task again.
+      // moves in_progress or in_review to planned, or drops a planned task's resume request; resume_task starts a paused (planned) task again.
       case "update_task":
         if (a.status !== undefined && (a.status !== "in_review" || task.status !== "in_progress")) return { code: "invalidStatusChange", message: `task ${task.id} is ${task.status}` };
         if (a.status !== undefined) task.status = "in_review";
         addRefs(); return undefined;
       case "pause_task":
-        if (task.status !== "in_progress" && task.status !== "in_review") return { code: "rejected", message: `task ${task.id} is ${task.status}` };
-        task.status = "planned"; task.notes.push({ kind: "progress", body: `Paused: ${String(a.reason)}`, at: task.notes.length }); return undefined;
+        if (task.status !== "in_progress" && task.status !== "in_review" && !task.resumeRequestedAt) return { code: "rejected", message: `task ${task.id} is ${task.status}` };
+        task.status = "planned"; task.resumeRequestedAt = null; return undefined;
       case "resume_task":
         if (task.status !== "planned") return { code: "rejected", message: `task ${task.id} is not paused` };
         task.status = "in_progress"; return undefined;
@@ -67,7 +67,7 @@ const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<str
         if (a.id !== task.id) return refuse(rpc.id, "taskNotFound", "no task");
         const shown = { ...task, workspaceId: 7, title: "t", notes: task.notes };
         return ok(rpc.id, opts.wrapped ? {
-          task: shown, workspace: "w", commits: [], dependsOn: [], ready: false, blockedBy: [], dependents: [], related: [], guidelines: [],
+          task: shown, workspace: "w", commits: [], dependsOn: [], ready: false, blockedBy: [], dependents: [], related: [],
         } : shown);
       }
       if (opts.ignore?.has(name)) return ok(rpc.id, task);
@@ -148,7 +148,7 @@ test("each write is sent once with toodo's arguments, read back, and skipped whe
 
 test("status writes follow toodo-server's transitions and are skipped once the task shows them", async () => {
   const pr7 = "pr:https://github.com/acme/app/pull/7", pr8 = "pr:https://github.com/acme/app/pull/8";
-  const task = { ...planned(), status: "in_progress", refs: ["lane:ap-12-1"] };
+  const task: Task = { ...planned(), status: "in_progress", refs: ["lane:ap-12-1"] };
   const { fake, writer } = serve(task, { wrapped: true });
 
   expect((await writer.review(12, [pr7, "lane:ap-12-1"])).task).toMatchObject({ status: "in_review", refs: ["lane:ap-12-1", pr7] });
@@ -170,6 +170,15 @@ test("status writes follow toodo-server's transitions and are skipped once the t
     ["pause_task", { id: 12, reason: "owner said wait" }],
     ["resume_task", { id: 12, note: "go" }],
   ]);
+
+  // A pause leaves a planned task's resume request alone; only withdrawResume drops it.
+  await writer.pause(12, "stop");
+  task.resumeRequestedAt = 5;
+  expect((await writer.pause(12, "again")).wrote).toBe(false);
+  expect((await writer.withdrawResume(12, "did not start")).wrote).toBe(true);
+  expect(task).toMatchObject({ status: "planned", resumeRequestedAt: null });
+  expect((await writer.withdrawResume(12, "did not start")).wrote).toBe(false);
+  await writer.resume(12);
 
   // A planned task cannot go to review: toodo's refusal is thrown.
   await writer.pause(12, "stop");

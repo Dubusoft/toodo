@@ -16,7 +16,7 @@ export function local(year: number, month: number, day: number, hour: number): n
   return Date.UTC(year, month - 1, day, hour) / 1000;
 }
 
-export function now(): number {
+function now(): number {
   return local(2026, 12, 31, 0);
 }
 
@@ -44,7 +44,6 @@ export function entry(id: number, outcome: ReviewOutcome): ReviewEntry {
       status: "in_progress",
       resolution: null,
       dependsOn: [],
-      issue: null,
       estimate: null,
       dueDate: null,
       labels: [],
@@ -67,6 +66,7 @@ export function entry(id: number, outcome: ReviewOutcome): ReviewEntry {
       wait: null,
       autopilot: false,
       autopilotAt: null,
+      resumeRequestedAt: null,
     },
     outcome,
     at: local(2026, 10, 13, 15),

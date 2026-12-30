@@ -1,6 +1,6 @@
-// Settings > Dori on the core (src/lib/machines.ts): `GET /api/machines` lists
-// the machines and the latest jobs, `GET /api/machines/<label>/config` reads a runner's
-// runner-config.json, `GET /api/machines/<label>/omo` a machine's omo category models, and `POST /api/machines` makes one change or starts a job. The core runs
+// Settings > Agent on the core (src/lib/machines.ts): `GET /api/machines` lists
+// the machines and the latest jobs, `GET /api/machines/<label>/omo` reads a machine's omo
+// category models, and `POST /api/machines` makes one change or starts a job. The core runs
 // no command for any of them: the host hands each request to the supervisor Worker, which runs
 // it and sends each job's state back while it runs; the core keeps the latest of those in memory
 // and streams them (`GET /api/machines/jobs`). A server without the supervisor answers 503. A
@@ -11,6 +11,7 @@ import { isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
 import {
   MACHINE_JOB_EVENT,
+  MACHINE_JOB_KEPT_UPDATES,
   MACHINE_NAME_LIMIT,
   MACHINE_OPS,
   MACHINE_TOOLS,
@@ -33,33 +34,25 @@ import { EventLog } from "./event-log.ts";
 /** Hands a request to the supervisor and resolves with its answer; rejects when it cannot. */
 export type MachineBridge = (request: MachineRequest) => Promise<MachineReply>;
 
-/** The largest request body, in bytes: a runner-config value is short. */
+/** The largest request body, in bytes: every value a request carries is short. */
 export const REQUEST_LIMIT = 16 * 1024;
-
-/** The job updates a new stream replays, so it catches up on the jobs that ran last. */
-const KEPT_UPDATES = 64;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isName = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 128;
 
-/** A request body in the shape the supervisor takes, or `null`. Which keys may change and
- * which machines exist is the supervisor's to check: it answers why it refused. */
+/** A request body in the shape the supervisor takes, or `null`. Which machines
+ * exist is the supervisor's to check: it answers why it refused. */
 export function parseMachineRequest(value: unknown): MachineRequest | null {
   if (!isObject(value) || !(MACHINE_OPS as readonly unknown[]).includes(value.op)) return null;
   const op = value.op as (typeof MACHINE_OPS)[number];
   switch (op) {
     case "list":
       return { op };
-    case "config":
     case "omo-models":
     case "revoke":
       return isName(value.machine) ? { op, machine: value.machine } : null;
-    case "config-set":
-      return isName(value.machine) && isName(value.key) && typeof value.value === "string"
-        ? { op, machine: value.machine, key: value.key, value: value.value }
-        : null;
     case "omo-model-set":
       return isName(value.machine) && typeof value.category === "string" && OMO_CATEGORY_PATTERN.test(value.category)
         && typeof value.model === "string" && value.model.length <= 256 && typeof value.reasoning === "string" && value.reasoning.length <= 32
@@ -70,10 +63,16 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
         ? { op, machine: value.machine, tool: value.tool as MachineTool }
         : null;
     case "login":
-      return isName(value.machine) && typeof value.provider === "string" && PROVIDER_ID_PATTERN.test(value.provider)
-        && (PROVIDER_AUTH_TYPES as readonly unknown[]).includes(value.authType)
-        ? { op, machine: value.machine, provider: value.provider, authType: value.authType as ProviderAuthType }
-        : null;
+    case "account-remove": {
+      if (!isName(value.machine) || typeof value.provider !== "string" || !PROVIDER_ID_PATTERN.test(value.provider)
+        || !(PROVIDER_AUTH_TYPES as readonly unknown[]).includes(value.authType)) return null;
+      const target = { machine: value.machine, provider: value.provider, authType: value.authType as ProviderAuthType };
+      if (value.add !== undefined) {
+        return op === "login" && value.add === true && value.account === undefined ? { op, ...target, add: true } : null;
+      }
+      if (isName(value.account)) return { op, ...target, account: value.account };
+      return op === "login" && value.account === undefined ? { op, ...target } : null;
+    }
     case "login-answer":
       return isName(value.job) && typeof value.value === "string" && value.value.trim() !== "" && value.value.length <= SIGN_IN_ANSWER_LIMIT
         ? { op, job: value.job, value: value.value }
@@ -154,11 +153,6 @@ export function list(bridge: MachineBridge | null): Promise<Response> {
   return relay(bridge, { op: "list" });
 }
 
-/** `GET /api/machines/<label>/config`: that runner's runner-config.json. */
-export function config(bridge: MachineBridge | null, machine: string): Promise<Response> {
-  return relay(bridge, { op: "config", machine });
-}
-
 /** `GET /api/machines/<label>/omo`: that machine's ~/.omo/omo.jsonc categories and the models omo there can run. */
 export function omoModels(bridge: MachineBridge | null, machine: string): Promise<Response> {
   return relay(bridge, { op: "omo-models", machine });
@@ -206,7 +200,7 @@ export async function change(
 
 /** The jobs' latest states as the supervisor sends them, and the streams that follow them. */
 export class MachineJobFeed {
-  readonly #log = new EventLog(undefined, KEPT_UPDATES);
+  readonly #log = new EventLog(undefined, MACHINE_JOB_KEPT_UPDATES);
 
   push(job: MachineJob): void {
     this.#log.send(MACHINE_JOB_EVENT, JSON.stringify(job));
@@ -215,7 +209,7 @@ export class MachineJobFeed {
   /** `GET /api/machines/jobs`: the kept updates, then each new one. */
   stream(): Response {
     const last = this.#log.last;
-    const oldest = Math.max(1, last - KEPT_UPDATES + 1);
+    const oldest = Math.max(1, last - MACHINE_JOB_KEPT_UPDATES + 1);
     const stream = this.#log.stream(last === 0 ? null : this.#log.id(oldest - 1));
     return new Response(stream.body(), {
       headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },

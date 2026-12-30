@@ -31,7 +31,7 @@ const INLINE_CODE = /(`{1,2})(?!`)[^`]*?(?<!`)\1(?!`)/g;
  * `text` with each literal backslash-n typed as two characters (a shell string such as `--text "a\nb"`) turned into a
  * real line break, so it reads as one in the chat. Fenced code blocks and inline code spans keep their text as written.
  */
-export const realNewlines = (text: string): string => {
+const realNewlines = (text: string): string => {
   if (!text.includes("\\n")) return text;
   const prose = (part: string) => part.replace(LITERAL_NEWLINE, "\n");
   const outsideCode = (line: string) => {

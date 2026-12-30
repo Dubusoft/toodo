@@ -1,28 +1,31 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, MACHINE_ROLES, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, MachineRole, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
-import { grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, nativeServerOffline, redeemGrant, takeLinkCode } from "./account-links.ts";
-import { account, deleteAccount, disconnect, linkedMachine, logout, renew, session, signedIn } from "./accounts.ts";
+import { githubSetupPath, grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, nativeServerOffline, redeemGrant, takeLinkCode } from "./account-links.ts";
+import { account, deleteAccount, disconnect, expireDeletedAccounts, linkedMachine, logout, renew, session, signedIn } from "./accounts.ts";
 import type { MachineRow } from "./accounts.ts";
 import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { downloads, downloadTarget } from "./downloads.ts";
-import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook, unbindInstallation }
+import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook, serverGitHub,
+  unbindInstallation }
   from "./github.ts";
 import type { GitHubWebhookConfig } from "./github.ts";
 import { installationAccount, redeliverFailed } from "./github-app.ts";
-import { issueInstallationToken } from "./github-tokens.ts";
 import type { GitHubAppConfig, Send } from "./github-app.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { begin, finish, providers, revokeApple } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
+import { endUplinks } from "./relay.ts";
+import type { RelayHosts } from "./relay.ts";
 import { status, Store } from "./store.ts";
-import type { D1 } from "./store.ts";
+import type { D1, HandleRow } from "./store.ts";
 
 type Env = OAuthConfig & GitHubWebhookConfig & GitHubAppConfig & {
   readonly DB: D1;
+  readonly HOSTS: RelayHosts;
   readonly REMOTE_SUFFIX: string;
   readonly ADMIN_TOKEN?: string;
 };
@@ -77,9 +80,10 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
 /**
  * `GET /api/v1/github/setup`, the GitHub App's Setup URL: GitHub sends the browser here after an installation with an
  * OAuth `code`. The installation is bound to the signed-in account only when that user can see it on GitHub, so one
- * account cannot claim another's installation. A browser without a session signs in first; `setup_action=request`
- * (an organization still has to approve) binds nothing, and neither does an installation another account bound. Every
- * outcome is a redirect to the account page.
+ * account cannot claim another's installation. A browser without a session signs in first and, when the request has
+ * a `code` to bind with, comes back here through the sign-in's `next`; `setup_action=request` (an organization still
+ * has to approve) binds nothing, and neither does an installation another account bound. Every outcome is a redirect
+ * to the account page or the sign-in.
  */
 async function githubSetup(store: Store, request: Request, env: Env, send: Send): Promise<Response> {
   const query = new URL(request.url).searchParams;
@@ -88,7 +92,8 @@ async function githubSetup(store: Store, request: Request, env: Env, send: Send)
     user = await session(store, request);
   } catch (error) { // no-excuse-ok: catch (a browser without a session signs in first)
     if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
-    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin`);
+    const next = githubSetupPath(query);
+    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin${next === null ? "" : `&next=${encodeURIComponent(next)}`}`);
   }
   const back = async (result: string) => seeOther(`${env.SERVICE_ORIGIN}/account/?github=${result}`, await renew(store, request));
   if (query.get("setup_action") === "request") return await back("requested");
@@ -166,9 +171,15 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
   readonly now?: () => number;
 } = {}) {
   return {
-    /** The Cron trigger: drops events past their retention, then asks GitHub to redeliver webhooks that failed. */
+    /**
+     * The Cron trigger: ends the uplinks of unlinked machines and suspended handles the relay could not end before,
+     * drops events and deleted accounts' handles and audit entries past their retention, then asks GitHub to redeliver
+     * webhooks that failed.
+     */
     async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+      await endUplinks(new Store(env.DB, now), env.HOSTS);
       await expireGitHubEvents(new Store(env.DB, now));
+      await expireDeletedAccounts(new Store(env.DB, now));
       await redeliverFailed(env, send, now() * 1000);
     },
     async fetch(request: Request, env: Env): Promise<Response> {
@@ -217,8 +228,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await pullEvents(store, request);
           case "POST /github/events/ack":
             return await ackEvents(store, request);
-          case "POST /github/installation-token":
-            return await issueInstallationToken(store, request, env, send, now());
+          case "GET /github/installations":
+            return await serverGitHub(store, request, env, send, now());
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);
@@ -238,13 +249,23 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           // relay.toodo.dev asks this for each host uplink: only a machine linked to an active handle may use the relay.
           // The relay checked the host's key proof first, so the host id it names is the machine's own.
           const { row, digest } = await machineHandle(store, bearer(request));
-          if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
           const hostId = text(await body(request), "hostId", 26);
           if (!HOST_ID_PATTERN.test(hostId)) throw new ApiError("bad_request", "Invalid hostId.");
-          await store.db.batch([
-            store.sql("UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ?", hostId, digest),
-            store.sql("UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ?", hostId, digest, hostId),
+          // The machine may have been unlinked, or its handle suspended, since its token was read. Then it is refused
+          // here and takes no host id from another machine; when that happens after this batch, it has the host id its
+          // uplink is ended by.
+          const allowed = `EXISTS (SELECT 1 FROM machine_links JOIN handles USING (handle)
+            WHERE token_hash = ? AND status = 'active')`;
+          const [linked] = await store.db.batch<Pick<HandleRow, "status">>([
+            store.sql("SELECT status FROM machine_links JOIN handles USING (handle) WHERE token_hash = ?", digest),
+            store.sql(`UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ? AND ${allowed}`,
+              hostId, digest, digest),
+            store.sql(`UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ? AND ${allowed}`,
+              hostId, digest, hostId, digest),
           ]);
+          const handle = linked?.results[0];
+          if (!handle) throw new ApiError("unauthorized", "A valid machine token is required.");
+          if (handle.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
           return json({ handle: row.handle });
         }
 
@@ -299,6 +320,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
                 if (route === "/remote/forget") await handles.unlink(locked, machine);
                 else await handles.disable(locked, machine);
               });
+              if (route === "/remote/forget") await endUplinks(store, env.HOSTS);
               return json(ok);
           }
         } else if (route.startsWith("/admin/")) {
@@ -314,6 +336,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               case "POST /suspend": {
                 const reason = text(await body(request), "reason", 512);
                 await store.lock(name, row => handles.suspend(row, reason));
+                await endUplinks(store, env.HOSTS);
                 return json(ok);
               }
               case "POST /unsuspend":
@@ -327,9 +350,12 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           const user = await session(store, request);
           switch (`${method} ${route}`) {
             case "GET /account": return json(await account(store, handles, user), 200, await renew(store, request));
-            case "DELETE /account":
+            case "DELETE /account": {
               await emptyBody(request);
-              return await deleteAccount(store, user, revoke);
+              const reply = await deleteAccount(store, user, revoke);
+              await endUplinks(store, env.HOSTS);
+              return reply;
+            }
             case "POST /account/link-code":
               await emptyBody(request);
               return json(await issueLinkCode(store, user.id));
@@ -361,6 +387,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               owned(row, user.id);
               await handles.unlink(row, await ownedMachine(store, row.handle, Number(machine)));
             });
+            await endUplinks(store, env.HOSTS);
             return json(ok);
           }
           const installation = /^\/account\/github\/installations\/(\d{1,15})$/.exec(route)?.[1];

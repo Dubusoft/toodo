@@ -48,11 +48,6 @@ function recognitionConstructor(): RecognitionConstructor | undefined {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
 }
 
-/** Whether this browser has speech recognition, so voice input and its settings apply. */
-export function voiceInputSupported(): boolean {
-  return recognitionConstructor() !== undefined;
-}
-
 /**
  * How long the person stays silent after a phrase before the countdown starts. Chrome finishes a
  * phrase after a short pause, so a pause inside a sentence ends well within this.
@@ -214,7 +209,10 @@ export function useVoiceInput(
   useEffect(
     () => () => {
       if (timer.current !== null) clearTimeout(timer.current);
-      current.current?.abort();
+      // Ended by leaving the chat, not by a silence, so its end must not start the countdown.
+      const recognition = current.current;
+      current.current = null;
+      recognition?.abort();
     },
     [],
   );

@@ -20,7 +20,9 @@ import org.json.JSONObject;
 /**
  * Posts the notification sealed in the "e" field of a Toodo data message. FCM shows nothing for a data-only message
  * by itself, and this service runs even when the app process was killed, so every push still shows a notification:
- * the opened one, or a generic one when the envelope cannot be opened (as iOS keeps its placeholder).
+ * the opened one, or a generic one when the envelope cannot be opened (as iOS keeps its placeholder). The exception is
+ * the clear signal, `{ "clear": true, "tag": ... }`, which takes the notification with that tag out of the tray and
+ * shows nothing.
  */
 public class ToodoMessagingService extends MessagingService {
 
@@ -34,8 +36,14 @@ public class ToodoMessagingService extends MessagingService {
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         String sealed = remoteMessage.getData().get("e");
         if (sealed != null) {
+            JSONObject message = opened(sealed);
+            if (message != null && message.optBoolean("clear")) {
+                // Returns before the plugin's listeners too: a clear is not a notification the web app received.
+                clear(string(message, "tag"));
+                return;
+            }
             String messageId = remoteMessage.getMessageId();
-            post(opened(sealed), messageId == null ? UUID.randomUUID().toString() : messageId);
+            post(message, messageId == null ? UUID.randomUUID().toString() : messageId);
         }
         // Keeps the plugin's pushNotificationReceived listeners firing while the web app is alive.
         super.onMessageReceived(remoteMessage);
@@ -52,6 +60,11 @@ public class ToodoMessagingService extends MessagingService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Cancelling needs no notification permission; a tag that is not in the tray is left alone. */
+    private void clear(String tag) {
+        if (tag != null) NotificationManagerCompat.from(this).cancel(tag, NOTIFICATION_ID);
     }
 
     private void post(JSONObject message, String messageId) {

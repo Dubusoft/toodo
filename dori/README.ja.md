@@ -45,7 +45,9 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - [bun](https://bun.sh) 1.3 以上と git
 - hc(herdr-core):リードとレーンが動くヘッドレスのターミナルランタイム(`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - スキルを読み込むコーディングエージェント([OmO](https://github.com/code-yeongyu/oh-my-openagent) 向けに作っていますが、起動コマンドは設定で変えられます)
-- PR のマージと issue のクローズを確認する `gh`(GitHub CLI)、公開バージョンを確認する `npm`
+- Toodo ホストでサインイン済みの [gh](https://cli.github.com)(`gh auth login`、`gh auth setup-git`): スーパーバイザーはこれでプルリクエストの作成、読み取り、マージと issue のクローズを行うため、そのアカウントとして表示されます
+- レーンを実行するすべてのマシンに GitHub 用の git と gh のサインイン(`gh auth login`、`gh auth setup-git`): レーンはそのマシンのサインインで `git` と `gh` をそのまま使い、push、fetch、プルリクエストの作成を行います。`dori doctor` が両方のサインインを確認します
+- リポジトリにインストールした toodo.dev GitHub App: webhook(PR と CI の更新)を届けるだけです。公開バージョンを確認する `npm`
 
 ホスト監視は macOS ですべて動きます。Linux では負荷とディスクだけを見て、メモリとスワップは不明として扱います。
 
@@ -57,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 2. **hc をインストール**し、上のワンライナーでインストールします。
 3. **インストールを確認**: `dori doctor` が項目ごとに OK、WARN、FAIL を表示し、失敗した項目には正確な直し方を出します。
 4. **オンにする**: `dori-lead` ペインでコーディングエージェントを開き、「Dori mode」と言います。Dori は自分の名前を尋ね、Toodo チャットであいさつし、オンボーディングを提案します。
-5. **仕事を頼む**: Toodo チャットに、たとえば「acme/app の README のタイポを直して PR を出して」と書きます。hc にレーンを開き、タスクのスレッドに進捗を投稿し、PR がマージされたらレーンを閉じます。
+5. **仕事を頼む**: Toodo チャットに、たとえば「acme/app の README のタイポを直して PR を出して」と書きます。hc にレーンを開き、アプリに進捗を表示し、PR がマージされたら結果をタスクに残してレーンを閉じます。
 
 モニターと自動起動を含む設定の全体は [`references/setup.md`](skills/dori-mode/references/setup.md) にあります。
 
@@ -118,7 +120,7 @@ Dori には `LANE_DONE_CLAIMED` が届き、レーンには 5 分後に閉じる
 dori object-done fix-login --reason "changelog の項目が抜けている"
 ```
 
-理由はそのままレーンに届き、レーンは直してからもう一度申告します。誰も異議を出さなければ、時間が来たところで `dori watch` がレーンを閉じます。閉じる前に `Done =` のシグナルをすべて実際に読み直し、worktree にリモートへ届いていないコミットや未コミットの変更があれば閉じません。その場合、申告は理由付きで not-done に戻ります。watcher を再起動しても、5 分の時計は最初からにはなりません。
+理由はそのままレーンに届き、レーンは直してからもう一度申告します。誰も異議を出さなければ、時間が来たところで `dori watch` がレーンを閉じます。閉じる前に `Done =` のシグナルをすべて実際に読み直し、worktree にリモートへ届いていないコミットや未コミットの変更があれば閉じません。その場合、申告は理由付きで not-done に戻ります。レーンに直接メッセージを送ったときも申告は取り消され、レーンが答えてもう一度申告するまで、マージもクローズも行いません。watcher を再起動しても、5 分の時計は最初からにはなりません。
 
 ### 何をもって完了とするか
 
@@ -146,7 +148,7 @@ watcher はレーンを閉じるときに、シェルを通さずこの確認を
 | `dori watch` | 自動クローズの watcher。常駐モニターとして動かします |
 | `dori freshness [--loop MIN]` | 静かになったレーンに声をかけ、それでも静かならリードに上げ、最後の報告をスレッドに投稿 |
 | `dori dead-panes [--loop MIN]` | 止まったエージェントの pane を報告 |
-| `dori guard [--loop MIN]` | 負荷、メモリ、ディスク、pane 数の警告、ランナーマシンごとにも (ランナーのサンプルから、`dori status` に表示) |
+| `dori guard [--loop MIN]` | 負荷、メモリ、ディスク、pane 数の警告、ランナーマシンごとにも (ランナーのサンプルから、警告は `dori status` に表示) |
 | `dori heavy <label> -- <cmd>` | スロットが空いて負荷が低いときだけビルド、テスト、エミュレータを実行 (マシンごとに1つ) |
 
 pane に送る文字列は必ず引数ひとつとして渡し、シェル文字列を通しません。送信結果は「届いた」か「未確認」として報告します。
@@ -172,7 +174,7 @@ CI は型チェックだけを回します。テストはローカルで回し�
 ```sh
 cd skills/dori-mode/scripts
 bun install
-bun test           # 偽の hc、git、gh で振る舞いを確かめるテスト
+bun test           # 偽の hc、git、GitHub API で振る舞いを確かめるテスト
 bunx tsgo --noEmit # 型チェック
 ```
 

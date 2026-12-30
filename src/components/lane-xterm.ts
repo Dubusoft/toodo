@@ -43,7 +43,7 @@ type TouchDrag = {
 };
 
 /** How many lines of output a lane's terminal keeps to scroll back through: as many as hc paints on attach. */
-export const LANE_SCROLLBACK = LANE_TERMINAL_SCROLLBACK_LINES;
+const LANE_SCROLLBACK = LANE_TERMINAL_SCROLLBACK_LINES;
 
 /** The colors the recent screen draws lanes in (`terminal-screen.ts`), so a live terminal changes none of them. */
 const theme: ITheme = {

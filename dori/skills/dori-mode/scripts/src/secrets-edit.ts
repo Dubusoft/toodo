@@ -13,7 +13,7 @@ import { SecretStore, SecretStoreError } from "./secret-store.ts";
 export const maskSecret = (value: string): string =>
   value.length < DORI_SECRET_MASK_MIN ? DORI_SECRET_MASK_SHORT : `${value.slice(0, 2)}…${value.slice(-2)}`;
 
-export type SecretEditDeps = {
+type SecretEditDeps = {
   readonly store?: Pick<SecretStore, "dir" | "list" | "read" | "add" | "update" | "delete">;
   /** The `secretCommands` rules that say which repos and lanes use each secret; none when config.json cannot be read. */
   readonly config?: () => Promise<Pick<DoriConfig, "secretCommands">>;

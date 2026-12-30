@@ -71,6 +71,11 @@ API, so a host whose sessions are idle costs no duration.
    proof and `4401` for a token that is not linked or a suspended handle.
 4. Otherwise it sends READY and the uplink is online. A newer uplink for the same host id replaces the older one,
    which is closed with `4409`, and the older uplink's sessions end.
+5. When the machine is unlinked, its account deleted, or its handle suspended, toodo.dev calls `unlink` on the host's
+   Durable Object with the SHA-256 digest of the machine's token, over a Durable Object binding. The relay keeps that
+   digest, never the token, with the uplink; it closes the uplink with `4401` when the digests match, and the uplink's sessions end with
+   `4404`. An uplink of another token stays. toodo.dev keeps an unlink the relay did not confirm and repeats it every
+   15 minutes.
 
 After READY every uplink message is a binary frame:
 
@@ -126,7 +131,7 @@ can make the relay hold.
 | --- | --- |
 | 1000 | normal close |
 | 4400 | protocol error |
-| 4401 | the host is not linked to an active toodo.dev account |
+| 4401 | the host is not linked to an active toodo.dev account, was unlinked from it, or the account was suspended |
 | 4403 | the host failed its key proof, or a client's host failed its identity check |
 | 4404 | the host is offline |
 | 4408 | timed out (idle, authentication, or a session the host did not answer) |

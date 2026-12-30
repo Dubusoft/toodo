@@ -8,28 +8,24 @@ import * as chat from "../commands/chat.ts";
 import * as completion from "../commands/completion.ts";
 import { getDisplayTimeZone, setDisplayTimeZone } from "../commands/display-time-zone.ts";
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
-import * as guidelines from "../commands/guidelines.ts";
-import * as issues from "../commands/issues.ts";
 import * as review from "../commands/review.ts";
+import { getReviewSummary } from "../commands/review-summaries.ts";
 import * as snapshots from "../commands/snapshots.ts";
-import * as sticky from "../commands/sticky.ts";
 import * as taskAttachments from "../commands/task-attachments.ts";
+import { getTaskContext } from "../commands/task-context.ts";
+import * as taskDocuments from "../commands/task-documents.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
 import { appUpdateCheck } from "../commands/updates.ts";
 import * as workspaces from "../commands/workspaces.ts";
-import { workspaceId } from "../domain/model.ts";
 import { ArgumentError, bool, i64, optional, required, string, struct, u32, vec, type Decoder } from "../mcp/args.ts";
 import {
   criterionInput,
   estimate,
-  guidelineEffect,
-  guidelineKind,
   reportFormat,
   reviewPeriodKind,
   taskStatus,
   taskType,
-  threadStatus,
 } from "../mcp/tools/requests.ts";
 import { formatScopes } from "../domain/scopes.ts";
 import { appLanguage, setAppLanguage } from "../storage/app-language.ts";
@@ -37,7 +33,9 @@ import { oauthListGrants, oauthRevokeGrant } from "../storage/oauth.ts";
 import { removeAttachmentFiles } from "./attachments.ts";
 import { failed } from "./auth.ts";
 import { json } from "../surface/auth.ts";
+import type { LaneBridge } from "./lane-terminal.ts";
 import type { Services } from "./services.ts";
+import * as taskLanes from "./task-lanes.ts";
 import { VERSION } from "../surface/version.ts";
 
 type Name = keyof Commands;
@@ -51,7 +49,7 @@ type Param = { readonly key: string; readonly kind: string; readonly detail: str
 type Entry = {
   readonly name: string;
   readonly params: readonly Param[];
-  readonly run: (s: Services, args: unknown[]) => unknown;
+  readonly run: (s: Services, args: unknown[], lanes: LaneBridge | null) => unknown;
 };
 
 function snakeCase(name: string): string {
@@ -75,12 +73,25 @@ function def<N extends Name>(
   params: Specs<Args<N>>,
   run: (s: Services, ...args: Args<N>) => Reply<N> | Promise<Reply<N>>,
 ): Entry {
+  return laneDef(name, params, (s, _lanes, ...args) => run(s, ...args));
+}
+
+/** `def` for a command that also asks the supervisor about lanes: `null` when the server runs none. */
+function laneDef<N extends Name>(
+  name: N,
+  params: Specs<Args<N>>,
+  run: (s: Services, lanes: LaneBridge | null, ...args: Args<N>) => Reply<N> | Promise<Reply<N>>,
+): Entry {
   return {
     name: snakeCase(name),
     params: (params as readonly string[]).map(param),
-    run: (s, args) => run(s, ...(args as Args<N>)),
+    run: (s, args, lanes) => run(s, lanes, ...(args as Args<N>)),
   };
 }
+
+/** Commands outside the shared API that older versions of Dori and the web app still call, on
+ * every lane launch and workspace screen: each answers an empty list, whatever its arguments. */
+const EMPTY_LIST_COMMANDS: ReadonlySet<string> = new Set(["list_guidelines", "list_effective_guidelines"]);
 
 /** The commands a read-only device may run: they only read. `mcp_server_info` is left out
  * because it shows the MCP token, which can change data. */
@@ -96,12 +107,15 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "search_tasks",
   "list_task_relations",
   "get_task",
+  "get_task_context",
   "list_task_attachments",
+  "list_task_documents",
+  "get_task_document",
   "review_period",
   "list_archive",
-  "list_guidelines",
-  "list_effective_guidelines",
+  ...EMPTY_LIST_COMMANDS,
   "review_report",
+  "get_review_summary",
   "get_review_time_zone",
   "list_review_snapshots",
   "get_review_snapshot",
@@ -112,7 +126,47 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_chat_channels",
   "list_chat_threads",
   "search_chat",
-  "list_sticky_notes",
+]);
+
+/** The commands that change tasks or what shows with them, which the other open apps then load again. */
+const TASK_COMMANDS: ReadonlySet<string> = new Set([
+  "create_task",
+  "update_task",
+  "move_task",
+  "start_task",
+  "request_resume",
+  "pause_task",
+  "wait_task",
+  "end_wait",
+  "complete_task",
+  "conclude_task",
+  "reopen_task",
+  "set_task_outcome",
+  "set_completion_note",
+  "check_criterion",
+  "close_note",
+  "delete_task",
+  "delete_done_tasks",
+  "restore_task",
+  "purge_task",
+  "add_dependency",
+  "remove_dependency",
+  "add_task_relation",
+  "remove_task_relation",
+  "attach_to_task",
+  "remove_task_attachment",
+  "delete_workspace",
+  "restore_workspace",
+  "purge_workspace",
+]);
+
+/** The commands that change workspaces, which the other open apps then load again. */
+const WORKSPACE_COMMANDS: ReadonlySet<string> = new Set([
+  "create_workspace",
+  "update_workspace",
+  "delete_workspace",
+  "restore_workspace",
+  "purge_workspace",
 ]);
 
 /** Whether `command` may change data. Commands that only read leave the notifications'
@@ -122,13 +176,6 @@ export function changesData(command: string): boolean {
   return !READ_COMMANDS.has(command) && command !== "mcp_server_info" && command !== "get_backup_status";
 }
 
-/** Announces a change of a guideline to connected clients, with its workspace, or `null`
- * for a global one. */
-function guidelineChanged(s: Services, guideline: B.Guideline): B.Guideline {
-  s.guidelinesChanged(guideline.workspaceId === null ? null : workspaceId(guideline.workspaceId));
-  return guideline;
-}
-
 /** Announces a change of the chat (a person's message, a channel, a thread, or what people
  * read) to connected clients and the agent. */
 function chatChanged<T>(s: Services, result: T): T {
@@ -136,14 +183,7 @@ function chatChanged<T>(s: Services, result: T): T {
   return result;
 }
 
-/** Announces a change of the sticky notes to connected clients and the lead's supervisor;
- * `change` names an answer. */
-function stickyNotesChanged<T>(s: Services, result: T, change?: B.StickyNoteEventChange): T {
-  s.stickyNotesChanged(change);
-  return result;
-}
-
-export function appInfo(): B.AppInfo {
+function appInfo(): B.AppInfo {
   return { name: "toodo", version: VERSION };
 }
 
@@ -182,26 +222,25 @@ const ENTRIES: readonly Entry[] = [
   def("restoreWorkspace", ["id:int"], (s, id) => workspaces.restoreWorkspace(s.storage, id)),
   def("purgeWorkspace", ["id:int"], (s, id) => workspaces.purgeWorkspace(s.storage, id)),
   def("listArchive", [], (s) => workspaces.listArchive(s.reader)),
-  def("listGuidelines", ["workspaceId:int"], (s, id) => guidelines.listGuidelines(s.reader, id)),
-  def("listEffectiveGuidelines", ["workspaceId:int?"], (s, id) => guidelines.listEffectiveGuidelines(s.reader, id)),
-  def("addGuideline", ["guideline:object:NewGuideline"], (s, g) =>
-    guidelineChanged(s, guidelines.addGuideline(s.storage, g))),
-  def("addGlobalGuideline", ["guideline:object:NewGlobalGuideline"], (s, g) =>
-    guidelineChanged(s, guidelines.addGlobalGuideline(s.storage, g))),
-  def("updateGuideline", ["guideline:object:GuidelineUpdate"], (s, g) =>
-    guidelineChanged(s, guidelines.updateGuideline(s.storage, g))),
-  def("deleteGuideline", ["id:int"], (s, id) => guidelineChanged(s, guidelines.deleteGuideline(s.storage, id))),
   def("listTasks", ["filter:object:TaskListFilter?"], (s, filter) => tasks.listTasks(s.reader, filter)),
-  def("searchTasks", ["query:string", "limit:int?"], (s, query, limit) => tasks.searchTasks(s.reader, query, limit)),
+  def("searchTasks", ["query:string", "limit:int?", "workspaceId:int?", "documents:bool?"], (s, query, limit, workspace, documents) =>
+    tasks.searchTasks(s.reader, query, limit, workspace, documents)),
   def("listTaskRelations", [], (s) => tasks.listTaskRelations(s.reader)),
   def("addTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.addTaskRelation(s.storage, task, related)),
   def("removeTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.removeTaskRelation(s.storage, task, related)),
   def("getTask", ["id:int"], (s, id) => tasks.getTask(s.reader, id)),
-  def("listTaskAttachments", ["taskId:int"], (s, task) => taskAttachments.listTaskAttachments(s.reader, task)),
-  def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) =>
-    taskAttachments.attachToTask(s.storage, "user", task, ids)),
+  def("getTaskContext", ["id:int", "limit:int?"], (s, id, limit) => getTaskContext(s.reader, id, limit)),
+  def("listTaskDocuments", ["taskId:int"], (s, task) => taskDocuments.listTaskDocuments(s.reader, task)),
+  def("getTaskDocument", ["id:int", "offset:int?", "limit:int?"], (s, id, offset, limit) =>
+    taskDocuments.getTaskDocument(s.reader, id, offset, limit)),
+  def("listTaskAttachments", ["taskId:int"], (s, task) =>
+    taskAttachments.listTaskAttachments(s.reader, s.attachmentDir, task)),
+  def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) => {
+    taskAttachments.attachToTask(s.storage, "user", task, ids);
+    return taskAttachments.listTaskAttachments(s.reader, s.attachmentDir, task);
+  }),
   def("removeTaskAttachment", ["taskId:int", "attachmentId:int"], (s, task, id) => {
     removeAttachmentFiles(s, [taskAttachments.removeTaskAttachment(s.storage, task, id)]);
     return null;
@@ -209,9 +248,11 @@ const ENTRIES: readonly Entry[] = [
   def("createTask", ["task:object:NewTask"], (s, task) => tasks.createTask(s.storage, task)),
   def("checkCriterion", ["taskId:int", "criterionId:int", "met:bool", "evidence:string?"], (s, task, criterion, met, evidence) =>
     tasks.checkCriterion(s.storage, task, criterion, met, evidence)),
+  def("closeNote", ["taskId:int", "noteId:int", "note:string?"], (s, task, noteId, note) =>
+    tasks.closeNote(s.storage, task, noteId, note)),
   def("updateTask", ["task:object:TaskEdit"], (s, edit) => tasks.updateTask(s.storage, edit)),
   def("moveTask", ["id:int", "workspaceId:int"], (s, id, workspace) => tasks.moveTask(s.storage, id, workspace)),
-  def("pauseTask", ["id:int"], (s, id) => tasks.pauseTask(s.storage, id)),
+  laneDef("pauseTask", ["id:int"], taskLanes.pauseTask),
   def("waitTask", ["id:int", "until:int", "reason:string?"], (s, id, until, reason) =>
     tasks.waitTask(s.storage, id, until, reason)),
   def("endWait", ["id:int"], (s, id) => tasks.endWait(s.storage, id)),
@@ -227,39 +268,35 @@ const ENTRIES: readonly Entry[] = [
     tasks.addDependency(s.storage, task, dependsOn, confirm)),
   def("removeDependency", ["taskId:int", "dependsOn:int"], (s, task, dependsOn) =>
     tasks.removeDependency(s.storage, task, dependsOn)),
-  def("startTask", ["id:int", "reason:string?", "refs:strings?"], (s, id, reason, refs) =>
-    tasks.startTask(s.storage, id, reason, refs)),
+  laneDef("startTask", ["id:int", "reason:string?", "refs:strings?"], taskLanes.startTask),
+  def("requestResume", ["id:int"], (s, id) => tasks.requestResume(s.storage, id)),
   def("completeTask", ["id:int", "note:string?", "refs:strings?"], (s, id, note, refs) =>
     completion.completeTask(s.storage, id, note, refs)),
   def("concludeTask", ["id:int", "note:string", "outcome:enum:not_adopted|shipped_with?", "shippedWith:int?"], (s, id, note, outcome, shippedWith) =>
     completion.concludeTask(s.storage, id, note, outcome, shippedWith)),
-  def("linkIssue", ["id:int", "reference:string"], (s, id, reference) => issues.linkIssue(s.storage, id, reference)),
 
   def("mcpServerInfo", [], (s) => s.mcp),
   def("reviewPeriod", ["from:string", "to:string"], (s, from, to) => review.reviewPeriod(s.reader, from, to)),
   def("reviewReport", ["request:object:ReviewReportRequest"], (s, request) => review.reviewReport(s.reader, request)),
+  def("getReviewSummary", ["request:object:ReviewSummaryRequest"], (s, request) => getReviewSummary(s.reader, request)),
   def("getReviewTimeZone", [], (s) => review.getReviewTimeZone(s.reader)),
   def("setReviewTimeZone", ["timeZone:string?"], (s, zone) => review.setReviewTimeZone(s.storage, zone)),
-  def("saveReviewSnapshot", ["request:object:SaveReviewSnapshotRequest"], (s, request) =>
-    snapshots.saveReviewSnapshot(s.storage, request)),
   def("listReviewSnapshots", [], (s) => snapshots.listReviewSnapshots(s.reader)),
   def("getReviewSnapshot", ["id:int"], (s, id) => snapshots.getReviewSnapshot(s.reader, id)),
   def("deleteReviewSnapshot", ["id:int"], (s, id) => snapshots.deleteReviewSnapshot(s.storage, id)),
 
   def("listChat", ["place:object:ChatPlace", "before:int?"], (s, place, before) => chat.listChat(s.reader, s.chat, place, before)),
   def("getChatMessage", ["id:int"], (s, id) => chat.getChatMessage(s.reader, id)),
-  def("sendChatMessage", ["place:object:ChatPlace", "body:string", "clientId:string", "attachments:ints"], (s, place, body, client, files) =>
-    chatChanged(s, chat.sendChatMessage(s.storage, place, body, client, files))),
-  def("chooseChatAction", ["messageId:int", "key:string", "clientId:string"], (s, message, key, client) => {
-    const choice = chat.chooseChatAction(s.storage, message, key, client);
-    const chosen = chat.chosenEvent(choice);
-    if (chosen !== null) s.actionChosen(chosen);
-    return choice;
-  }),
+  def("sendChatMessage", ["place:object:ChatPlace", "body:string", "clientId:string", "attachments:ints", "replyTo:int?"], (s, place, body, client, files, replyTo) =>
+    chatChanged(s, chat.sendChatMessage(s.storage, place, body, client, files, replyTo))),
+  def("chooseChatAction", ["messageId:int", "key:string", "clientId:string"], (s, message, key, client) =>
+    chatChanged(s, chat.chooseChatAction(s.storage, message, key, client))),
   def("saveChatFormDraft", ["messageId:int", "answers:objects:ChatFormAnswer"], (s, message, answers) =>
     chatChanged(s, chat.saveChatFormDraft(s.storage, message, answers))),
-  def("submitChatForm", ["messageId:int", "answers:objects:ChatFormAnswer", "clientId:string"], (s, message, answers, client) =>
-    chatChanged(s, chat.submitChatForm(s.storage, message, answers, client))),
+  def("submitChatForm", ["messageId:int", "answers:objects:ChatFormAnswer", "clientId:string", "note:string?"], (s, message, answers, client, note) =>
+    chatChanged(s, chat.submitChatForm(s.storage, message, answers, client, note))),
+  def("dismissChatForm", ["messageId:int", "clientId:string"], (s, message, client) =>
+    chatChanged(s, chat.dismissChatForm(s.storage, message, client))),
   def("deleteChatMessage", ["id:int"], (s, id) => {
     removeAttachmentFiles(s, chat.deleteChatMessage(s.storage, id));
     return chatChanged(s, null);
@@ -279,19 +316,6 @@ const ENTRIES: readonly Entry[] = [
   def("listChatThreads", ["filter:object:ChatThreadFilter"], (s, filter) => chat.listChatThreads(s.reader, filter)),
   def("createChatThread", ["thread:object:NewChatThread"], (s, thread) =>
     chatChanged(s, chat.createChatThread(s.storage, thread))),
-  def("updateChatThread", ["id:int", "edit:object:ChatThreadEdit"], (s, id, edit) =>
-    chatChanged(s, chat.updateChatThread(s.storage, id, edit))),
-
-  def("listStickyNotes", ["filter:object:StickyNoteFilter"], (s, filter) => sticky.listStickyNotes(s.reader, filter)),
-  def("createStickyNote", ["note:object:NewStickyNote"], (s, note) =>
-    stickyNotesChanged(s, sticky.createStickyNote(s.storage, note))),
-  def("updateStickyNote", ["id:int", "edit:object:StickyNoteEdit"], (s, id, edit) =>
-    stickyNotesChanged(s, sticky.updateStickyNote(s.storage, id, edit))),
-  def("holdStickyNote", ["id:int", "held:bool"], (s, id, held) =>
-    stickyNotesChanged(s, sticky.holdStickyNote(s.storage, id, held))),
-  def("removeStickyNote", ["id:int"], (s, id) => stickyNotesChanged(s, sticky.removeStickyNote(s.storage, id))),
-  def("answerStickyNote", ["id:int", "answer:string"], (s, id, answer) =>
-    stickyNotesChanged(s, sticky.answerStickyNote(s.storage, id, answer), "answer")),
 
   def("getBackupSettings", [], (s) => backup.getBackupSettings(s.backups)),
   def("getBackupStatus", [], (s) => backup.getBackupStatus(s.backups)),
@@ -317,6 +341,15 @@ const chatPlace: Decoder<B.ChatPlace> = (value) => {
   throw new ArgumentError("expected a map with exactly one of `channel` or `thread`");
 };
 
+/** Which summary to read, or to ask for (`review-summary-request.ts`). */
+export const reviewSummaryRequest: Decoder<B.ReviewSummaryRequest> = struct("ReviewSummaryRequest", {
+  period: required(reviewPeriodKind),
+  date: optional(string),
+  from: optional(string),
+  to: optional(string),
+  workspaceId: optional(i64),
+}, false);
+
 /** How each `object:<Type>` parameter is read, field by field, as the Rust command's
  * `Deserialize` read it: a field of the wrong type, an unknown variant, or a missing
  * required field is refused as invalid arguments naming the field, and a missing `Option` is
@@ -335,21 +368,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     repository: optional(string),
     machine: optional(string),
     archivedAt: optional(i64),
-  }, false),
-  NewGuideline: struct("NewGuideline", {
-    workspaceId: required(i64),
-    kind: required(guidelineKind),
-    body: required(string),
-  }, false),
-  NewGlobalGuideline: struct("NewGlobalGuideline", {
-    kind: required(guidelineKind),
-    body: required(string),
-  }, false),
-  GuidelineUpdate: struct("GuidelineUpdate", {
-    id: required(i64),
-    kind: required(guidelineKind),
-    body: required(string),
-    effect: optional(guidelineEffect),
   }, false),
   TaskListFilter: struct("TaskListFilter", {
     workspaceId: optional(i64),
@@ -392,14 +410,7 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     workspaceId: optional(i64),
     label: optional(string),
   }, false),
-  SaveReviewSnapshotRequest: struct("SaveReviewSnapshotRequest", {
-    period: required(reviewPeriodKind),
-    from: required(string),
-    to: optional(string),
-    workspaceId: optional(i64),
-    label: optional(string),
-    title: optional(string),
-  }, false),
+  ReviewSummaryRequest: reviewSummaryRequest,
   ChatPlace: chatPlace,
   ChatFormAnswer: struct("ChatFormAnswer", {
     item: required(string),
@@ -414,24 +425,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
   NewChatThread: struct("NewChatThread", {
     title: required(string),
     taskId: required(i64),
-  }, false),
-  ChatThreadEdit: struct("ChatThreadEdit", {
-    title: optional(string),
-    status: optional(threadStatus),
-    taskId: optional(i64),
-    unlinkTask: optional(bool),
-  }, false),
-  StickyNoteFilter: struct("StickyNoteFilter", { open: required(bool), before: optional(i64) }, false),
-  NewStickyNote: struct("NewStickyNote", {
-    workspaceId: optional(i64),
-    body: required(string),
-    clientId: required(string),
-    autopilot: optional(bool),
-  }, false),
-  StickyNoteEdit: struct("StickyNoteEdit", {
-    workspaceId: optional(i64),
-    body: required(string),
-    autopilot: optional(bool),
   }, false),
   BackupSettings: struct("BackupSettings", {
     enabled: required(bool),
@@ -542,7 +535,8 @@ export function badArguments(message: string): Response {
 }
 
 /** Runs `command` with the JSON `args`, answering with its result or its error. */
-export async function dispatch(s: Services, command: string, args: unknown): Promise<Response> {
+async function dispatch(s: Services, lanes: LaneBridge | null, command: string, args: unknown): Promise<Response> {
+  if (EMPTY_LIST_COMMANDS.has(command)) return json(200, []);
   const entry = COMMANDS.get(command);
   if (entry === undefined) {
     return json(
@@ -561,7 +555,7 @@ export async function dispatch(s: Services, command: string, args: unknown): Pro
     throw error;
   }
   try {
-    return json(200, (await entry.run(s, parsed)) ?? null);
+    return json(200, (await entry.run(s, parsed, lanes)) ?? null);
   } catch (error) {
     let reported: CommandError;
     try {
@@ -573,10 +567,13 @@ export async function dispatch(s: Services, command: string, args: unknown): Pro
   }
 }
 
-/** `POST /api/rpc/<command>` with the request body `body`. A command that may change data
- * then announces the status changes it made, and moves the notifications' baseline: changes
- * the user makes in the app are not news to them. */
-export async function handle(s: Services, command: string, body: string): Promise<Response> {
+/** `POST /api/rpc/<command>` with the request body `body`, from the app `client` (its `CLIENT_HEADER`). A command that
+ * changed workspaces or tasks then tells the open apps so. One that may change data but changes no tasks announces the
+ * status changes it made, and moves the notifications' baseline: changes the user makes in the app are not news to
+ * them. */
+export async function handle(
+  s: Services, command: string, body: string, client: string | null, lanes: LaneBridge | null = null,
+): Promise<Response> {
   let args: unknown = {};
   if (body !== "") {
     try {
@@ -585,8 +582,11 @@ export async function handle(s: Services, command: string, body: string): Promis
       return badArguments(error instanceof Error ? error.message : String(error));
     }
   }
-  const reply = await dispatch(s, command, args);
-  if (changesData(command)) {
+  const reply = await dispatch(s, lanes, command, args);
+  if (reply.ok && WORKSPACE_COMMANDS.has(command)) s.workspacesChangedInApp(client);
+  if (reply.ok && TASK_COMMANDS.has(command)) {
+    s.tasksChangedInApp(client);
+  } else if (changesData(command)) {
     s.announceStatusChanges();
     s.pushWorker?.tasksSeen();
   }

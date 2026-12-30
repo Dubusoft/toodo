@@ -12,7 +12,7 @@ import { passthroughView, type SweepView } from "./sweep-view.ts";
 
 /**
  * One state for "wait": a paused lane is skipped by the freshness sweep and its agent's goal is paused,
- * so neither a nudge nor goal continuation wakes it until it is resumed (issue #11). The lane is marked
+ * so goal continuation does not wake it until it is resumed (issue #11). The lane is marked
  * paused only once the pane shows the goal paused: a silenced lane whose goal still runs is the bug itself.
  */
 export type PauseResult = { readonly lane: Lane; readonly lines: readonly string[]; readonly code: 0 | 2 | 3 };
@@ -42,6 +42,20 @@ const stopTurn = async (ops: LaneOps, lane: Lane): Promise<boolean> => {
   catch (e) { if (e instanceof LaneOpsError) return false; throw e; }
 };
 const isWorking = async (ops: LaneOps, lane: Lane): Promise<boolean> => (await ops.status(lane)).status === "working";
+/** Whether a turn may still run: a status that cannot be read rules nothing out, so a pause stops it all the same. */
+const mayBeWorking = async (ops: LaneOps, lane: Lane): Promise<boolean> => {
+  const { status, error } = await ops.status(lane);
+  return status === "working" || error !== undefined;
+};
+
+/** Who asked for a pause or a resume: a web-manual lane takes either only from its owner. */
+type AskedBy = "lead" | "owner";
+/** `deps` whose pause and resume steps on `lane` say its owner asks; only a web-manual lane's runner needs to know. */
+const askedBy = (deps: FlowDeps & Ops, lane: Lane, by: AskedBy): FlowDeps & Ops => {
+  const { ops } = deps;
+  if (by !== "owner" || !lane.webManual) return deps;
+  return { ...deps, ops: { ...ops, pause: (ref, step) => ops.pause(ref, step, true), resume: (ref) => ops.resume(ref, true) } };
+};
 
 /** Tells the lane's runner the lane's status (for `dori lane status` inside the lane); never throws. */
 const notifyStatus = (ops: LaneOps, lane: Lane): Promise<void> => ops.notify(lane, { status: statusOf(lane) });
@@ -49,7 +63,12 @@ const notifyStatus = (ops: LaneOps, lane: Lane): Promise<void> => ops.notify(lan
 /** The status a paused lane had before its pause. */
 const beforePause = (lane: Lane): LaneStatus => (lane.pausedFrom && PAUSABLE.has(lane.pausedFrom) ? lane.pausedFrom : "working");
 
-export const pauseLane = async (deps: FlowDeps & Ops, lane: Lane, note: string): Promise<PauseResult> => {
+/**
+ * Pauses `lane` and its task. When the `owner` asks, by pausing the task in the app, only the lane is paused here: the
+ * core pauses the task once all of its lanes are still (task-lanes.ts).
+ */
+export const pauseLane = async (given: FlowDeps & Ops, lane: Lane, note: string, by: AskedBy = "lead"): Promise<PauseResult> => {
+  const deps = askedBy(given, lane, by);
   const status = statusOf(lane);
   if (status === "paused") {
     const fields: Pick<ResumingLane, "resuming" | "resumingAt"> = { resuming: undefined, resumingAt: undefined };
@@ -59,7 +78,7 @@ export const pauseLane = async (deps: FlowDeps & Ops, lane: Lane, note: string):
       interrupted = (current as ResumingLane).resuming !== undefined;
       return withStatus({ ...current, ...fields }, "paused", note, new Date(deps.clock.now()).toISOString());
     }) ?? lane;
-    if (lane.pane && !interrupted && (await isWorking(deps.ops, lane))) {
+    if (lane.pane && !interrupted && (await mayBeWorking(deps.ops, lane))) {
       // Paused but woken since: a repeat pause stops the turn again.
       return (await stopTurn(deps.ops, lane))
         ? { lane, lines: [`PAUSED ${lane.key} already; its running turn was interrupted again`], code: 0 }
@@ -77,7 +96,9 @@ export const pauseLane = async (deps: FlowDeps & Ops, lane: Lane, note: string):
   if (!lane.pane) return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} has no pane, so its goal cannot be paused`], code: 3 };
   // The goal first: stopping the running turn must not hand off to a goal continuation.
   const goal = await goalPause(deps.ops, lane);
-  if (goal !== "confirmed") return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} /goal pause ${goal}; lane left ${status}`], code: 3 };
+  // An agent that is gone runs nothing: the pause keeps recovery off the lane, and a resume relaunches it.
+  const gone = goal !== "confirmed" && !lane.launchReservation && (await laneAgentGone(deps, lane));
+  if (goal !== "confirmed" && !gone) return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} /goal pause ${goal}; lane left ${status}`], code: 3 };
   const at = new Date(deps.clock.now()).toISOString();
   let paused: Lane = lane;
   let closed: Lane | undefined;
@@ -87,14 +108,14 @@ export const pauseLane = async (deps: FlowDeps & Ops, lane: Lane, note: string):
     return (paused = withStatus(current ?? lane, "paused", note, at, { pausedFrom: status, pausedSeenWorking: undefined, lastFreshnessNote: undefined }));
   });
   if (closed) return { lane: closed, lines: [`NOT_PAUSED ${lane.key} is closed, not working`], code: 2 };
-  const running = await isWorking(deps.ops, lane);
+  const running = !gone && (await mayBeWorking(deps.ops, lane));
   if (running && !(await stopTurn(deps.ops, lane))) {
     // The goal is paused, so the lane stays paused and the freshness sweep keeps interrupting it.
     return { lane: paused, lines: [`PAUSE_UNVERIFIED ${lane.key} goal paused, but its running turn did not stop after Escape; lane left paused`], code: 3 };
   }
   await notifyStatus(deps.ops, paused);
-  await recordLaneTransition(deps, paused, { kind: "paused", note });
-  return { lane: paused, lines: [`PAUSED ${lane.key} goal paused${running ? ", running turn interrupted" : ""}`], code: 0 };
+  if (by === "lead") await recordLaneTransition(deps, paused, { kind: "paused", note });
+  return { lane: paused, lines: [`PAUSED ${lane.key} ${gone ? "its agent was gone" : `goal paused${running ? ", running turn interrupted" : ""}`}`], code: 0 };
 };
 
 /**
@@ -103,7 +124,10 @@ export const pauseLane = async (deps: FlowDeps & Ops, lane: Lane, note: string):
  * commit under the lock only if the claim still stands. A pause (or a change of `owns`) in the meantime wins: the
  * lane stays paused and its goal is paused again. A newer resume's claim makes this one step aside.
  */
-export const resumeLane = async (deps: FlowDeps & Ops, lane: Lane, note: string, owns?: (current: Lane) => boolean): Promise<PauseResult> => {
+export const resumeLane = async (
+  given: FlowDeps & Ops, lane: Lane, note: string, owns?: (current: Lane) => boolean, by: AskedBy = "lead",
+): Promise<PauseResult> => {
+  const deps = askedBy(given, lane, by);
   const token = randomUUID();
   let result: PauseResult = { lane, lines: [`NOT_RESUMED ${lane.key} ownership changed`], code: 2 };
   const claimed: ResumingLane | null = await deps.registry.update(lane.key, (current) => {
@@ -136,7 +160,8 @@ export const resumeLane = async (deps: FlowDeps & Ops, lane: Lane, note: string,
   }
   // An active goal is not a running lane: a held session stays idle after it. A runner that does not read the turn
   // back (older than `execution`) is read here once.
-  if ((execution ?? ((await isWorking(deps.ops, claimed)) ? "running" : "held")) !== "running") {
+  const turn = execution ?? ((await isWorking(deps.ops, claimed)) ? "running" : "held");
+  if (turn === "held") {
     await unclaim();
     const again = await goalPause(deps.ops, claimed);
     return { lane: (await deps.registry.read(lane.key)) ?? claimed, lines: [`RESUME_UNVERIFIED ${lane.key} goal resumed, but no turn ran after it (session held); /goal pause ${again}; lane left paused`], code: 3 };
@@ -154,9 +179,9 @@ export const resumeLane = async (deps: FlowDeps & Ops, lane: Lane, note: string,
       return other === token ? { ...current, resuming: undefined, resumingAt: undefined } as ResumingLane : undefined;
     }
     const now = deps.clock.now();
-    // Quiet time starts again at the resume: a long pause must not turn into an instant nudge.
+    // Quiet time starts again at the resume: a long pause must not turn into an instant IDLE-ESCALATE.
     const resumed = withStatus({ ...current, resuming: undefined, resumingAt: undefined } as ResumingLane, beforePause(current), note, new Date(now).toISOString(), { lastReplyAt: now, pausedFrom: undefined, pausedSeenWorking: undefined, lastFreshnessNote: undefined });
-    result = { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed, turn running`], code: 0 };
+    result = { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed, ${turn === "running" ? "turn running" : "waiting for its owner"}`], code: 0 };
     return resumed;
   });
   if (result.code === 0) {
@@ -248,7 +273,7 @@ export const resumeBlocked = async (
   return { lines: [...lines, ...others], code: failed ? 3 : acted === 0 ? 2 : 0 };
 };
 
-export type PausedCheck = { readonly lane: Lane; readonly outcome: "working-while-paused"; readonly stopped: boolean } | null;
+type PausedCheck = { readonly lane: Lane; readonly outcome: "working-while-paused"; readonly stopped: boolean } | null;
 
 /**
  * Resume is explicit only: `dori resume`, on the owner's word. Activity never ends a pause, because a paused

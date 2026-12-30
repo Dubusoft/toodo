@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
-import { Copy, Link, Trash2 } from "lucide-react";
+import { Copy, Reply, Trash2 } from "lucide-react";
 import { MoreMenu, type Action } from "@/components/more-menu";
 import type { ChatMessage } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
-import { chatAddress } from "@/web/push";
 
 /** How long a finger rests on a message before its menu opens. */
 const LONG_PRESS_MS = 500;
@@ -87,8 +86,8 @@ function copyLogged(text: string) {
 
 /**
  * The menu of a message: a "More" button, shown while the pointer is on the message or the focus in it, with Copy
- * (when the message has `text`), Copy link, which copies the address that opens the chat at the message, and, given
- * `onDelete` for the person's own message, Delete, which asks through it first. A touch screen
+ * (when the message has `text`), given `onReply` where a message can be sent, Reply, and, given `onDelete` for the
+ * person's own message, Delete, which asks through it first; nothing for a message with none of them. A touch screen
  * opens it by a long-press instead, so there the button stays transparent and lets taps through, while it keeps its box
  * for the menu to hang off and stays in the accessibility tree for a screen reader to activate.
  */
@@ -96,21 +95,24 @@ export function MessageMenu({
   message,
   text,
   menu,
+  onReply,
   onDelete,
 }: {
   message: ChatMessage;
   /** The text Copy copies, or null for a message without any. */
   text: string | null;
   menu: { open: boolean; setOpen: (open: boolean) => void };
+  onReply?: (message: ChatMessage) => void;
   onDelete?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
-  const link = () => chatAddress({ channel: message.channelId, thread: message.threadId, message: message.id });
   const actions: Action[] = [
     ...(text === null
       ? []
       : [{ key: "copy", label: m.chat.copyMessage, ariaLabel: m.chat.copyMessage, icon: <Copy />, onSelect: () => copyLogged(text) }]),
-    { key: "link", label: m.chat.copyMessageLink, ariaLabel: m.chat.copyMessageLink, icon: <Link />, onSelect: () => copyLogged(link()) },
+    ...(onReply === undefined
+      ? []
+      : [{ key: "reply", label: m.chat.replyToMessage, ariaLabel: m.chat.replyToMessage, icon: <Reply />, onSelect: () => onReply(message) }]),
     ...(onDelete === undefined
       ? []
       : [
@@ -125,6 +127,7 @@ export function MessageMenu({
           },
         ]),
   ];
+  if (actions.length === 0) return null;
   // It keeps the compact size on a phone too: touch opens the menu with a long-press and taps pass through this
   // button, so a 44px button would only make every message's metadata line taller.
   return (

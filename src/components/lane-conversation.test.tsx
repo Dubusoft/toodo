@@ -7,22 +7,30 @@ import { DECISION_TEXT_MAX } from "@/components/chat/decision-panel";
 import { LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatFormAnswer, ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
+  LANE_CONTINUE_POLL_MS,
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
   LANE_SEND_TEXT_MAX,
   type LaneAnswerReply,
+  type LaneContinuation,
   type LaneConversationEntry,
   type LaneConversationReply,
   type LaneDirEntry,
+  type LaneCommand,
+  type LaneCommandsReply,
   type LaneDirReply,
   type LaneSendReply,
   type LaneSessionStatus,
 } from "@/lib/lane-conversation";
+import { listenForLaneScreen, settleLaneScreenRequest } from "@/lib/lane-screen";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
+import { formatMessageTime } from "@/lib/timeline";
 import { en } from "@/locales/en";
 
 const t = en.details.lane.conversation;
 const PATH = "/api/supervisor/lanes/ap-7-1/conversation";
+/** The read of the newest window, or of a closed lane's whole tail, with no version to follow. */
+const ALL = `${PATH}?outputs=ask&sessions=all`;
 const MESSAGES = "/api/supervisor/lanes/ap-7-1/messages";
 const ANSWER = "/api/supervisor/lanes/ap-7-1/answer";
 const DIR = "/api/supervisor/lanes/ap-7-1/dir?path=";
@@ -104,6 +112,17 @@ const thinkingWindow = (version: number, thinking: number, ...entries: LaneConve
   conversation: { version, thinking, entries, more: false, state: "running" },
 });
 
+/** A window as `thinkingWindow` reads it, while its agent has thought `thinkingText` so far. */
+const thinkingAbout = (
+  version: number,
+  thinking: number,
+  thinkingText: string,
+  ...entries: LaneConversationEntry[]
+): LaneConversationReply => ({
+  ok: true,
+  conversation: { version, thinking, thinkingText, entries, more: false, state: "running" },
+});
+
 /**
  * Answers the reads of lane ap-7-1's conversation with `answers` in turn (a reply, one once its promise settles, or a
  * response of the server's own); once they ran out, a read is held as the runner holds it until nothing changes, until
@@ -147,7 +166,7 @@ function servePaged(
     "fetch",
     vi.fn(async (path: string) => {
       reads.push(path);
-      const before = /\?before=(\d+)$/.exec(path)?.[1];
+      const before = /\?before=(\d+)&/.exec(path)?.[1];
       const reply = before === undefined ? windows[Math.min(++read, windows.length) - 1] : await page(Number(before));
       return Response.json(reply, { status: reply.ok ? 200 : 503 });
     }),
@@ -182,10 +201,13 @@ function watchIntersections(): { see: () => void } {
  * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each once it settles and with the status the core
  * gives it, and leaves every other request to the fetch stubbed before; returns the bodies sent.
  */
-function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): unknown[] {
-  const sends: unknown[] = [];
+function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): { text: string; clientId: string }[] {
+  const sends: { text: string; clientId: string }[] = [];
   const other = globalThis.fetch;
-  const refused = { asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400 } as const;
+  const refused = {
+    asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400,
+    "no-session": 409, manual: 409, "no-slot": 409, "runner-away": 503, "runner-outdated": 503, "start-failed": 503,
+  } as const;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
@@ -200,6 +222,9 @@ function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): un
   );
   return sends;
 }
+
+/** The body that sends `text` to a lane, under whatever client id it got. */
+const sentAs = (text: string) => ({ text, clientId: expect.any(String) as string });
 
 /**
  * Answers the owner's answers to the prompt lane ap-7-1 shows with `replies` in turn, each once it settles and with a
@@ -255,6 +280,7 @@ type Listed = {
   opening?: boolean;
   asking?: boolean;
   question?: SupervisorLaneQuestion;
+  questionInForm?: boolean;
   takeover?: boolean;
 };
 
@@ -267,10 +293,10 @@ type Listed = {
 function renderConversation({
   onShowTerminal = () => {},
   thread,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   ...listed
-}: Listed & { onShowTerminal?: () => void; thread?: ChatThread } = {}) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  function Tab({ working = true, opening, asking = false, question, takeover = false }: Listed) {
+}: Listed & { onShowTerminal?: () => void; thread?: ChatThread; queryClient?: QueryClient } = {}) {
+  function Tab({ working = true, opening, asking = false, question, questionInForm, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
     return (
       <LaneConversation
@@ -280,6 +306,7 @@ function renderConversation({
         opening={opening}
         asking={asking}
         question={question}
+        questionInForm={questionInForm}
         takeover={takeover}
         draft={draft}
         onDraftChange={setDraft}
@@ -296,15 +323,34 @@ function renderConversation({
   return { queryClient, unmount: rendered.unmount, relist: (status: Listed) => rendered.rerender(tab(status)) };
 }
 
-/** Shows lane ap-7-1's conversation as a closed lane's view does, read only, with the task's `thread`, if any. */
-function renderClosedConversation(thread?: ChatThread) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** Shows lane ap-7-1's conversation as a closed lane's view does, with the task's `thread`, if any. */
+function renderClosedConversation(
+  thread?: ChatThread,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <LaneConversation laneKey="ap-7-1" closed thread={thread} />
     </QueryClientProvider>,
   );
 }
+
+/** The composer's input under the closed lane's conversation, which has no `@` menu. */
+const closedInput = () => screen.getByRole("textbox", { name: t.message("ap-7-1") });
+
+/** Types `text` into the closed lane's composer and sends it. */
+function sendFromClosed(text: string) {
+  const input = closedInput();
+  input.textContent = text;
+  fireEvent.input(input);
+  fireEvent.click(screen.getByRole("button", { name: t.send }));
+}
+
+/** `reply` with the lane that continues the lane it read. */
+const continuedBy = (reply: LaneConversationReply, continuedIn: LaneContinuation): LaneConversationReply => ({
+  ...reply,
+  links: { continuedIn },
+});
 
 /** The composer's input under lane ap-7-1's conversation, a combobox for its `@` menu. */
 const composerInput = () => screen.getByRole("combobox", { name: t.message("ap-7-1") });
@@ -378,9 +424,9 @@ const interview = report(2, "[Interview] Toodo #7", 40, {
 
 /**
  * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there, a choice on one
- * as the owner's message that holds the option's label and answers the card, and a form's answers as the owner's
- * message that submits them, which the form then holds as its submission. The page's report of the chat it shows is
- * taken, and every other request is left to the fetch stubbed before.
+ * as the owner's message that holds the option's label and answers the card, and a form's answers and note as the
+ * owner's message that submits them, which the form then holds as its submission. The page's report of the chat it
+ * shows is taken, and every other request is left to the fetch stubbed before.
  * Returns the commands the conversation sent, by name with their arguments.
  */
 function serveThread(messages: ChatMessage[]): { name: string; args: Record<string, unknown> }[] {
@@ -428,13 +474,14 @@ function serveThread(messages: ChatMessage[]): { name: string; args: Record<stri
       }
       if (name === "submit_chat_form") {
         const answers = args.answers as ChatFormAnswer[];
+        const note = args.note as string | null;
         const asked = stored.find((message) => message.id === args.messageId)!;
         const answer = chatMessage(100 + stored.length, "user", "Answers submitted", {
           threadId: THREAD,
           at: BASE + 45,
-          formOf: { messageId: asked.id, answers },
+          formOf: { messageId: asked.id, answers, note },
         });
-        const submitted = { at: answer.at, answerId: answer.id, answers };
+        const submitted = { at: answer.at, answerId: answer.id, answers, note };
         stored = [
           ...stored.map((message) =>
             message === asked ? { ...message, form: { ...message.form!, draft: answers, submitted } } : message,
@@ -470,7 +517,7 @@ describe("LaneConversation", () => {
     // Markdown, so the agent's strong text is bold rather than starred.
     expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
     expect(within(conversation).queryByText(/\*\*/)).toBeNull();
-    expect(reads).toEqual([`${PATH}?after=0`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
 
     const header = within(conversation).getByText("grep").closest("summary")!;
     const call = header.closest("details")!;
@@ -487,6 +534,61 @@ describe("LaneConversation", () => {
     expect(pending.closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
   });
 
+  it("reads what a finished call put out only once it is unfolded, of that call alone, and keeps it", async () => {
+    const running: LaneConversationEntry = { ...build, line: 70, progress: "Running 12 tests" };
+    const done: LaneConversationEntry = { ...build, line: 70, result: "text" };
+    const quiet: LaneConversationEntry = { kind: "tool", id: "t9", name: "sleep", output: null, result: "empty", line: 90 };
+    const reads: string[] = [];
+    let end: (reply: LaneConversationReply) => void = () => {};
+    const next = new Promise<LaneConversationReply>((resolve) => {
+      end = resolve;
+    });
+    const outputs = [
+      Response.json({ ok: false, code: "unavailable", error: "the runner is away" }, { status: 503 }),
+      Response.json({ ok: true, output: "12 passed", truncated: true }),
+    ];
+    localStorage.setItem("toodo-server-token", "secret");
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      reads.push(path);
+      if (path.startsWith("/api/supervisor/lanes/ap-7-1/tool-output")) return outputs.shift();
+      const windows = reads.filter((read) => read.startsWith(PATH)).length;
+      if (windows > 2) return new Promise<Response>(() => {});
+      return Response.json(windows === 1 ? streamed(1, undefined, brief, running) : await next);
+    }));
+    renderConversation();
+    const box = await screen.findByText("Running 12 tests");
+    const toggle = () => fireEvent.click(screen.getByText("bash").closest("summary")!);
+    toggle();
+    toggle();
+    expect(box).toBeVisible();
+
+    end(streamed(2, undefined, brief, done, quiet));
+    // Left open as it ended, the call reads its output, and keeps showing what it wrote until that comes.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(t.outputFailed("the runner is away"));
+    expect(screen.getByText("Running 12 tests")).toBeVisible();
+    fireEvent.click(within(alert).getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText("12 passed")).toBeVisible();
+    expect(screen.queryByText("Running 12 tests")).toBeNull();
+    expect(screen.getByText(t.outputTruncated)).toBeVisible();
+    expect(screen.getByText(t.emptyOutput)).toBeVisible();
+
+    toggle();
+    toggle();
+    expect(screen.getByText("12 passed")).toBeVisible();
+    const asked = "/api/supervisor/lanes/ap-7-1/tool-output?entry=t2&line=70";
+    expect(reads.filter((path) => !path.startsWith(PATH))).toEqual([asked, asked]);
+  });
+
+  it("pins the to-do list a window gives apart from its entries", async () => {
+    serve({ ok: true, conversation: {
+      entries: [brief, { kind: "tool", id: "t8", name: "todo", output: null, result: "text" }], more: false, state: "idle",
+      todos: [{ name: "Survey", tasks: [{ content: "Read lane-view.tsx", status: "in_progress" }] }],
+    } });
+    renderConversation();
+    expect(await screen.findByRole("region", { name: t.todosLabel })).toHaveTextContent("Read lane-view.tsx");
+  });
+
   it("merges each newer window into what it showed by id, keeping the entries it moved past, without duplicates", async () => {
     const built: LaneConversationEntry = { ...build, output: "Tests passed." };
     const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in." };
@@ -496,7 +598,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(t.toolRunning)).toBeInTheDocument();
 
     await act(() => queryClient.refetchQueries());
-    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=0`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=0&outputs=ask&sessions=all`]);
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     // The bash call took its output in place, and the brief and plan the window moved past stayed.
     expect(within(conversation).queryByText(t.toolRunning)).toBeNull();
@@ -540,7 +642,7 @@ describe("LaneConversation", () => {
     const { queryClient } = renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("grep")).toBeInTheDocument();
-    expect(reads).toEqual([`${PATH}?after=0`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
 
     // Scrolled up near the start of the entries, which comes into view twice before the read shows.
     let top = 30;
@@ -552,7 +654,7 @@ describe("LaneConversation", () => {
       view.see();
       view.see();
     });
-    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?before=4096`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`]);
     expect(within(conversation).getByText(t.loadingEarlier)).toBeVisible();
 
     await act(async () => answerPage({ ok: true, conversation: { entries: [brief], more: false, state: null } }));
@@ -569,7 +671,31 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash.*The tab is in\./);
     act(() => view.see());
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask&sessions=all`]);
+  });
+
+  it("keeps the entries and the offset of the earlier ones when the tab is left and shown again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const reads = servePaged(
+      () => ({ ok: true, conversation: { entries: [brief], more: false, state: null } }),
+      { ok: true, conversation: { version: 1, entries: [plan, search], more: true, older: 4096, state: "running" } },
+      // The held read answers a newer window that is not placed in the session's file, so it gives no offset.
+      { ok: true, conversation: { version: 2, entries: [search, build], more: true, state: "running" } },
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = renderConversation({ queryClient });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    first.unmount();
+
+    renderConversation({ queryClient });
+    const again = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(again).findByText("bash")).toBeInTheDocument();
+    expect(within(again).queryByText(t.earlierUnavailable)).toBeNull();
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask&sessions=all`]);
+    expect(await within(again).findByText(brief.text)).toBeVisible();
   });
 
   it("says why the page before the entries could not be read, and reads it again only on Retry", async () => {
@@ -595,7 +721,7 @@ describe("LaneConversation", () => {
     fireEvent.click(within(failure).getByRole("button", { name: en.common.retry }));
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
     expect(within(conversation).queryByRole("alert")).toBeNull();
-    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096`, `${PATH}?before=4096`]);
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`]);
   });
 
   it("says why earlier entries cannot be loaded here when a window holds more than it shows but no offset of them", async () => {
@@ -619,6 +745,116 @@ describe("LaneConversation", () => {
     expect(within(closed).queryByRole("button", { name: t.openTerminal })).toBeNull();
   });
 
+  it("takes the offset of earlier entries from a later window when the first gave none, and pages back in order", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    // The first window's byte budget went to an image result: nothing shown, more before it, and no offset.
+    const reads = servePaged(
+      () => ({ ok: true, conversation: { entries: [brief, plan], more: false, state: null } }),
+      { ok: true, conversation: { entries: [], more: true, state: "running" } },
+      { ok: true, conversation: { entries: [search, build], more: true, older: 8192, state: "running" } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(`${t.earlierUnavailable} ${t.earlierInTerminal}`)).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    expect(within(conversation).queryByText(`${t.earlierUnavailable} ${t.earlierInTerminal}`)).toBeNull();
+    act(() => view.see());
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask&sessions=all`]);
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
+  });
+
+  it("restarts at a newer window that shares no entry with those shown, and pages back through the gap in order", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const reads = servePaged(
+      (before): LaneConversationReply =>
+        before === 8192
+          ? { ok: true, conversation: { entries: [plan, search], more: true, older: 2048, state: null } }
+          : { ok: true, conversation: { entries: [brief], more: false, state: null } },
+      { ok: true, conversation: { entries: [brief, plan], more: true, older: 2048, state: "running" } },
+      { ok: true, conversation: { entries: [build], more: true, older: 8192, state: "running" } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    await act(async () => {});
+    act(() => view.see());
+    expect(await within(conversation).findByText("grep")).toBeVisible();
+    // The page continues from the window's offset, not the old one, so the entries between show with no gap.
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask&sessions=all`]);
+    expect(conversation).toHaveTextContent(/Reading lane-view\.tsx first\..*grep.*bash/);
+    expect(within(conversation).queryByText(brief.text)).toBeNull();
+
+    await act(async () => {});
+    act(() => view.see());
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=8192&outputs=ask&sessions=all`, `${PATH}?before=2048&outputs=ask&sessions=all`]);
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash/);
+  });
+
+  it("shows only the new session's entries once the lane's terminal switched sessions, though some are in both", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const window = { more: false, state: "idle" } as const;
+    const reads = servePaged(
+      (): LaneConversationReply => ({ ok: true, conversation: { entries: [], more: false, state: null } }),
+      { ok: true, conversation: { ...window, session: "s1", entries: [plan, search], more: true, older: 2048 } },
+      { ok: true, conversation: { ...window, session: "s2", entries: [] } },
+      { ok: true, conversation: { ...window, session: "s3", entries: [plan, build] } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("grep")).toBeInTheDocument();
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(within(conversation).queryByText("grep")).toBeNull());
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    expect(within(conversation).queryByText("grep")).toBeNull();
+    // The offset of the first session's older entries means nothing in the new one's file.
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([]);
+  });
+
+  it("leads back into the sessions the lane had open before, with a line where another one starts, and goes on in its own", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const window = { more: true, state: "running", session: "b2", visit: 1, older: 9000, olderVisit: 0 } as const;
+    const unfinished: LaneConversationEntry = { kind: "tool", id: "t9", name: "deploy", output: null };
+    const later: LaneConversationEntry = { kind: "user", id: "u9", text: "Go on here" };
+    const reads = servePaged(
+      (): LaneConversationReply => ({
+        ok: true, conversation: { entries: [plan, unfinished], more: false, state: null, session: "a1", visit: 0 },
+      }),
+      { ok: true, conversation: { ...window, entries: [] } },
+      { ok: true, conversation: { ...window, entries: [later] } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await waitFor(() => expect(within(conversation).queryByText(t.loading)).toBeNull());
+    await act(async () => {});
+    act(() => view.see());
+    // Nothing said in the new session yet: the line ends what was said before it, whose call no longer runs.
+    expect(await within(conversation).findByText("deploy")).toBeInTheDocument();
+    expect(within(conversation).getAllByText("Another session starts here")).toHaveLength(1);
+    expect(within(conversation).queryByText("Running")).toBeNull();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=9000&visit=0&outputs=ask&sessions=all`]);
+
+    // Its first message comes after the line, and what was read before stays.
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("Go on here")).toBeInTheDocument();
+    expect(conversation).toHaveTextContent(/deploy.*Another session starts here.*Go on here/);
+    expect(within(conversation).getAllByText("Another session starts here")).toHaveLength(1);
+    expect(reads.filter((path) => path.includes("?before="))).toHaveLength(1);
+  });
+
   it("reads earlier pages by itself, one at a time, while the entries do not fill the view, though no more is said", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // A view 400px high, and 100px for each entry it shows: four fit without scrolling.
@@ -640,13 +876,13 @@ describe("LaneConversation", () => {
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?before=4096`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`]));
     // The next page waits for this one.
     await act(async () => {});
     expect(reads).toHaveLength(2);
 
     await act(async () => answers[0]!({ ok: true, conversation: { entries: [entry(3), entry(4)], more: false, older: 2048, state: null } }));
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?before=4096`, `${PATH}?before=2048`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?before=4096&outputs=ask&sessions=all`, `${PATH}?before=2048&outputs=ask&sessions=all`]));
 
     // Six entries overflow the view: the rest waits for the owner to scroll up to them.
     await act(async () => answers[1]!({ ok: true, conversation: { entries: [entry(1), entry(2)], more: true, older: 1024, state: null } }));
@@ -707,6 +943,21 @@ describe("LaneConversation", () => {
     serve(unwatched("idle"));
     renderConversation();
     expect((await screen.findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
+  });
+
+  it("keeps a call without a result running after a user's message, until a message of the agent follows it", async () => {
+    // The lane receives the owner's message while its call runs, and its agent reads it once the call ends.
+    const received: LaneConversationEntry = { kind: "user", id: "u2", text: "Check the tests too." };
+    const read: LaneConversationEntry = { kind: "assistant", id: "a2", text: "Checking the tests next." };
+    serve(windowOf(brief, plan, build, received), windowOf(brief, plan, build, received, read));
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect((await within(conversation).findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(read.text)).toBeVisible();
+    expect(within(conversation).getByText("bash").closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
   });
 
   it("shows a tool call's title on its card between the tool's name and its status, and a call without one by its name alone", async () => {
@@ -986,6 +1237,36 @@ describe("LaneConversation", () => {
     expect(within(todos).queryByText("Survey")).toBeNull();
   });
 
+  it("pins the to-do list of the newest read when an earlier read's entries came back under other ids", async () => {
+    const todoList = (done: boolean) =>
+      [
+        `Overall: ${done ? 1 : 0}/2 done, ${done ? 1 : 2} open.`,
+        'Active phase 1/1 "Survey" (0/2).',
+        "  Survey:",
+        `    - [${done ? "X" : " "}] Read lane-view.tsx${done ? "" : " (in progress)"}`,
+        `    - [ ] Add the Conversation tab${done ? " (in progress)" : ""}`,
+      ].join("\n");
+    const older: LaneConversationEntry = { kind: "tool", id: "t8", name: "todo", output: todoList(false) };
+    const newer: LaneConversationEntry = { kind: "tool", id: "t9", name: "todo", output: todoList(true) };
+    // The runner ids the entries of a file read by their offset, not by occurrence as in a live read: the same entries
+    // come back under other ids, and merged they follow the live copies, behind the entries the third read adds.
+    const fromFile = [brief, plan, older].map((entry) => ({ ...entry, id: `${entry.id}-file` }));
+    const reads = serve(windowOf(brief, plan, older), windowOf(...fromFile), windowOf(brief, plan, older, newer));
+    const { queryClient } = renderConversation();
+    const first = await screen.findByRole("region", { name: t.todosLabel });
+    expect(await within(first).findByText(t.todosCount(0, 2))).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(within(screen.getByRole("region", { name: t.todosLabel })).getByText(t.todosCount(0, 2))).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(reads).toHaveLength(3));
+    const todos = screen.getByRole("region", { name: t.todosLabel });
+    expect(await within(todos).findByText(t.todosCount(1, 2))).toBeVisible();
+    expect(within(todos).queryByText(t.todosCount(0, 2))).toBeNull();
+  });
+
   it("says that the session works after the entries while no call of it runs and no message is being written", async () => {
     // The agent thinks after its search: the session works, and nothing else on screen says so.
     serve(windowOf(brief, plan, search), windowOf(brief, plan, search, build));
@@ -1138,6 +1419,182 @@ describe("LaneConversation", () => {
     expect(screen.queryByRole("timer")).toBeNull();
   });
 
+  it("folds what the agent thought under its line, and unfolds it as Markdown in the line's muted print", async () => {
+    const heading = "Checking the tab's layout";
+    const pondered: LaneConversationEntry = {
+      kind: "thinking",
+      id: "h1",
+      ms: 1_234,
+      text: `**${heading}**\n\nThe tab should list the calls in order.`,
+    };
+    serve(windowOf(brief, pondered, plan));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const header = (await within(conversation).findByText(t.thought("1.2s"))).closest("summary")!;
+    const thought = header.closest("details")!;
+    // Markdown, so the heading the model gave is bold rather than starred.
+    const shown = await within(thought).findByText(heading, { selector: "strong" });
+    expect(thought).not.toHaveAttribute("open");
+    expect(shown).not.toBeVisible();
+
+    fireEvent.click(header);
+    expect(thought).toHaveAttribute("open");
+    expect(shown).toBeVisible();
+    expect(within(thought).getByText("The tab should list the calls in order.")).toBeVisible();
+    expect(within(thought).queryByText(/\*\*/)).toBeNull();
+    // In the line's small, muted print, and whole.
+    expect(shown.closest(".bg-muted")).toHaveClass("text-xs", "text-muted-foreground");
+    expect(within(thought).queryByText(t.truncated)).toBeNull();
+
+    fireEvent.click(header);
+    expect(thought).not.toHaveAttribute("open");
+    expect(shown).not.toBeVisible();
+  });
+
+  it("shows a thought without a text as its muted line alone, with nothing to unfold", async () => {
+    // A model that gives no text of its thinking, or an empty one with only its signature.
+    const glanced: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 20 };
+    const signed: LaneConversationEntry = { kind: "thinking", id: "h2", ms: 1_234, text: "" };
+    serve(windowOf(brief, glanced, plan, signed, search));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(t.thought("20ms"));
+    for (const duration of ["20ms", "1.2s"]) {
+      const line = within(conversation).getByText(t.thought(duration));
+      expect(line.tagName).toBe("P");
+      expect(line.closest("details")).toBeNull();
+    }
+  });
+
+  it("keeps what the agent thinks unfolded as it grows, while its counting line counts the time alone", async () => {
+    // The clock is fake, as is the poll's interval, so that the count goes on only as the test moves the time.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const sofar = "Reading the brief first.";
+    const more = "Reading the brief first. The tab goes beside the terminal.";
+    let answer: (reply: LaneConversationReply) => void = () => {};
+    serveStream(thinkingAbout(3, 1_200, sofar, brief), new Promise((resolve) => (answer = resolve)));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const line = await within(conversation).findByRole("timer");
+    expect(line).toHaveTextContent(/^Thinking… 1\.2s$/);
+    const thought = await within(conversation).findByText(sofar, { selector: "p" });
+    expect(thought).not.toBeVisible();
+    fireEvent.click(line.closest("summary")!);
+    expect(thought).toBeVisible();
+    // It is no live region of its own as it grows.
+    expect(line.closest("details")!.querySelector("[aria-live]")).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await act(async () => answer(thinkingAbout(4, 2_400, more, brief)));
+    expect(await within(conversation).findByText(more, { selector: "p" })).toBeVisible();
+    expect(within(conversation).queryByText(sofar, { selector: "p" })).toBeNull();
+    expect(within(conversation).getByRole("timer")).toHaveTextContent(/^Thinking… 2\.4s$/);
+  });
+
+  it("keeps a thought unfolded from thinking through its line and its entry, and starts the next folded", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const text = "The brief asks for a tab beside the terminal.";
+    const thought: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 3_400, text };
+    const written: LaneConversationEntry = { kind: "assistant", id: "a2", text: "Writing the tab now." };
+    const replies: ((reply: LaneConversationReply) => void)[] = [];
+    const next = () => new Promise<LaneConversationReply>((resolve) => replies.push(resolve));
+    serveStream(thinkingAbout(3, 1_200, text, brief), next(), next(), next());
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    /** Answers read `index` a second on, as each answer starts the next read once it is newer than the last. */
+    const answer = async (index: number, reply: LaneConversationReply) => {
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await act(async () => replies[index](reply));
+    };
+    const unfolded = () => within(conversation).getByText(text, { selector: "p" });
+
+    // The owner unfolds what it thinks.
+    fireEvent.click((await within(conversation).findByRole("timer")).closest("summary")!);
+    expect(await within(conversation).findByText(text, { selector: "p" })).toBeVisible();
+
+    // It no longer thinks: its thought shows in the line's place, still unfolded.
+    await answer(0, {
+      ok: true,
+      conversation: {
+        version: 4,
+        liveThought: 3_400,
+        thinkingText: text,
+        entries: [brief],
+        more: false,
+        state: "running",
+      },
+    });
+    expect(await within(conversation).findByText(t.thought("3.4s"))).toBeVisible();
+    expect(within(conversation).queryByRole("timer")).toBeNull();
+    expect(unfolded()).toBeVisible();
+
+    // Its entry replaces it, still unfolded, before the message it wrote.
+    await answer(1, streamed(5, undefined, brief, thought, written));
+    expect(await within(conversation).findByText(written.text)).toBeVisible();
+    expect(within(conversation).getAllByText(t.thought("3.4s"))).toHaveLength(1);
+    expect(unfolded()).toBeVisible();
+    expect(conversation).toHaveTextContent(/Thought: 3\.4s.*a tab beside the terminal\..*Writing the tab now\./);
+
+    // The next message's thought starts folded, and the one before stays unfolded.
+    await answer(2, thinkingAbout(6, 500, "Checking the tests next.", brief, thought, written));
+    const line = await within(conversation).findByRole("timer");
+    expect(line.closest("details")).not.toHaveAttribute("open");
+    expect(await within(conversation).findByText("Checking the tests next.", { selector: "p" })).not.toBeVisible();
+    expect(unfolded()).toBeVisible();
+  });
+
+  it("unfolds each of two thoughts in a row on its own, each a line of its own in its place", async () => {
+    const before = "The brief asks for a tab.";
+    const after = "The tab goes beside the terminal.";
+    serve(
+      windowOf(
+        brief,
+        { kind: "thinking", id: "h1", ms: 1_000, text: before },
+        { kind: "thinking", id: "h2", ms: 2_000, text: after },
+        plan,
+      ),
+    );
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const first = await within(conversation).findByText(before, { selector: "p" });
+    const second = await within(conversation).findByText(after, { selector: "p" });
+    const header = (duration: string) => within(conversation).getByText(t.thought(duration)).closest("summary")!;
+    expect(conversation).toHaveTextContent(
+      /Thought: 1\.0s.*The brief asks for a tab\..*Thought: 2\.0s.*The tab goes beside the terminal\..*Reading/,
+    );
+
+    fireEvent.click(header("1.0s"));
+    expect(first).toBeVisible();
+    expect(second).not.toBeVisible();
+    fireEvent.click(header("2.0s"));
+    expect(first).toBeVisible();
+    expect(second).toBeVisible();
+    fireEvent.click(header("1.0s"));
+    expect(first).not.toBeVisible();
+    expect(second).toBeVisible();
+  });
+
+  it("says under an unfolded thought that the runner cut what the agent thought", async () => {
+    const cut: LaneConversationEntry = {
+      kind: "thinking",
+      id: "h1",
+      ms: 1_234,
+      text: "The tab should list",
+      truncated: true,
+    };
+    serve(windowOf(brief, cut, plan));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const header = (await within(conversation).findByText(t.thought("1.2s"))).closest("summary")!;
+    const thought = header.closest("details")!;
+    const text = await within(thought).findByText("The tab should list", { selector: "p" });
+    const note = within(thought).getByText(t.truncated);
+    expect(note).not.toBeVisible();
+    fireEvent.click(header);
+    expect(text).toBeVisible();
+    expect(note).toBeVisible();
+  });
+
   it("says what an open lane does while its conversation holds nothing: that it opens, works, or has no messages yet", async () => {
     serve(windowOf());
     const first = renderConversation({ working: false, opening: true });
@@ -1235,7 +1692,7 @@ describe("LaneConversation", () => {
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("tab", { selector: "strong" })).toBeVisible();
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Writing the tab now/);
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`]));
     expect(signals[1]?.aborted).toBe(false);
 
     unmount();
@@ -1248,7 +1705,7 @@ describe("LaneConversation", () => {
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`, `${PATH}?after=4`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`, `${PATH}?after=4&outputs=ask&sessions=all`]));
     expect(within(conversation).queryByText("Reading lane-")).toBeNull();
     expect(within(conversation).getAllByText(brief.text)).toHaveLength(1);
   });
@@ -1259,12 +1716,12 @@ describe("LaneConversation", () => {
     const { reads } = serveStream(streamed(3, undefined, brief), () => new Response("proxy failed", { status: 500 }));
     renderConversation();
     expect(await screen.findByRole("alert")).toHaveTextContent(t.failed("proxy failed"));
-    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`]);
 
     await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_WORKING_POLL_MS - 1));
     expect(reads).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(1));
-    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`, `${PATH}?after=3`]));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`, `${PATH}?after=3&outputs=ask&sessions=all`]));
   });
 
   it("sends the owner's text with Enter, shows it as theirs until the lane's copy of it shows, and reads again at once", async () => {
@@ -1285,7 +1742,7 @@ describe("LaneConversation", () => {
     expect(send).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => expect(reads).toHaveLength(2));
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it")]);
     // The text left the input for a bubble of its own, which stays while the lane's copy of it has not come.
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
     expect(input).toHaveTextContent("");
@@ -1335,7 +1792,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(t.notConfirmed)).toBeVisible();
     expect(within(conversation).queryByText(t.sending)).toBeNull();
     expect(within(conversation).getByText("Ship it")).toBeVisible();
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it")]);
   });
 
   it("shows a sent text at once, before the lane took it, and takes the next one meanwhile", async () => {
@@ -1361,11 +1818,11 @@ describe("LaneConversation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(within(conversation).getByText("Then rebase")).toBeVisible();
     // The lane takes the texts in the order sent: the second waits for the first to be delivered.
-    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }]));
+    await vi.waitFor(() => expect(sends).toEqual([sentAs("Ship it")]));
     expect(reads).toHaveLength(1);
 
     await act(async () => deliver({ ok: true, delivery: "delivered" }));
-    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }, { text: "Then rebase" }]));
+    await vi.waitFor(() => expect(sends).toEqual([sentAs("Ship it"), sentAs("Then rebase")]));
     // Once delivered, the lane's copy is read at once and takes the bubble's place.
     await vi.waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(within(conversation).getAllByText("Ship it")).toHaveLength(1));
@@ -1403,7 +1860,114 @@ describe("LaneConversation", () => {
     await waitFor(() => expect(within(conversation).queryByRole("alert")).toBeNull());
     expect(within(conversation).getAllByText("Ship it")).toHaveLength(1);
     expect(within(conversation).queryByText(t.sending)).toBeNull();
-    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }, { text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it"), sentAs("Ship it"), sentAs("Ship it")]);
+    // Each retry names the text by the id it first had, so that the lane gets it once.
+    expect(new Set(sends.map((body) => body.clientId)).size).toBe(1);
+  });
+
+  it("shows a text that did not go again after a reload, with a retry under the id it had, until the lane took it", async () => {
+    serve(windowOf(brief));
+    const failed = answerSends({ ok: false, code: "unavailable", error: "the supervisor stopped before it answered" });
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    const why = t.sendFailed("the supervisor stopped before it answered");
+    expect(await screen.findByRole("alert")).toHaveTextContent(why);
+    page.unmount();
+
+    serve(windowOf(brief));
+    const retried = answerSends({ ok: true, delivery: "delivered" });
+    const reloaded = renderConversation();
+    expect(await screen.findByRole("alert")).toHaveTextContent(why);
+    expect(screen.getByText("Ship it")).toBeVisible();
+    expect(retried).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    await waitFor(() => expect(retried).toEqual(failed));
+    await waitFor(() => expect(localStorage.getItem("toodo-lane-outbox:ap-7-1")).toBeNull());
+    reloaded.unmount();
+
+    serve(windowOf(brief));
+    renderConversation();
+    await screen.findByText(brief.text);
+    expect(screen.queryByText("Ship it")).toBeNull();
+  });
+
+  it("says after a reload that a text on its way is not confirmed, and lets the lane's copy replace it", async () => {
+    // An earlier message of the same words is no copy of the text sent after it, on the reloaded page neither.
+    const earlier: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
+    const copy: LaneConversationEntry = { kind: "user", id: "u3", text: "Ship it" };
+    serve(windowOf(brief, earlier));
+    const sends = answerSends(new Promise(() => {}));
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toHaveLength(1));
+    page.unmount();
+
+    serve(windowOf(brief, earlier), windowOf(brief, earlier, copy));
+    const { queryClient } = renderConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.getByText(t.notConfirmed)).toBeVisible();
+    expect(screen.getByRole("button", { name: en.common.retry })).toBeVisible();
+    expect(screen.getAllByText("Ship it")).toHaveLength(2);
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(screen.queryByText(t.notConfirmed)).toBeNull());
+    expect(screen.getAllByText("Ship it")).toHaveLength(2);
+    expect(localStorage.getItem("toodo-lane-outbox:ap-7-1")).toBeNull();
+  });
+
+  it("keeps the composer after a reload though a text was refused for a prompt before it", async () => {
+    serve(windowOf(brief));
+    answerSends({ ok: false, code: "asking", error: "RUNNER_LANE_ASKING: the lane shows a question prompt" });
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.askingHint)).toBeVisible();
+    page.unmount();
+
+    serve(windowOf(brief));
+    renderConversation();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.sendAsking);
+    expect(composerInput()).toBeVisible();
+  });
+
+  it("keeps another lane's texts apart, and starts over empty from texts it cannot read", async () => {
+    const kept = { clientId: "c-1", text: "Ship it", seen: [], delivery: "unconfirmed" };
+    localStorage.setItem("toodo-lane-outbox:ap-8-1", JSON.stringify([kept]));
+    localStorage.setItem("toodo-lane-outbox:ap-7-1", "{not json");
+    serve(windowOf(brief));
+    const page = renderConversation();
+    await screen.findByText(brief.text);
+    expect(screen.queryByText("Ship it")).toBeNull();
+    page.unmount();
+
+    localStorage.setItem("toodo-lane-outbox:ap-7-1", JSON.stringify([{ clientId: 1 }, { ...kept, text: "Then rebase" }]));
+    renderConversation();
+    expect(await screen.findByText("Then rebase")).toBeVisible();
+    expect(screen.getAllByText(t.notConfirmed)).toHaveLength(1);
+  });
+
+  it("still sends a text this device has no room to keep", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends({ ok: true, delivery: "unconfirmed" });
+    renderConversation();
+    await screen.findByText(brief.text);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    onTestFinished(() => {
+      full.mockRestore();
+      vi.mocked(console.warn).mockRestore();
+    });
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.notConfirmed)).toBeVisible();
+    expect(sends).toEqual([sentAs("Ship it")]);
   });
 
   it("keeps a bubble for each of two sends of the same text until a copy of each shows", async () => {
@@ -1459,6 +2023,16 @@ describe("LaneConversation", () => {
     expect(onShowTerminal).toHaveBeenCalledOnce();
   });
 
+  it("points at the question form instead of the terminal while the lane's own question tool waits on an answer", async () => {
+    serve(windowOf(brief));
+    renderConversation({ asking: true, questionInForm: true });
+    expect(await screen.findByText(t.formQuestionHint)).toBeVisible();
+    expect(screen.queryByText(t.askingHint)).toBeNull();
+    expect(screen.queryByRole("button", { name: t.openTerminal })).toBeNull();
+    expect(screen.queryByRole("region", { name: t.questionLabel })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: t.message("ap-7-1") })).toBeNull();
+  });
+
   it("asks for the answer in the terminal once the lane refused a send for a question prompt", async () => {
     serve(windowOf(brief));
     const sends = answerSends({ ok: false, code: "asking", error: "RUNNER_LANE_ASKING: the lane shows a question prompt" });
@@ -1471,7 +2045,7 @@ describe("LaneConversation", () => {
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText(t.askingHint)).toBeVisible();
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([sentAs("Ship it")]);
     expect(input).not.toBeInTheDocument();
     // The text stays in the conversation, saying why it did not go, until it is sent again.
     expect(within(conversation).getByText("Ship it")).toBeVisible();
@@ -1633,10 +2207,10 @@ describe("LaneConversation", () => {
 
     setVisibility("visible");
     expect(await screen.findByText(brief.text)).toBeVisible();
-    expect(reads).toEqual([`${PATH}?after=0`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
   });
 
-  it("reads a closed lane's conversation once, with no version to follow, showing nothing in it working and no composer", async () => {
+  it("reads a closed lane's conversation once, with no version to follow, showing nothing in it working", async () => {
     // Only the poll's interval is fake, so that a poll would read the conversation again.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     // omo last recorded the session running: the lane closed while its bash call ran.
@@ -1646,12 +2220,118 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
     expect(within(conversation).getByText("bash").closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
     expect(within(conversation).queryByText(t.working)).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.queryByRole("button", { name: t.send })).toBeNull();
-    expect(reads).toEqual([PATH]);
+    expect(reads).toEqual([ALL]);
 
     await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
-    expect(reads).toEqual([PATH]);
+    expect(reads).toEqual([ALL]);
+  });
+
+  it("says that a new lane starts for a text to a closed lane, then opens the lane that took it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const starting = continuedBy(windowOf(brief), { laneKey: "ap-7-1-c1", state: "starting" });
+    // Each send reads the conversation again, then the poll does.
+    const reads = serve(windowOf(brief), starting, starting, continuedBy(windowOf(brief), { laneKey: "ap-7-1-c1", state: "started" }));
+    const sends = answerSends({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" }, { ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    sendFromClosed("Why did it fail?");
+    sendFromClosed("And fix it.");
+    expect(closedInput()).toHaveTextContent("");
+    await waitFor(() => expect(sends).toEqual([sentAs("Why did it fail?"), sentAs("And fix it.")]));
+    await waitFor(() => expect(screen.getAllByText(t.startingNewLane)).toHaveLength(3));
+
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS));
+    await waitFor(() => expect(screen.getAllByText(t.sentToNewLane)).toHaveLength(2));
+    expect(screen.queryByText(t.startingNewLane)).toBeNull();
+    expect(localStorage.getItem("toodo-lane-outbox:ap-7-1")).toBeNull();
+    const settled = reads.length;
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS * 3));
+    expect(reads).toHaveLength(settled);
+
+    const opened: string[] = [];
+    const stop = listenForLaneScreen((request) => opened.push(request.laneKey));
+    for (const button of screen.getAllByRole("button", { name: t.openLane("ap-7-1-c1") })) fireEvent.click(button);
+    stop();
+    settleLaneScreenRequest("ap-7-1-c1");
+    expect(opened).toEqual(["ap-7-1-c1", "ap-7-1-c1", "ap-7-1-c1"]);
+  });
+
+  it("says of an open lane that waits for the next message when it closes, and stops once the lane is back at work", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const closesAt = Math.floor(Date.now() / 1000) + 30 * 60;
+    serve(
+      { ...windowOf(brief), links: { continues: "ap-6-9", closesAt } },
+      { ...windowOf(brief), links: { continues: "ap-6-9", closesAt: closesAt - 60 * 60 } },
+      { ...windowOf(brief), links: { continues: "ap-6-9" } },
+    );
+    renderConversation({ working: false });
+    expect(await screen.findByText(`${t.answerDone} ${t.closesAt(formatMessageTime(closesAt))}`)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
+    expect(await screen.findByText(`${t.answerDone} ${t.closesSoon}`)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
+    await waitFor(() => expect(screen.queryByText(t.answerDone, { exact: false })).toBeNull());
+  });
+
+  it("reads a lane that just closed again until its result shows in its conversation", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const result: LaneConversationEntry = { kind: "assistant", id: "e".repeat(16), text: "Export: Merged." };
+    const reads = serve(
+      { ...windowOf(brief), links: { continues: "ap-6-9", resultPending: true } },
+      { ...windowOf(brief, result), links: { continues: "ap-6-9" } },
+    );
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS));
+    expect(await screen.findByText(result.text)).toBeVisible();
+    const settled = reads.length;
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONTINUE_POLL_MS * 3));
+    expect(reads).toHaveLength(settled);
+  });
+
+  it("keeps a text a closed lane cannot take, with why and what to do, and sends the same one on Retry", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends(
+      { ok: false, code: "no-slot", error: "HOLD panes 20/20" },
+      { ok: true, delivery: "delivered", laneKey: "ap-7-1-c1" },
+    );
+    const { unmount } = renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    sendFromClosed("Go on");
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.notContinued["no-slot"]());
+    unmount();
+
+    renderClosedConversation();
+    expect(await screen.findByText("Go on")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(t.notContinued["no-slot"]());
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(t.sentToNewLane)).toBeVisible();
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
+  it("says why the new lane did not start, and that a retry of the text starts it again", async () => {
+    const failed: LaneContinuation = { laneKey: "ap-7-1-c1", state: "failed", code: "start-failed", error: "no checkout" };
+    serve(windowOf(brief), continuedBy(windowOf(brief), failed), continuedBy(windowOf(brief), { laneKey: "ap-7-1-c1", state: "starting" }));
+    const sends = answerSends({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" }, { ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    sendFromClosed("Go on");
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.notContinued["start-failed"]("no checkout"));
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    await waitFor(() => expect(screen.getAllByText(t.startingNewLane)).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sends[1]).toEqual(sends[0]);
+  });
+
+  it("opens the closed lane an open one continues", async () => {
+    serve({ ...windowOf(brief), links: { continues: "ap-6-9" } });
+    renderConversation();
+    const opened: string[] = [];
+    const stop = listenForLaneScreen((request) => opened.push(request.laneKey));
+    fireEvent.click(await screen.findByRole("button", { name: t.openLane("ap-6-9") }));
+    stop();
+    settleLaneScreenRequest("ap-6-9");
+    expect(screen.getByText(t.continues)).toBeVisible();
+    expect(opened).toEqual(["ap-6-9"]);
   });
 
   it("says muted why a closed lane's conversation could not be read, and reads it again only on Retry", async () => {
@@ -1661,11 +2341,11 @@ describe("LaneConversation", () => {
     expect(problem).toHaveAttribute("role", "status");
     expect(problem).toHaveClass("text-muted-foreground");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(reads).toEqual([PATH]);
+    expect(reads).toEqual([ALL]);
 
     fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
     expect(await screen.findByText(brief.text)).toBeVisible();
-    expect(reads).toEqual([PATH, PATH]);
+    expect(reads).toEqual([ALL, ALL]);
     expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
   });
 
@@ -1677,11 +2357,11 @@ describe("LaneConversation", () => {
     expect(problem).toHaveAttribute("role", "status");
     expect(screen.queryByText(raw)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(reads).toEqual([`${PATH}?after=0`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`]);
 
     fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
     expect(await screen.findByText(brief.text)).toBeVisible();
-    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=0`]);
+    expect(reads).toEqual([`${PATH}?after=0&outputs=ask&sessions=all`, `${PATH}?after=0&outputs=ask&sessions=all`]);
   });
 });
 
@@ -1689,26 +2369,36 @@ describe("LaneConversation with the task's thread", () => {
   it("folds supervisor instructions but leaves the owner's words visible", async () => {
     const lead = "[LEAD] Recheck the build.";
     const relay = "[dori] Owner answered.";
+    const system = "[system] CI is failing on acme/app#7.";
+    const answer = "[Answer to question toolu_019LDz]\nThe user responded: (see [The user's comment for question toolu_019LDz] below)\nQ: A\n[The user's comment for question toolu_019LDz]\n[dori] Owner answered: 1. A.";
     const hcLead = '<hc from="analysis-server/t2z">Lead: Recheck the build.</hc>';
     const hcReview = '<hc from="t3 lead" reach="hc send t3 when done or stuck">Review x.rs</hc>';
     serve(windowOf(
       { ...brief, text: lead },
       { ...brief, id: "u2", text: relay },
-      { ...brief, id: "u3", text: hcLead },
-      { ...brief, id: "u4", text: hcReview },
-      { ...brief, id: "u5" },
+      { ...brief, id: "u3", text: system },
+      { ...brief, id: "u4", text: answer },
+      { ...brief, id: "u5", text: hcLead },
+      { ...brief, id: "u6", text: hcReview },
+      { ...brief, id: "u7" },
     ));
     renderConversation();
     expect(await screen.findByText(brief.text)).toBeVisible();
     const lines = screen.getAllByText(t.systemMessage);
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(6);
+    expect(screen.getByText(system).closest("details")).not.toBeNull();
     expect(screen.getByText(lead)).not.toBeVisible();
     expect(screen.getByText(relay)).not.toBeVisible();
+    expect(screen.getByText(system)).not.toBeVisible();
+    expect(screen.getByText(answer, { normalizer: (text) => text })).not.toBeVisible();
     expect(screen.getByText(hcLead)).not.toBeVisible();
     expect(screen.getByText(hcReview)).not.toBeVisible();
     fireEvent.click(lines[0]);
     expect(screen.getByText(lead)).toBeVisible();
+    expect(screen.getByText(system).closest("details")).not.toBeNull();
     expect(screen.getByText(relay)).not.toBeVisible();
+    expect(screen.getByText(system)).not.toBeVisible();
+    expect(screen.getByText(answer, { normalizer: (text) => text })).not.toBeVisible();
     expect(screen.getByText(hcLead)).not.toBeVisible();
     expect(screen.getByText(hcReview)).not.toBeVisible();
   });
@@ -1796,7 +2486,7 @@ describe("LaneConversation with the task's thread", () => {
     const input = composerInput();
     fireEvent.input(input, { target: { textContent: "Go with the split view" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(sends).toEqual([{ text: "Go with the split view" }]));
+    await waitFor(() => expect(sends).toEqual([sentAs("Go with the split view")]));
     expect(await within(conversation).findByText("Go with the split view")).toBeVisible();
     expect(input).toHaveTextContent("");
     expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
@@ -1811,18 +2501,51 @@ describe("LaneConversation with the task's thread", () => {
     expect(composerInput()).toBeVisible();
   });
 
-  it("never offers a composer on a closed lane, even when its thread takes messages", async () => {
+  it("sends a closed lane's text to the lane that continues it, never to its thread", async () => {
     serve(windowOf(brief));
     const sent = serveThread([report(1, "Lane ap-7-1 started.", 20), decision]);
-    const { unmount } = renderClosedConversation(taskThread());
+    const sends = answerSends({ ok: true, delivery: "starting", laneKey: "ap-7-1-c1" });
+    renderClosedConversation(taskThread());
     expect(await screen.findByText(decision.body)).toBeVisible();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    sendFromClosed("Go on");
+    await waitFor(() => expect(sends).toEqual([sentAs("Go on")]));
     expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
-    unmount();
+  });
 
-    renderClosedConversation(taskThread({ status: "closed" }));
-    expect(await screen.findByText(decision.body)).toBeVisible();
-    expect(screen.queryByRole("combobox")).toBeNull();
+  it("offers Retry under a thread's card when a closed lane's read was refused", async () => {
+    const reads = serve({ ok: false, code: "slow", error: "omo thread read timed out" }, windowOf(brief));
+    serveThread([decisionCard]);
+    renderClosedConversation(taskThread());
+    expect(await screen.findByText(decisionCard.body)).toBeVisible();
+    expect(await screen.findByText(t.slow)).toHaveAttribute("role", "status");
+    expect(reads).toEqual([ALL]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.getByText(decisionCard.body)).toBeVisible();
+    expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
+    expect(reads).toEqual([ALL, ALL]);
+  });
+
+  it("reads a closed lane again when shown again after a refusal, and not after a good read", async () => {
+    const reads = serve({ ok: false, code: "slow", error: "omo thread read timed out" }, windowOf(brief));
+    serveThread([decisionCard]);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const refused = renderClosedConversation(taskThread(), queryClient);
+    expect(await screen.findByText(t.slow)).toBeVisible();
+    expect(reads).toEqual([ALL]);
+    refused.unmount();
+
+    const read = renderClosedConversation(taskThread(), queryClient);
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(reads).toEqual([ALL, ALL]);
+    read.unmount();
+
+    renderClosedConversation(taskThread(), queryClient);
+    expect(screen.getByText(brief.text)).toBeVisible();
+    // A read started by showing it would be under way already.
+    expect(queryClient.isFetching({ queryKey: ["lane-conversation", "ap-7-1", "closed"] })).toBe(0);
+    expect(reads).toEqual([ALL, ALL]);
   });
 
   it("shows forms without their answer summaries and without marking hidden reports read", async () => {
@@ -1834,11 +2557,11 @@ describe("LaneConversation with the task's thread", () => {
       report(2, "", 40, {
         form: {
           form: { title: "Destination", items: [item] },
-          draft: [], draftAt: null, submitted: { at: BASE + 41, answerId: 3, answers },
+          draft: [], draftAt: null, submitted: { at: BASE + 41, answerId: 3, answers, note: null },
         },
       }),
-      report(3, "Stay here", 41, { author: "user", formOf: { messageId: 2, answers } }),
-      report(4, "Other answer", 42, { author: "user", formOf: { messageId: 1, answers } }),
+      report(3, "Stay here", 41, { author: "user", formOf: { messageId: 2, answers, note: null } }),
+      report(4, "Other answer", 42, { author: "user", formOf: { messageId: 1, answers, note: null } }),
     ]);
     renderConversation({ thread: taskThread() });
     expect(await screen.findByText("Destination")).toBeVisible();
@@ -1849,7 +2572,46 @@ describe("LaneConversation with the task's thread", () => {
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
 
-  it("shows a form as its dialog's content in place, items named Q1 and Q2, and submits it there to stay at its review", async () => {
+  it("puts a file attached to a question without options on the lane's machine and its path into the answer", async () => {
+    serve(windowOf(brief));
+    const item = { question: "Question", details: [], recommend: null, allowText: true };
+    const sent = serveThread([
+      report(2, "", 40, {
+        form: {
+          form: {
+            title: "Sample data",
+            items: [
+              { ...item, id: "Q1", options: [] },
+              { ...item, id: "Q2", options: [], oneTime: true },
+              { ...item, id: "Q3", options: ["Here"] },
+            ],
+          },
+          draft: [], draftAt: null, submitted: null,
+        },
+      }),
+    ]);
+    const other = globalThis.fetch;
+    const files: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (!path.startsWith("/api/supervisor/lanes/ap-7-1/files?")) return other(path, init);
+      files.push(path);
+      return Response.json({ ok: true, path: "/r/briefs/a0001/data.csv" });
+    }));
+    renderConversation({ thread: taskThread() });
+    const picker = await screen.findByLabelText(t.attach, { selector: "input" });
+    const field = screen.getByRole("textbox", { name: en.chat.form.ownAnswer });
+    fireEvent.change(field, { target: { value: "Use this one" } });
+    fireEvent.change(picker, { target: { files: [new File(["a,b"], "data.csv", { type: "text/csv" })] } });
+    await waitFor(() => expect(field).toHaveValue("Use this one\n/r/briefs/a0001/data.csv\n"));
+    expect(files).toEqual(["/api/supervisor/lanes/ap-7-1/files?name=data.csv"]);
+    expect(sent.map((call) => call.name)).not.toContain("submit_chat_form");
+    for (const tab of [/^2\/3/, /^3\/3/]) {
+      fireEvent.click(screen.getByRole("tab", { name: tab }));
+      expect(screen.queryByLabelText(t.attach, { selector: "input" })).toBeNull();
+    }
+  });
+
+  it("shows a form as its dialog's content in place, items named 1/2 and 2/2, and submits it there to stay at its review", async () => {
     serve(windowOf(brief));
     const sent = serveThread([interview]);
     renderConversation({ thread: taskThread() });
@@ -1860,10 +2622,10 @@ describe("LaneConversation with the task's thread", () => {
     // An item's tab is named by its place, then by the mark that says whether it is answered.
     const tabs = within(conversation).getAllByRole("tab");
     expect(tabs).toHaveLength(3);
-    expect(tabs[0]).toHaveAccessibleName(/^Q1\D/);
-    expect(tabs[1]).toHaveAccessibleName(/^Q2\D/);
+    expect(tabs[0]).toHaveAccessibleName(/^1\/2\D/);
+    expect(tabs[1]).toHaveAccessibleName(/^2\/2\D/);
     expect(tabs[2]).toHaveAccessibleName(en.chat.form.review);
-    expect(within(conversation).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent(
+    expect(within(conversation).getByRole("tabpanel", { name: "1/2" })).toHaveTextContent(
       "Which store should the cache use?",
     );
 
@@ -1882,15 +2644,19 @@ describe("LaneConversation with the task's thread", () => {
             { item: "D2", choice: 2, text: null },
           ],
           clientId: expect.any(String),
+          note: null,
         },
       }),
     );
-    // It stays at its review, which takes a correction now, and the form card shows its submitted answers.
-    expect(await within(conversation).findByRole("button", { name: en.chat.form.submitChanges })).toHaveAttribute(
+    // It stays at its review, whose button says the answers are submitted until one changes, and the form card shows
+    // its submitted answers.
+    expect(await within(conversation).findByRole("button", { name: en.chat.form.submittedButton })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    expect(within(conversation).getByText(/Change an answer and submit again to correct it\./)).toBeVisible();
+    expect(
+      within(conversation).getByText(/The form closes once the agent takes the answers; until then, change an answer/),
+    ).toBeVisible();
     expect(within(conversation).getByRole("tab", { name: en.chat.form.review })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -1987,6 +2753,7 @@ describe("LaneConversation with the task's thread", () => {
           body: "d17: Use the existing SQLite store",
           clientId: expect.any(String),
           attachments: [],
+          replyTo: null,
         },
       }),
     );
@@ -2046,7 +2813,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(await screen.findByText(decisionCard.body)).toBeVisible();
     expect(screen.getByRole("radio", { name: /^2\. Redis$/ })).toBeChecked();
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getAllByRole("textbox")).toEqual([closedInput()]);
     expect(screen.queryByRole("button", { name: t.answer })).toBeNull();
   });
 
@@ -2097,9 +2864,9 @@ describe("LaneConversation with the task's thread", () => {
   const requestHead = "[\uC694\uCCAD d479]";
   const requestCard = report(2, `${requestHead} Which branch should the release come from?\nIt blocks the build.`, 40);
 
-  it("shows a request card and posts the owner's own words to the thread while it waits on that request", async () => {
+  it("shows a past request card without a field to answer it", async () => {
     serve(windowOf(brief));
-    const sent = serveThread([requestCard]);
+    serveThread([requestCard]);
     renderConversation({
       thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: `${requestHead} Which branch should the release come from?` }),
     });
@@ -2107,31 +2874,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(await within(conversation).findByText(/Which branch should the release come from\?/)).toBeVisible();
     expect(within(conversation).getByText(en.chat.laneRequest)).toBeVisible();
     expect(within(conversation).queryByText(en.chat.laneDecision)).toBeNull();
-    const field = await within(conversation).findByRole("textbox", { name: t.decisionAnswer("d479") });
-    fireEvent.change(field, { target: { value: "Release from main" } });
-    fireEvent.click(within(field.closest("form")!).getByRole("button", { name: t.answer }));
-    await waitFor(() =>
-      expect(sent).toContainEqual({
-        name: "send_chat_message",
-        args: { place: { thread: THREAD }, body: "d479: Release from main", clientId: expect.any(String), attachments: [] },
-      }),
-    );
-  });
-
-  it("offers no field under a request card once the thread no longer waits on it", async () => {
-    serve(windowOf(brief));
-    serveThread([requestCard]);
-    const { unmount } = renderConversation({ thread: taskThread({ awaitingQuestion: null }) });
-    expect(await screen.findByText(/Which branch should the release come from\?/)).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: t.decisionAnswer("d479") })).toBeNull();
-    unmount();
-
-    serveThread([requestCard]);
-    renderConversation({
-      thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: "[\uC694\uCCAD d480] Another request?" }),
-    });
-    expect(await screen.findByText(/Which branch should the release come from\?/)).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: t.decisionAnswer("d479") })).toBeNull();
+    expect(within(conversation).queryByRole("button", { name: t.answer })).toBeNull();
   });
 
   it("lists the owner's own words to a request under its card, showing their words alone", async () => {
@@ -2195,7 +2938,7 @@ describe("LaneConversation's @ menu", () => {
     fireEvent.mouseDown(screen.getByText("a.ts"));
     expect(input.textContent).toBe("@src/a.ts ");
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(sends).toEqual([{ text: "@src/a.ts" }]));
+    await waitFor(() => expect(sends).toEqual([sentAs("@src/a.ts")]));
   });
 
   it("quotes a picked path that holds a space", async () => {
@@ -2220,7 +2963,7 @@ describe("LaneConversation's @ menu", () => {
     const menu = await screen.findByRole("listbox", { name: t.filesMenu });
     expect(await within(menu).findByText(t.filesRunnerOutdated)).toBeVisible();
     fireEvent.keyDown(composerInput(), { key: "Enter" });
-    await waitFor(() => expect(sends).toEqual([{ text: "@notes" }]));
+    await waitFor(() => expect(sends).toEqual([sentAs("@notes")]));
     expect(reads).toEqual([DIR]);
   });
 
@@ -2245,6 +2988,168 @@ describe("LaneConversation's @ menu", () => {
     typeInComposer("@notes2");
     await waitFor(() => expect(within(menu).getByText(t.filesServerOutdated)).toBeVisible());
     expect(reads).toEqual([DIR]);
+  });
+});
+
+describe("LaneConversation's / menu", () => {
+  const COMMANDS = "/api/supervisor/lanes/ap-7-1/commands";
+  const commands: LaneCommand[] = [
+    { name: "goal", description: "Set the goal" },
+    { name: "todo", description: "Show the to-do list" },
+    { name: "reload-goal" },
+    { name: "skill:goal-review", description: "Review the goal" },
+  ];
+
+  /** Answers the reads of the lane's commands with `reply`; returns the paths read. */
+  function serveCommands(reply: LaneCommandsReply): string[] {
+    const reads: string[] = [];
+    const other = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path !== COMMANDS) return other(path, init);
+        reads.push(path);
+        return Response.json(reply, { status: reply.ok ? 200 : 503 });
+      }),
+    );
+    return reads;
+  }
+
+  const menu = () => screen.queryByRole("listbox", { name: t.commandsMenu });
+  const listed = () =>
+    within(screen.getByRole("listbox", { name: t.commandsMenu }))
+      .queryAllByRole("option")
+      .map((option) => within(option).getAllByText(/./)[0].textContent);
+
+  it("lists the lane's commands with what they do, narrows them, and picks one that takes arguments", async () => {
+    serve(windowOf(brief));
+    const reads = serveCommands({ ok: true, commands });
+    const sends = answerSends({ ok: true, delivery: "delivered", command: { outcome: "started" } });
+    renderConversation();
+    await screen.findByText(brief.text);
+    const input = composerInput();
+
+    typeInComposer("/");
+    await waitFor(() => expect(listed()).toEqual(["/goal", "/todo", "/reload-goal", "/skill:goal-review"]));
+    expect(screen.getByText("Show the to-do list")).toBeVisible();
+    // Names, a skill's too, that start with the text come first.
+    typeInComposer("/go");
+    await waitFor(() => expect(listed()).toEqual(["/goal", "/skill:goal-review", "/reload-goal"]));
+    expect(reads).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.textContent).toBe("/skill:goal-review ");
+
+    typeInComposer("/skill:goal-review the plan");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/skill:goal-review the plan")]));
+    expect(await screen.findByText(t.commandOutcome.started)).toBeVisible();
+  });
+
+  it("stays shut for a / further on, a path and a name no command has, which Enter sends", async () => {
+    serve(windowOf(brief));
+    serveCommands({ ok: true, commands });
+    serveDir({ "": [{ name: "src", dir: true }] });
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("/");
+    await waitFor(() => expect(menu()).not.toBeNull());
+    for (const text of ["look in /", "/repo/src/a.ts", "/goal do /"]) {
+      typeInComposer(text);
+      await waitFor(() => expect(menu()).toBeNull());
+    }
+    // The `@` menu still opens after a command.
+    typeInComposer("/goal @");
+    expect(await screen.findByRole("listbox", { name: t.filesMenu })).toBeVisible();
+    typeInComposer("/nothing");
+    await waitFor(() => expect(menu()).toBeNull());
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/nothing")]));
+  });
+
+  it("offers a command's arguments only after it, found by name or description", async () => {
+    serve(windowOf(brief));
+    serveCommands({ ok: true, commands: [
+      { name: "model", description: "Change the model" },
+      { name: "model acme/large", description: "Big One (current)" },
+      { name: "model acme/small", description: "Little One" },
+      ...commands,
+    ] });
+    const sends = answerSends({ ok: true, delivery: "delivered", command: { outcome: "ran", output: "The model is now acme/small." } });
+    renderConversation();
+    await screen.findByText(brief.text);
+    typeInComposer("/mo");
+    await waitFor(() => expect(listed()).toEqual(["/model"]));
+    typeInComposer("/model ");
+    await waitFor(() => expect(listed()).toEqual(["acme/large", "acme/small"]));
+    typeInComposer("/model little");
+    await waitFor(() => expect(listed()).toEqual(["acme/small"]));
+    const input = composerInput();
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.textContent).toBe("/model acme/small ");
+    await waitFor(() => expect(menu()).toBeNull());
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/model acme/small")]));
+    expect(await screen.findByText("The model is now acme/small.")).toBeVisible();
+  });
+
+  it("asks a running command how it ended, also after a reload, and keeps it past the next text", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    serve(windowOf(brief));
+    const running = { ok: true, delivery: "delivered", command: { outcome: "running" } } as const;
+    const sends = answerSends(running, { ok: true, delivery: "delivered", command: { outcome: "busy" } }, running,
+      { ok: true, delivery: "delivered", command: { outcome: "ran", output: "Compacted the conversation." } });
+    const { unmount } = renderConversation();
+    await screen.findByText(brief.text);
+    typeInComposer("/compact");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.commandOutcome.running)).toBeVisible();
+    typeInComposer("/compact again");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.commandOutcome.busy)).toBeVisible();
+    expect(screen.getByText(t.commandOutcome.running)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(sends).toHaveLength(3);
+    unmount();
+
+    renderConversation();
+    expect(await screen.findByText(t.commandOutcome.running)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByText("Compacted the conversation.")).toBeVisible();
+    expect(new Set([sends[0], sends[2], sends[3]].map((send) => send.clientId)).size).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(sends).toHaveLength(4);
+  });
+
+  it("says why there is no list and sends what was typed", async () => {
+    serve(windowOf(brief));
+    serveCommands({ ok: false, code: "no-bridge", error: "RUNNER_LANE_NO_BRIDGE ap-7-1" });
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("/goal");
+    expect(await screen.findByText(t.commandsNoBridge)).toBeVisible();
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([sentAs("/goal")]));
+  });
+
+  it("shows what a command said, or that it needs the terminal, until the next text is sent", async () => {
+    serve(windowOf(brief));
+    answerSends({ ok: true, delivery: "delivered", command: { outcome: "ran", output: "No goal is set." } });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("/goal show");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText("No goal is set.")).toBeVisible();
+    answerSends({ ok: true, delivery: "delivered", command: { outcome: "terminal" } });
+    typeInComposer("/model x");
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    expect(await screen.findByText(t.commandOutcome.terminal)).toBeVisible();
+    expect(screen.queryByText("No goal is set.")).toBeNull();
   });
 });
 

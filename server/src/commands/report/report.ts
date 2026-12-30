@@ -1,18 +1,20 @@
 // Review reports of a period as Markdown and CSV, rendered from the entries of
 // `review_period` in the time zone of the reader (see `docs/architecture.md`, Review).
 
-import type { ReviewEntry, Task } from "../../../../src/lib/api.ts";
+import type { ReviewEntry, ReviewSummary, Task } from "../../../../src/lib/api.ts";
+import { OUTCOMES } from "../../domain/review.ts";
 import { addDays, midnight, readDay, yearMonth, zoned } from "./calendar.ts";
 import type { TimeZone } from "./calendar.ts";
+import { conclusion } from "./conclusion.ts";
 import {
   activeSeconds,
   estimatedSeconds,
   formatDuration,
   formatEstimate,
   formatSpan,
+  issueRefs,
   nonEmpty,
   oneLine,
-  OUTCOMES,
   outcomeLabel,
   pullRequestRefs,
   pullRequestStats,
@@ -22,7 +24,7 @@ import {
   waitingSeconds,
 } from "./format.ts";
 import type { ReportPeriod } from "./period.ts";
-import { summaryLines, yearInReviewLines } from "./summary.ts";
+import { summaryLines, writtenLines, yearInReviewLines } from "./summary.ts";
 
 export type DueState = "on_time" | "late" | "overdue" | "upcoming";
 
@@ -124,8 +126,9 @@ export class Report {
     return estimated === null || actual === null ? null : [estimated, actual];
   }
 
-  /** The review as Markdown, for pasting into a report. */
-  markdown(): string {
+  /** The review as Markdown, for pasting into a report. It starts with `written`, the summary an agent wrote of the
+   * period, and calls its own summary of the numbers Counts then, as the Recap screen does. */
+  markdown(written: ReviewSummary | null = null): string {
     const period = this.period;
     const lines = [`# ${period.title()}: ${period.label()}`, ""];
     const groups = OUTCOMES.map((outcome) => [outcome, this.entries.filter((entry) => entry.outcome === outcome)] as const)
@@ -134,6 +137,8 @@ export class Report {
       lines.push("No recorded activity.", "");
       return lines.join("\n");
     }
+    if (written !== null) writtenLines(this, lines, written);
+    lines.push(written === null ? "## Summary" : "## Counts", "");
     summaryLines(this, lines, groups);
     if (period.kind === "year") yearInReviewLines(this, lines);
     const months = period.months();
@@ -162,12 +167,12 @@ export class Report {
     if (task.estimate !== null) details.push(`estimate ${formatEstimate(task.estimate)}`);
     const due = nonEmpty(task.dueDate);
     if (due !== null) details.push(`due ${due}`);
-    if (task.issue !== null) details.push(task.issue.url);
+    details.push(...issueRefs(task.refs));
     details.push(...pullRequestRefs(task.refs));
     if (entry.pullRequest !== null) details.push(pullRequestStats(entry.pullRequest));
     lines.push(`- [${typeName(task.taskType)}] ${task.title} (${details.join(", ")})`);
-    const note = nonEmpty(task.completionNote);
-    if (note !== null) lines.push(`  - ${notAdopted ? "Conclusion" : "Note"}: ${oneLine(note)}`);
+    const concluded = conclusion(task);
+    if (concluded !== "") lines.push(`  - Conclusion: ${concluded}`);
     const active = activeSeconds(task.timeline, this.now);
     const waiting = waitingSeconds(task.timeline, this.now);
     if (active !== null && waiting !== null) {

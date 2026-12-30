@@ -1,0 +1,4 @@
+[
+  { "id": "topic-1", "kind": "topic", "query": "reconnect backoff", "expect": [1] },
+  { "id": "sentence-1", "kind": "sentence", "query": "why does the export drop the last row?", "expect": [2, 3] }
+]

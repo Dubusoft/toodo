@@ -4,6 +4,7 @@ import type { DoriConfig, GuardThresholds, PlacementConfig } from "./config.ts";
 import { doneRepos } from "./signals.ts";
 import { LaneOpsError, type LaneOps } from "./lane-ops.ts";
 import { type SampleResult, UNSUPPORTED_SHELL } from "./remote-guard.ts";
+import { waitingLanes } from "./launch-admission.ts";
 import { canLaunch, type LaunchVerdict } from "./routing.ts";
 import type { RunnerRow } from "./runner/hub.ts";
 import type { WorkspaceEntry } from "./runner/protocol.ts";
@@ -20,6 +21,8 @@ export type PlacementInput = {
   readonly machine?: string; readonly cwd?: string; readonly done: string;
   /** The launch task's workspace when it names a machine (launch-service's taskWorkspaceHome). */
   readonly home?: WorkspaceHome;
+  /** The repo (owner/repo or a bare repo name) the lane's worktree is made of, when the Done line does not name it. */
+  readonly repo?: string;
 };
 
 export type Placement = {
@@ -33,11 +36,14 @@ export type Placement = {
   readonly source: "flag" | "runner" | "workspace" | "workspace-machine" | "default";
   /** source runner or workspace-machine: the owner/repo the chosen runner declares or detects. */
   readonly rule?: string;
-  /** Only a default or a repo-less workspace-machine placement may move to a fallback machine. */
+  /** Only a default or workspace-machine placement without `candidates` may move (fallbackMachines). */
   readonly movable: boolean;
   /** source runner or workspace-machine with a repo: the checkout the chosen runner reported for the repo. */
   readonly cwd?: string;
-  /** source runner: false when the owning runner (every candidate, when there are several) is not connected, so the launch holds for it. */
+  /**
+   * source runner: false when the owning runner (every candidate, when there are several) is not connected, so the
+   * launch holds for it. A movable workspace-machine placement that is false moves, and holds only when it cannot.
+   */
   readonly online?: boolean;
   /**
    * source runner, only when two or more runners declare the repo: every declaring runner in candidate order
@@ -49,7 +55,7 @@ export type Placement = {
 };
 
 /** One runner declaring the placed repo: its machine, the checkout it declared, and whether it is connected. */
-export type PlacementCandidate = { readonly machine: string; readonly cwd: string; readonly online: boolean };
+type PlacementCandidate = { readonly machine: string; readonly cwd: string; readonly online: boolean };
 
 /** What one runner reported about its repos (hub `workspaces` column) and whether it is connected now. */
 export type RunnerPlacement = {
@@ -70,6 +76,15 @@ export const runnerPlacements = (rows: readonly RunnerRow[], online: (row: Runne
     ...(row.workspaces.worktreeRoot !== undefined ? { worktreeRoot: row.workspaces.worktreeRoot } : {}),
     ...(row.workspaces.browser !== undefined ? { browser: row.workspaces.browser } : {}),
   }] : []));
+
+/** The checkout `report`'s runner declares or detects of `repo` (owner/repo, or a bare repo name). */
+export const checkoutOf = (report: RunnerPlacement, repo: string): string | undefined => {
+  const wanted = repo.toLowerCase();
+  return [...report.declared, ...report.detected].find((e) => {
+    const found = e.repo.toLowerCase();
+    return wanted.includes("/") ? found === wanted : found.split("/").pop() === wanted;
+  })?.path;
+};
 
 /** Some runner declares workspaces. */
 const declaring = (reports: readonly RunnerPlacement[]): boolean => reports.some((r) => r.declared.length > 0);
@@ -113,40 +128,46 @@ const preferred = <T extends { readonly machine: string }>(candidates: readonly 
 const candidateSource = (machine: string, home: string | undefined): Placement["source"] => (machine === home ? "workspace-machine" : "runner");
 
 /**
- * A repo-less launch's workspace machine: the machine the task's workspace names while its runner is connected; a
- * repo-less lane needs no checkout, so the workspace needs no repository. `repo` is set only when the repository text
- * names an owner/repo that runner declares or detects (as lane-toodo's laneWorkspace matches it).
+ * The workspace machine of a launch whose Done line names no repo: the machine the workspace names while its runner is
+ * connected, whether or not it has the workspace's repository. A lane that needs a worktree (`needsRepo`) keeps it as
+ * its place while it is away too, so that it moves only to a machine with the repository. `repo` is set only when the
+ * repository text names an owner/repo that runner declares or detects (as lane-toodo's laneWorkspace matches it).
  */
-const workspaceMachine = (home: WorkspaceHome | undefined, reports: readonly RunnerPlacement[]): { machine: string; repo?: string } | undefined => {
+const workspaceMachine = (home: WorkspaceHome | undefined, needsRepo: boolean, reports: readonly RunnerPlacement[]): { machine: string; repo?: string } | undefined => {
   const report = home && reports.find((r) => r.machine === home.machine && r.online);
-  if (!home || !report) return undefined;
+  if (!home) return undefined;
+  if (!report) return needsRepo ? { machine: home.machine } : undefined;
   const repository = home.repository?.toLowerCase();
   const entry = repository ? [...report.declared, ...report.detected].find((e) => repository.includes(e.repo.toLowerCase())) : undefined;
   return { machine: home.machine, ...(entry ? { repo: entry.repo } : {}) };
 };
 
-/** The workspace's machine when its connected runner has a checkout (declared or detected) of one of `repos`: the first repo in Done order. */
-const detectedAtHome = (repos: readonly string[], home: WorkspaceHome | undefined, reports: readonly RunnerPlacement[]): { machine: string; repo: string; cwd: string } | undefined => {
-  const report = home && reports.find((r) => r.machine === home.machine && r.online);
+/** The workspace's machine when its runner reported a checkout of one of `repos`: the first repo in Done order. */
+const detectedAtHome = (repos: readonly string[], home: WorkspaceHome | undefined, reports: readonly RunnerPlacement[]): { machine: string; repo: string; cwd: string; online: boolean } | undefined => {
+  const report = home && reports.find((r) => r.machine === home.machine);
   if (!report) return undefined;
   const entries = [...report.declared, ...report.detected];
   for (const repo of repos) {
     const entry = entries.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
-    if (entry) return { machine: report.machine, repo: entry.repo, cwd: entry.path };
+    if (entry) return { machine: report.machine, repo: entry.repo, cwd: entry.path, online: report.online };
   }
   return undefined;
 };
 
 const filled = (s: string | undefined): s is string => typeof s === "string" && s.trim() !== "";
 
+/** The repo the launch's worktree is made of; none for a launch that brings its directory or needs no repo. */
+const worktreeRepo = (input: PlacementInput): string | undefined =>
+  filled(input.cwd) ? undefined : input.repo ?? doneRepos(input.done)[0];
+
 /**
  * --machine wins. Once any runner declares workspaces, a workspace task goes to the runner that declares it (held while
- * that runner is offline) and an undeclared one to `defaultMachine`, unless the task's workspace machine has a connected
- * runner that detects one of its Done repos: then it goes there, in that checkout (`workspace-machine`, not movable).
+ * that runner is offline) and an undeclared one to `defaultMachine`, unless the task's workspace machine detects one of
+ * its Done repos: then it goes there, in that checkout (`workspace-machine`); with a `cwd` only while it is connected.
  * When several runners declare it, all are `candidates` and the preferred online one (the task's workspace machine
  * first, then defaultMachine, else candidate order) is placed; planLaunch picks. Before that, a workspace task stays on
- * this host. A launch with no repo goes to its task's workspace machine whenever that machine's runner is connected
- * (its repository is not needed), else (like anything else) to `defaultMachine`.
+ * this host. A launch whose Done line names no repo goes to its workspace machine (workspaceMachine), else (like
+ * anything else) to `defaultMachine`.
  */
 export const resolvePlacement = (input: PlacementInput, placement: PlacementConfig, reports: readonly RunnerPlacement[] = []): Placement => {
   if (filled(input.machine)) return { machine: input.machine.trim(), source: "flag", movable: false };
@@ -168,11 +189,12 @@ export const resolvePlacement = (input: PlacementInput, placement: PlacementConf
       };
     }
     const detected = detectedAtHome(repos, input.home, reports);
-    if (detected) return { machine: detected.machine, source: "workspace-machine", rule: detected.repo, movable: false, cwd: detected.cwd, online: true };
+    const movable = !filled(input.cwd);
+    if (detected && (detected.online || movable)) return { machine: detected.machine, source: "workspace-machine", rule: detected.repo, movable, cwd: detected.cwd, online: detected.online };
   } else if (workspaceTask) {
     return { machine: LOCAL_MACHINE, source: "workspace", movable: false };
   } else {
-    const home = workspaceMachine(input.home, reports);
+    const home = workspaceMachine(input.home, worktreeRepo(input) !== undefined, reports);
     if (home) return { machine: home.machine, source: "workspace-machine", ...(home.repo !== undefined ? { rule: home.repo } : {}), movable: true };
   }
   return { machine: placement.defaultMachine, source: "default", movable: true };
@@ -183,8 +205,17 @@ export type MachineCheck = {
   readonly machine: string; readonly verdict: LaunchVerdict; readonly summary: string; readonly freeSlots?: number;
   /** Admission inputs from the same observation; absent for an unobservable or offline machine. */
   readonly paneCap?: number; readonly paneCount?: number; readonly paneIds?: readonly string[];
+  /** The names of its panes: a lane's pane has its key, also before the lane's record names the pane. */
+  readonly paneNames?: readonly string[];
   /** placement.maxLanes for this machine, for this host its cores when unset; absent: no lane cap. */
   readonly laneCap?: number;
+  /**
+   * The machine's lanes that only wait for their owner's next message, the longest waiting first. Their panes count as
+   * free in `verdict` and `freeSlots` (not in `paneCount`): a launch that needs one closes it first.
+   */
+  readonly waiting?: readonly string[];
+  /** Whether its free memory is below the floor of a launch, which closing a waiting lane raises. */
+  readonly memoryShort?: boolean;
 };
 
 const freeSlots = (panes: number, t: GuardThresholds): { freeSlots?: number } =>
@@ -240,14 +271,18 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
     return { machine, verdict: { ok: false, reasons: [unobservable(machine, error)] }, summary: "" };
   }
   const s = seen.sample;
+  const paneIds = seen.panes.map((p) => p.pane_id);
+  const paneNames = seen.panes.flatMap((p) => p.label ?? []);
+  const waiting = waitingLanes(config.stateDir, machine, new Set(paneIds));
   const cap = config.placement.maxLanes?.[machine] ?? (machine === LOCAL_MACHINE ? availableParallelism() : undefined);
   const laneCap = cap === undefined ? {} : { laneCap: cap };
   if (machine === LOCAL_MACHINE) {
     const cores = availableParallelism(), limit = cores * LOAD_PER_CORE_MAX;
-    const reasons = [...canLaunch(s, config.guard).reasons, ...(s.load1 > limit ? [`load ${s.load1.toFixed(1)} > ${limit} (${cores} cores x ${LOAD_PER_CORE_MAX})`] : [])];
+    const held = s.panes - waiting.length;
+    const reasons = [...canLaunch({ ...s, panes: held }, config.guard).reasons, ...(s.load1 > limit ? [`load ${s.load1.toFixed(1)} > ${limit} (${cores} cores x ${LOAD_PER_CORE_MAX})`] : [])];
     return {
-      machine, verdict: { ok: reasons.length === 0, reasons }, summary: summaryOf(s.memFreePct, s.diskFreeGb, s.panes), ...freeSlots(s.panes, config.guard),
-      paneCap: config.guard.panesMax, paneCount: s.panes, paneIds: seen.panes.map((p) => p.pane_id), ...laneCap,
+      machine, verdict: { ok: reasons.length === 0, reasons }, summary: summaryOf(s.memFreePct, s.diskFreeGb, s.panes), ...freeSlots(held, config.guard),
+      paneCap: config.guard.panesMax, paneCount: s.panes, paneIds, paneNames, ...laneCap, waiting, memoryShort: s.memFreePct < config.guard.memFreeMinPct,
     };
   }
   const panes = s.panes >= 0 ? seen.panes.length : -1;
@@ -256,9 +291,10 @@ export const checkMachine = async (ops: LaneOps, config: DoriConfig, machine: st
     sample: { os: seen.os, load1: s.load1, memFreePct: s.memFreePct, swapFreeGb: s.swapFreeGb, swapTotalGb: s.swapTotalGb, diskFreeGb: s.diskFreeGb },
   };
   const guard: GuardThresholds = { ...config.guard, ...seen.guard };
+  const held = panes < 0 ? panes : panes - waiting.length;
   return {
-    machine, verdict: machineVerdict(result, panes, guard, machine), summary: summaryOf(s.memFreePct, s.diskFreeGb, panes), ...freeSlots(panes, guard),
-    paneCap: guard.panesMax, paneCount: panes, paneIds: seen.panes.map((p) => p.pane_id), ...laneCap,
+    machine, verdict: machineVerdict(result, held, guard, machine), summary: summaryOf(s.memFreePct, s.diskFreeGb, panes), ...freeSlots(held, guard),
+    paneCap: guard.panesMax, paneCount: panes, paneIds, paneNames, ...laneCap, waiting, memoryShort: s.memFreePct !== -1 && s.memFreePct < guard.memFreeMinPct,
   };
 };
 
@@ -334,39 +370,49 @@ const planCandidates = async (p: Placement, candidates: readonly PlacementCandid
 
 /**
  * The machines a movable placement moves to when its machine holds, in order: the `fallback` machines, after
- * defaultMachine for a workspace-machine placement (it stands in for a default one), never the placed machine itself.
+ * defaultMachine for a workspace-machine placement (it stands in for a default one), never the placed machine itself. A
+ * launch that needs a worktree goes only to a connected machine that can make one (a checkout of its repo and a
+ * worktree root), and after those to every other such machine by label.
  */
-const fallbackMachines = (p: Placement, placement: PlacementConfig): string[] =>
-  [...new Set([...(p.source === "workspace-machine" ? [placement.defaultMachine] : []), ...placement.fallback])].filter((m) => m !== p.machine);
+const fallbackMachines = (p: Placement, input: PlacementInput, placement: PlacementConfig, reports: readonly RunnerPlacement[]): string[] => {
+  const named = [...(p.source === "workspace-machine" ? [placement.defaultMachine] : []), ...placement.fallback];
+  const repo = worktreeRepo(input);
+  const able = repo === undefined ? [] : reports
+    .filter((r) => r.online && checkoutOf(r, repo) !== undefined && (r.machine === LOCAL_MACHINE || filled(r.worktreeRoot)))
+    .map((r) => r.machine).sort((a, b) => a.localeCompare(b));
+  const machines = repo === undefined ? named : [...named.filter((m) => able.includes(m)), ...able];
+  return [...new Set(machines)].filter((m) => m !== p.machine);
+};
 
 /**
- * The machines a launch placed at `p` may go to, in the order planLaunch tries them: none while its owning runner is
- * offline, the online candidates (the workspace's machine, then defaultMachine, first) when several runners declare
- * the repo, the placed machine then its fallback machines for a movable placement, else the placed machine alone.
+ * The machines the launch may go to, in the order planLaunch tries them: none while its owning runner is offline, the
+ * online candidates (the workspace's machine, then defaultMachine, first) when several runners declare the repo, the
+ * placed machine then its fallback machines for a movable placement, else the placed machine alone.
  */
-export const placementTargets = (p: Placement, placement: PlacementConfig): string[] => {
-  if (p.online === false) return [];
+export const placementTargets = (input: PlacementInput, placement: PlacementConfig, reports: readonly RunnerPlacement[]): string[] => {
+  const p = resolvePlacement(input, placement, reports);
+  if (p.online === false && !p.movable) return [];
   if (p.candidates) {
     const online = p.candidates.filter((c) => c.online);
     const first = [p.home, placement.defaultMachine].filter((m): m is string => m !== undefined && online.some((c) => c.machine === m));
     return [...new Set([...first, ...online.map((c) => c.machine)])];
   }
-  return p.movable ? [p.machine, ...fallbackMachines(p, placement)] : [p.machine];
+  return p.movable ? [p.machine, ...fallbackMachines(p, input, placement, reports)] : [p.machine];
 };
 
 /**
- * Places a launch and checks it there; a movable placement on HOLD takes the first `fallback` machine with room. A
+ * Places a launch and checks it there; a movable placement on HOLD takes the first of its fallbackMachines with room. A
  * launch placed on a declaring runner that is offline holds for it unchecked: it never moves to another machine. A repo
  * several runners declare goes to one of those candidates (planCandidates); all of them offline holds like one.
  */
 export const planLaunch = async (input: PlacementInput, placement: PlacementConfig, check: (machine: string) => Promise<MachineCheck>, reports: readonly RunnerPlacement[] = []): Promise<LaunchPlan> => {
   const p = resolvePlacement(input, placement, reports);
   const lines = [placementLine(p)];
-  if (p.online === false) return { placement: p, check: offlineHold(p.machine, p.rule), lines: p.candidates ? [...lines, candidatesLine(p, "none")] : lines };
+  if (p.online === false && !p.movable) return { placement: p, check: offlineHold(p.machine, p.rule), lines: p.candidates ? [...lines, candidatesLine(p, "none")] : lines };
   if (p.candidates) return planCandidates(p, p.candidates, placement, check);
-  const first = await check(p.machine);
+  const first = p.online === false ? offlineHold(p.machine, p.rule) : await check(p.machine);
   if (first.verdict.ok || !p.movable) return { placement: p, check: first, lines };
-  for (const machine of fallbackMachines(p, placement)) {
+  for (const machine of fallbackMachines(p, input, placement, reports)) {
     const next = await check(machine);
     if (next.verdict.ok) return { placement: p, check: next, lines: [...lines, `PLACEMENT_FALLBACK ${p.machine} -> ${machine} (${first.verdict.reasons.join(" | ")})`] };
   }

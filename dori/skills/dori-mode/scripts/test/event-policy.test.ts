@@ -57,32 +57,27 @@ test("the done claim and lane-ending events, a close after a received claim too,
   }
 });
 
-test("an owner's sticky note wakes the lead", () => {
-  expect(eventClass("STICKY_NOTE #3 workspace=none owner fix the login page")).toBe("lead-urgent");
-});
-
 test("a seen-claim close with no task left to finish is digest; one whose task is unfinished stays urgent", () => {
   for (const line of ["LANE_CLOSED alpha closed seen-claim toodo=done https://x", "LANE_CLOSED alpha closed seen-claim toodo=no-task https://x", "LANE_CLOSED alpha closed seen-claim toodo=no-task"]) {
     expect([line, eventClass(line)]).toEqual([line, "lead-digest"]);
   }
   for (const line of [
     "LANE_CLOSED alpha closed toodo=no-task https://x", "LANE_CLOSED alpha closed seen-claim toodo=failed https://x",
-    "LANE_CLOSED alpha closed seen-claim toodo=unmerged", "LANE_CLOSED alpha closed seen-claim toodo=append-failed", "LANE_AUTO_CLOSED alpha closed toodo=no-task",
+    "LANE_CLOSED alpha closed seen-claim toodo=unmerged", "LANE_AUTO_CLOSED alpha closed toodo=no-task",
   ]) expect([line, eventClass(line)]).toEqual([line, "lead-urgent"]);
 });
 
-test("routine PR states, runner link states, a delivered nudge and queueing Toodo moves are engine-only", () => {
+test("routine PR states, runner link states, an old journal's nudge and queueing Toodo moves are engine-only", () => {
   for (const line of [
     "GH_PR acme/app#7 opened sha=abc https://x", "GH_PR acme/app#7 updated sha=abc https://x", "GH_PR acme/app#7 checks_green sha=abc https://x",
     "GH_PR acme/app#7 merged sha=abc https://x", "MERGE_VERIFIED acme/app#7 into dev lane=alpha merge=def https://x",
     "RUNNER_STALE machine=mac no heartbeat for 60 s", "RUNNER_UNREACHABLE machine=mac the runner is alive",
     "RUNNER_UNAVAILABLE runner=mac no admitted connection", "RUNNER_OFFLINE machine=mac runner heartbeat missing for 180 s",
-    "NUDGED alpha 16 min silent, delivery delivered", "NUDGED alpha 16 min silent, delivery unconfirmed",
+    "NUDGED alpha 16 min silent, delivery delivered", "NUDGED alpha 16 min silent, delivery failed; retried each tick",
     "TOODO_TASK_STATUS #14 new->planned workspace=2", "TOODO_TASK_STATUS #14 planned->in_progress workspace=2",
   ]) expect([line, eventClass(line)]).toEqual([line, "engine-only"]);
   // The outcomes the lead still acts on keep their class.
   for (const [line, cls] of [
-    ["NUDGED alpha 16 min silent, delivery failed; retried each tick", "lead-digest"],
     ["TOODO_TASK_STATUS #14 in_review->done workspace=2", "lead-digest"], ["TOODO_TASK_STATUS #14 new->in_progress workspace=2", "lead-digest"],
     ["GH_PR acme/app#7 checks_failing sha=abc https://x", "lead-digest"], ["GH_PR acme/app#7 closed sha=abc https://x", "lead-urgent"],
     ["RUNNER_RESTARTED machine=mac gen=2", "lead-digest"], ["HOST_GUARD OFFLINE machine=mac unreachable", "lead-urgent"],
@@ -94,7 +89,7 @@ test("owner decision answers and failures are urgent; a lane's question opening 
     expect(eventClass(`${kind} d3 lane ap-1-1 details`)).toBe("lead-urgent");
   }
   expect(eventClass("OWNER_DECISION_OPENED d3 lane ap-1-1 question")).toBe("lead-digest");
-  expect(eventClass("OWNER_DECISION_OPENED d3 lane-question ap-1-1 blocking - question; before the owner answers")).toBe("lead-urgent");
+  expect(eventClass("OWNER_DECISION_OPENED d3 lane-question ap-1-1 blocking - question; the form is in the lane's thread")).toBe("lead-digest");
 });
 
 test("a worker machine going OFFLINE wakes the lead; ONLINE is digest; the retired agent kinds have no entry", () => {
@@ -132,7 +127,7 @@ test("LANE_REPORT_LATE follows LANE_REPORT: question, blocked and done are urgen
   for (const kind of ["question", "blocked", "done"]) expect(eventClass(`LANE_REPORT_LATE gone-lane ${kind} text`)).toBe("lead-urgent");
   for (const kind of ["progress", "milestone", "other"]) expect(eventClass(`LANE_REPORT_LATE gone-lane ${kind} text`)).toBe("lead-digest");
   expect(eventKind("LANE_REPORT_LATE gone-lane question q")).toBe("LANE_REPORT_LATE * question");
-  // An open decision's reminder wakes the lead like UNREPORTED and UNHANDLED do.
+  // An open decision's reminder wakes the lead.
   expect(eventClass("UNRESOLVED wait:1 WAIT_DONE alpha ci green")).toBe("lead-urgent");
 });
 
@@ -175,7 +170,6 @@ test.each([
   [{ kinds: { "* merged": "lead-urgent" } }, "* merged"],
   [{ kinds: { "GH_PR  merged": "lead-urgent" } }, "GH_PR  merged"],
   [{ kinds: { INBOUND: "engine-only" } }, "owner messages must reach the lead"],
-  [{ kinds: { STICKY_NOTE: "engine-only" } }, "owner messages must reach the lead"],
   [{ kinds: ["INBOUND"] }, "eventPolicy.kinds"],
   ["lead-urgent", "eventPolicy must be an object"],
 ])("a malformed eventPolicy %j is refused", (raw, message) => {
@@ -183,11 +177,13 @@ test.each([
   expect(() => resolveEventPolicy(raw)).toThrow(message);
 });
 
-test("a sandbox refusal of a recovery, an allowed unsandboxed run and an undelivered sandbox notice wake the lead; other recovery errors stay digest", () => {
+test("a sandbox refusal of a recovery, a failed new start, an allowed unsandboxed run and an undelivered sandbox notice wake the lead; other recovery errors stay digest", () => {
   for (const line of [
     "LANE_RECOVERY_ERROR k1 sandbox-missing: SANDBOX_MISSING k1: lane-sandbox is not on PATH",
     "LANE_RECOVERY_ERROR k1 sandbox-broken: SANDBOX_BROKEN k1: lane-sandbox --check failed",
     "LANE_RECOVERY_ERROR k1 sandbox-unavailable: SANDBOX_UNAVAILABLE k1: machine m2 refused",
+    "LANE_RECOVERY_ERROR k1 agent-profile-missing: AGENT_PROFILE_MISSING k1: runner m2 has no agent profile",
+    "LANE_RECOVERY_ERROR k1 start-failed: k1: hc run failed",
     "SANDBOX_SKIPPED k1: relaunch of a lane recorded without a sandbox", "SANDBOX_NOTICE_ERROR k1 (no discordChannels configured): [sandbox] x",
   ]) expect(eventClass(line)).toBe("lead-urgent");
   for (const line of ["LANE_RECOVERY_ERROR k1 replacement-unconfirmed", "LANE_RECOVERY_ERROR k1 process-info failed: x", "SANDBOX_NOTICE_FALLBACK k1 posted to the owner channel (thread post failed: x)"]) {

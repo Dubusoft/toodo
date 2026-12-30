@@ -76,6 +76,19 @@ test("goalCommand counts only new whole lines: an old 'Goal paused' line does no
   expect(await goalCommand(deps(w), "hc:t1", "/goal pause", PAUSED_SHOWN)).toBe("unconfirmed");
 });
 
+test("goalCommand returns a scrolled transcript to its end, where its line shows, and counts no line that was hidden", async () => {
+  const scrolled = "↓ Jump to latest message · End\n❯ ";
+  const w = world("idle");
+  // scrolled before the command: an old line is hidden; then the guard's read, and a read-back scrolled up again
+  w.screens = [scrolled, "Goal paused\n❯ ", "❯ ", scrolled, "Goal paused\nGoal paused\n❯ "];
+  expect(await goalCommand(deps(w), "hc:t1", "/goal pause", PAUSED_SHOWN)).toBe("confirmed");
+  expect(w.calls.filter((c) => c[0] === "hc" && c[2] === "keys").map((c) => c[4])).toEqual(["end", "end"]);
+  const hidden = world("idle");
+  hidden.screens = [scrolled, "Goal paused\n❯ "];
+  hidden.screen = "Goal paused\n❯ ";
+  expect(await goalCommand(deps(hidden), "hc:t1", "/goal pause", PAUSED_SHOWN)).toBe("unconfirmed");
+});
+
 test("resume confirms 'Goal active' and a running turn, typing nothing more", async () => {
   const w = world("idle");
   w.screens = ["❯ ", "❯ ", "Goal active\n❯ "];
@@ -142,6 +155,19 @@ test("resume: a session with no goal that stays held is held", async () => {
   expect(sentText(w)).toEqual(["/goal resume", RESUME_TEXT]);
 });
 
+test("resume: the idle agent of an owner-driven lane is told nothing and waits, but its cut turn goes on", async () => {
+  const none = "Error: cannot update goal: no goal exists\n❯ ";
+  const idle = world("idle");
+  idle.screens = ["❯ ", "❯ ", none];
+  expect(await resume(deps(idle), "hc:t1", undefined, true)).toEqual({ goal: "confirmed", execution: "waiting" });
+  expect(sentText(idle)).toEqual(["/goal resume"]);
+  const cut = world("idle");
+  cut.screens = ["❯ ", "❯ ", none];
+  cut.screen = ESC_FOOTER;
+  expect(await resume(deps(cut), "hc:t1", undefined, true)).toEqual({ goal: "confirmed", execution: "held" });
+  expect(sentText(cut)).toEqual(["/goal resume", "/resume", RESUME_TEXT]);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 
 
@@ -205,4 +231,8 @@ test("resumeArgv inserts --session before the prompt, and refuses what it cannot
   expect(resumeArgv(["omo", "--model", "{model}"], "abc")).toBeUndefined();
   expect(resumeArgv(["omo", "{prompt}"], "--evil")).toBeUndefined();
   expect(resumeArgv(["omo", "{prompt}"], "a b")).toBeUndefined();
+  expect(resumeArgv(["omo", "--model", "{model}", "{prompt}"], "abc-1", "--fork")).toEqual(["omo", "--model", "{model}", "--fork", "abc-1", "{prompt}"]);
+  expect(resumeArgv(["omo", "{prompt}"], "--evil", "--fork")).toBeUndefined();
+  expect(resumeArgv(["omo", "--fork", "x", "{prompt}"], "abc", "--fork")).toBeUndefined();
+  expect(resumeArgv(["omo", "--model", "{model}"], "abc", "--fork")).toBeUndefined();
 });

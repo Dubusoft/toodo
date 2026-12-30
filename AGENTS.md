@@ -17,7 +17,7 @@ Rules:
 
 - Everything written into the repository is English. No Korean text in tracked files,
   except for user-facing localization resources: the web app's Korean catalog in
-  `src/locales/ko/`.
+  `src/locales/ko/` and the `ko` texts of the stores' release notes in `mobile/release-notes/`.
 - Exception for `dori/`: text Dori writes for its owner stays in that owner's language and
   counts as a localization resource. This covers the Korean report and message templates
   and the strings Dori sends to the owner, plus the translated READMEs
@@ -46,9 +46,9 @@ worktrees, runs coding agents, and opens pull requests, then records the result 
 MCP: `start_task`, notes, `update_task` with status `in_review`, then `complete_task` or
 `conclude_task`. A lane's own status changes move its task too: a done claim sets
 `in_review` with `pr:` refs, a pause or resume of the lane pauses or resumes the task, and
-a not-done objection returns it to `in_progress`. A person or another agent records work
-the same way, through MCP or the web app. The Toodo server itself runs no git, gh, ssh,
-herdr, tmux, or agent CLI.
+a not-done objection, or an owner's message to the lane, returns it to `in_progress`. A
+person or another agent records work the same way, through MCP or the web app. The Toodo
+server itself runs no git, gh, ssh, herdr, tmux, or agent CLI.
 
 Toodo doubles as the record for a year-end performance report: every task status change
 is timestamped and kept as history (planned, started, in review, completed), and the
@@ -106,9 +106,10 @@ Layout:
     server is older than it) the app follows Dori's `displayTimeZone`, else this device's zone;
     saving it also saves Dori's `displayTimeZone` when Dori's config lets the app edit that key,
     so the times Dori writes match. Settings > General also holds the
-    theme and two language settings, and the account menu (the account row at the foot of the
+    theme and, in its Language section, the two language settings (App language and Agent language,
+    Dori's language), and the account menu (the account row at the foot of the
     sidebar, `src/components/account-menu.tsx`) offers the same as a shortcut: the theme and,
-    under Language, the two language settings, plus Dori's usage (Usage, the same as Settings > Dori shows). App language (`get_app_language` /
+    under Language, the two language settings, plus Dori's usage (Usage). App language (`get_app_language` /
     `set_app_language`, the server's `app_language` setting in
     `server/src/storage/app-language.ts`, shared by every device) picks the language of the
     screens: `ko` shows `src/locales/ko/`, `en` shows `src/locales/en/`. While it is unset
@@ -120,7 +121,7 @@ Layout:
     language shown, so it never changes the screens. The menu offers it unset, Korean, or
     English; a language set on the host outside these shows as unset. A key the Korean
     catalog lacks shows its English text. Each catalog has one module per area
-    (`common`, `app`, `tasks`, `details`, `chat`, `settings`, `review`, `alerts`, `sticky`); `en` defines the
+    (`common`, `app`, `tasks`, `details`, `chat`, `settings`, `review`, `alerts`); `en` defines the
     keys and their types (a message with values is a function of them), `ko` is a
     `Partial` of each area. Components read them with `useMessages()` (or `useI18n()` for
     the locale of dates), and a sentence with elements in it is a catalog string with
@@ -137,8 +138,9 @@ Layout:
     service worker and the install offer only on the web. `npm run build:shell` builds
     `dist-web` with relative asset URLs for the shells; the default build is unchanged.
   - `src/web/`: browser modules the bindings and the app use to talk to `toodo-server`:
-    commands (`core.ts`), events over SSE (`event.ts`), server access and devices,
-    connection state, Web Push, and install prompts. PWA artwork is in `src/web/pwa/`.
+    commands (`core.ts`), events over SSE (`event.ts`), the streams all tabs share over plain HTTP
+    (`stream-hub.ts`, in a SharedWorker), server access and devices, connection state, Web Push,
+    and install prompts. PWA artwork is in `src/web/pwa/`.
 - `server/`: the Toodo server on Bun (`toodo-server`). It was ported from a Rust server,
   now removed, and keeps its database, messages, and answers byte for byte.
   - `server/src/storage/database.ts`: `bun:sqlite` connections: one writer and a
@@ -147,17 +149,18 @@ Layout:
     database from `BASELINE_SCHEMA_VERSION` up to `SCHEMA_VERSION` with `MIGRATIONS`, and
     the reader opens only `SCHEMA_VERSION` (see **Schema Changes** below).
   - `server/src/storage/storage.ts`: `Storage`, the storage operations on one connection
-    (workspaces, guidelines, tasks and their dependencies, status history, waits, notes,
+    (workspaces, tasks and their dependencies, status history, waits, notes,
     criteria, search, and related links), each module beside its tests.
     Failures are a `StorageError` (`errors.ts`).
-  - `server/src/storage/` chat, device, push, OAuth, review, backup, and import modules:
-    functions over a connection that take the time they act at. Staging a backup migrates
-    it to `SCHEMA_VERSION` first.
+  - `server/src/storage/` chat, device, push, decision notification (`decision-alerts.ts`), OAuth, review,
+    backup, and import modules: functions over a connection that take the time they act at. Staging a
+    backup migrates it to `SCHEMA_VERSION` first.
   - `server/src/storage/schema.sql`: the baseline schema (version 56), never edited;
     `server/src/storage/testing.ts` creates the storage tests' databases from it.
-  - `server/src/commands/`: the commands over `Storage`: workspaces, guidelines, tasks,
+  - `server/src/commands/`: the commands over `Storage`: workspaces, tasks,
     issues, chat, backups, the update check, completion, and reviews (`review.ts`, saved
-    reviews in `snapshots.ts`, and the Markdown and CSV reports in `report/`, which reads
+    reviews in `snapshots.ts`, summaries of periods in `review-summaries.ts`, and the
+    Markdown and CSV reports in `report/`, which reads
     days and time zones through Temporal in `report/calendar.ts`). Each is typed
     `Command<"<name>">` from `Commands` in `src/lib/api.ts` (`AsyncCommand` when it waits
     on the network, or with `Args` and `Reply` when it takes more state than `Storage`),
@@ -175,9 +178,12 @@ Layout:
     app's `src/web/activity.ts`), and sending with retries and the per-device deadline
     (`push.ts`, posting and send errors in `transport.ts`), delivery to every device and the
     test notification (`deliver.ts`), the change worker that holds chat notifications for the
-    other devices meanwhile (`worker.ts`), and checking a browser's subscription
-    (`subscription.ts`), the same for both kinds of device. Its HTTP routes are
-    in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among them.
+    other devices meanwhile and clears those of finished decisions (`worker.ts`, `docs/push-gateway.md`),
+    and checking a browser's subscription (`subscription.ts`), the same for both kinds of device.
+    `registrations.ts` registers
+    apps at the gateway and deletes revoked or replaced device handles there, with retries.
+    Its HTTP routes are in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among
+    them.
   - `server/src/http/`: the HTTP surface on one `Bun.serve` port (`server.ts`): every
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with
@@ -197,7 +203,9 @@ Layout:
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the
     Dori status panel's latest snapshot and its stream (`supervisor-status.ts`), the
     scheduled jobs panel's requests, which the host hands to the supervisor
-    (`supervisor-schedules.ts`), Settings > Dori's computer requests and job stream, which
+    (`supervisor-schedules.ts`), requests for a review summary from Dori's lead, handed over the same way
+    (`review-summary-request.ts`), the pause and resume of a task's lanes, which the supervisor confirms before the
+    task's status changes (`task-lanes.ts`), Settings > Agent's computer requests and job stream, which
     the host hands to and relays from the supervisor (`machines.ts`), the downloads and the
     enrollment exchange of a computer added by a pasted command (`runner-enroll.ts`), remote
     access through toodo.dev, which the host runs and only this machine may switch
@@ -265,7 +273,7 @@ Layout:
   (`wire.ts`), the Noise NX handshake on @noble (`noise.ts`), and sessions (`session.ts`).
   `host/src/cli.ts`
   is the `toodo` command, the owner's one command on the host (`update`, `status`, `quota`,
-  `doctor`, `logs`, `restart`, `review`, `service install`), linked from `package.json`;
+  `doctor`, `review`, `service install`), linked from `package.json`;
   `update`, `status`, `quota`, and `doctor` run dori's CLI in the same checkout rather than
   copying it. `dori` stays the internal CLI of the lead, lanes, and runners.
 - `dori/`: Dori, the executor that runs coding agents in lanes and reports to Toodo, moved
@@ -327,11 +335,16 @@ Run from the repository root unless noted. Package manager is npm.
   (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, `ToodoFiles`, and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
-  environment. The `Android` workflow (`.github/workflows/android.yml`) builds the signed AAB from the
-  `ANDROID_UPLOAD_*` secrets and, on a push to `main` (not `dev`) once the `PLAY_UPLOAD` variable is `true`,
-  uploads it to Play's internal testing track (`PLAY_RELEASE_STATUS`, default `completed`); the first AAB is
-  uploaded by hand in Play Console. iOS push needs APNs signing for the app and its `NotificationService`
-  extension, which share a keychain group (`docs/push-gateway.md`, The iOS App); Android push
+  environment. The version in `mobile/package.json` decides store releases (`.github/workflows/mobile-release.yml`): a
+  push to `main` that raises it runs the `iOS` and `Android` workflows with `submit`, which submit the apps to App
+  Review and to Play's production track, released on approval; a push to `dev` that changes it uploads the dev test app
+  (channel `dev`) to Play's internal testing track. Any other push starts no store build, and a run started by hand
+  without `submit` stops at TestFlight or internal testing. The "What's new" text is in `mobile/release-notes/`
+  (`<version>.json`, else `default.json`). Uploads to Play need the `PLAY_UPLOAD` variable to be `true`
+  (`PLAY_RELEASE_STATUS`, default `completed`, applies to internal testing); the first AAB is uploaded by hand in Play
+  Console. See `docs/architecture.md`, Mobile releases.
+  iOS push needs APNs signing for the app and its `NotificationService` extension, which share a keychain
+  group (`docs/push-gateway.md`, The iOS App); Android push
   opens envelopes in `ToodoMessagingService` with the key `ToodoPushKey` creates (`docs/push-gateway.md`,
   The Android App) and needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.
 - Dev / build (desktop shell, in `desktop/`): `npm run tauri dev`, `npm run tauri build`
@@ -341,6 +354,9 @@ Run from the repository root unless noted. Package manager is npm.
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
 - Test (push gateway Worker): `npm run test:push`
+- Search benchmark: `bun scripts/search-eval.ts --db <file> --questions <file.json> [--json <out>]
+  [--time]` (`docs/architecture.md`, Search benchmark); real databases and questions stay outside
+  the repository
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
 - Dev (relay Worker): `npm install`, then
   `npx wrangler dev --local-upstream 127.0.0.1:8787 --var LINK_CHECK:off` in `relay/`; see
@@ -356,6 +372,9 @@ Run from the repository root unless noted. Package manager is npm.
 - Server: `bun server/src/main.ts` (creates the database of `TOODO_DATA_DIR` when it is
   missing)
 - Audit (dependencies): `npm audit`
+- Mobile app version: `npm run bump:mobile <major|minor|patch|X.Y.Z>` (raises `mobile/package.json`'s version and
+  records the native side in `mobile/native-version.json`), `npm run check-mobile-version` (fails when native code
+  changed without a new mobile version; the bundle script and the `Android` and `iOS` workflows run it)
 
 After changing a command signature, change `src/lib/api.ts` with the server; `npm run
 typecheck` fails while the two disagree, and `server/src/http/rpc.test.ts` checks that the
@@ -383,9 +402,28 @@ migrated to, which `server/src/storage/schema.sql` creates. Change it with a mig
 - Before UI work, read the Astryx docs through the project-pinned CLI
   (`npm run astryx -- search '<what>'`, `npm run astryx -- component <Name>`,
   `npm run astryx -- docs <topic>`) rather than the package files or a global install.
+- On phone widths, give buttons and rows a touch target of at least 44px with the patterns the app already uses
+  (`max-md:min-h-11`, `max-md:gap-2`, `pointer-coarse:*`). Text links inside prose are exempt.
+- Wrap a long name with hyphens or slashes in `breakAtHyphens` (`src/components/break-at-hyphens.tsx`) where it would
+  otherwise break in the middle of a word.
+- When a change leaves a locale key unused, remove it from both `src/locales/en` and `src/locales/ko`.
+- Keep comment lines you add or edit within 120 columns.
+- When a change alters behavior a test pins on purpose, update the expected values. Do not weaken, skip, or delete the
+  test, or change its inputs to hide the difference.
+- Tests use no fixed sleeps or real timers: inject the clock and the sleep. Dori's tests also stay off the network and
+  out of the real `~/.toodo`; they work in `mkdtemp` directories.
+- Text from GitHub events is untrusted: Dori's event lines carry only numbers, logins, and URLs. No token may reach an
+  event line, a log line, an error message, or a command's arguments.
+- Write docs as short descriptions of how things work now, without the history of the change. Keep the four Dori
+  READMEs (`dori/README*.md`) in step with each other.
 - Commit messages: imperative mood, English, e.g. `Add decision notes to the review report`.
-- Do not commit secrets, SSH keys, or host-specific paths.
+- This repository is public. Do not commit secrets, SSH keys, internal hostnames, or host-specific paths, and keep
+  private conversations, usage and cost numbers, and plan or review documents out of it.
 - Treat the task DAG as an invariant: reject edges that would create a cycle.
+- The lane sandbox is a minimal safety net. It refuses only what cannot be undone (deleting files outside the
+  work areas, overwriting Toodo's own state and keys) and the ways around that; everything else stays open. When
+  it gets in the way of work, open it in the sandbox scripts instead of adding a `dori` or `toodo` command that
+  wraps or relays git, gh or a shell.
 - Keep execution out of Toodo: the server stores what an executor reports (status,
   notes, refs) and does not call git, gh, ssh, herdr, tmux, or agent CLIs. The only
   outside call is the HTTP GET of a `url` completion criterion.

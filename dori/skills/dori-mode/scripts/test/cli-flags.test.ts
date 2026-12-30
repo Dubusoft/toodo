@@ -30,7 +30,7 @@ test("an unknown flag is refused before the command runs, a known one is not", (
   const typo = await cli(dir, ["close", "nolane", "--forse"]);
   expect(typo.code).toBe(2);
   expect(typo.err).toContain("unknown option --forse");
-  const known = await cli(dir, ["close", "nolane", "--force"]);
+  const known = await cli(dir, ["close", "nolane", "--cancelled", "--reason", "x", "--force"]);
   expect(known.code).toBe(1);
   expect(known.err).toContain('no registered lane "nolane"');
 }));
@@ -38,16 +38,16 @@ test("an unknown flag is refused before the command runs, a known one is not", (
 test("staleDoriFlags finds removed flags in a dori mention and leaves prose, other tools and unchecked commands alone", () => {
   const known = doriCommandFlags();
   const text = [
-    "- Post it with dori reported <key> --final --thread <id>(the close button). Then check the thread.",
-    "run dori reported <key> --append TEXT --no-redirect",
-    "- `dori reported` no longer has --final/--thread",
-    "dori reported <key> --append TEXT --owner none --next none; gh pr create --fill",
-    "post a result (or dori reported <key>), or answer with --handles <id>",
-    "dori decision <id> --whatever && dori nosuch --x",
+    "- Settle it with dori resolved <id> --final --thread <id>(the close button). Then check the thread.",
+    "run dori resolved <id> --note TEXT --no-redirect",
+    "- `dori resolved` no longer has --final/--thread",
+    "dori resolved <id> --note TEXT; gh pr create --fill",
+    "settle it (or dori resolved <id>), or answer with --handles <id>",
+    "dori merge <id> --whatever && dori nosuch --x",
   ].join("\n");
   expect(staleDoriFlags(text, known)).toEqual([
-    { line: 1, command: "reported", flags: ["final", "thread"] },
-    { line: 2, command: "reported", flags: ["no-redirect"] },
+    { line: 1, command: "resolved", flags: ["final", "thread"] },
+    { line: 2, command: "resolved", flags: ["no-redirect"] },
   ]);
   expect(known.get("claim-done")?.has("evidence")).toBe(true);
   expect(known.get("close")?.has("help")).toBe(true);

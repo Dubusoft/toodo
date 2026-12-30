@@ -76,8 +76,10 @@ const READ_TOOLS = new Set([
   "list_tasks",
   "search_tasks",
   "get_task",
-  "get_guidelines",
+  "get_task_context",
+  "get_task_document",
   "review_report",
+  "get_review_summary",
 ]);
 const WRITE_TOOLS = new Set([
   "create_workspace",
@@ -93,12 +95,12 @@ const WRITE_TOOLS = new Set([
   "remove_criterion",
   "check_criterion",
   "add_progress_note",
+  "put_task_document",
   "report_blocker",
+  "close_note",
   "pause_task",
   "wait_task",
-  "add_guideline",
-  "update_guideline",
-  "remove_guideline",
+  "save_review_summary",
 ]);
 
 /** Why a chat app whose grant has `scopes` may not call tool `name`, or `null` when it may.

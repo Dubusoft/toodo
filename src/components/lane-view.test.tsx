@@ -4,15 +4,16 @@ import { act, fireEvent, render as renderBare, screen, within } from "@testing-l
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpenThreadInChat } from "@/components/chat/conversation";
 import { LaneWatch } from "@/components/lane-watch";
-import { LaneView, LoneLane, showTaskWork, TaskWithLane } from "@/components/lane-view";
+import { LaneView, LoneLane } from "@/components/lane-view";
+import { showTaskWork, TaskWithLane } from "@/components/task-with-lane";
 import {
   commands,
   type ChatAttachment,
   type ChatMessage,
   type ChatThread,
   type ChatView,
+  type LaneEndReply,
   type LaneTerminalCloseReason,
-  type ManualLaneEndReply,
   type ManualLaneStartReply,
   type Task,
   type TaskId,
@@ -171,7 +172,6 @@ function chatThread(id: number, overrides: Partial<ChatThread> = {}): ChatThread
     lastMessage: null,
     awaitingAt: null,
     awaitingQuestion: null,
-    stickyNoteId: null,
     ...overrides,
   };
 }
@@ -186,7 +186,6 @@ function chatTask(id: number, overrides: Partial<Task> = {}): Task {
     description: "",
     status: "in_progress",
     dependsOn: [],
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],
@@ -198,6 +197,7 @@ function chatTask(id: number, overrides: Partial<Task> = {}): Task {
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     timeline: [],
     milestones: {
       plannedAt: null,
@@ -262,6 +262,7 @@ const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()):
       ageMin: 12,
       progress: "writing the view",
       prUrl: "https://github.com/o/r/pull/9",
+      omoSession: "ses_7f3a-91c2",
       screen,
     },
     { key: "solo", status: "paused", task: null, machine: "local", model: null, ageMin: 3, progress: null, screen: null },
@@ -474,6 +475,8 @@ describe("LaneView of a working lane", () => {
     fireEvent.click(lane.getByRole("button", { name: /^Details/ }));
     const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
     expect(facts.getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/o/r/pull/9");
+    expect(facts.getByText(en.details.lane.omoSession)).toBeInTheDocument();
+    expect(facts.getByText("ses_7f3a-91c2")).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     // Its terminal shows in a tab beside the conversation the view opens on.
     await showTerminal();
@@ -485,6 +488,16 @@ describe("LaneView of a working lane", () => {
     expect(lane.getByText(/^Screen as of .* ago$/)).toBeInTheDocument();
     expect(lane.queryByText(/^Updated/)).toBeNull();
     expect(lane.queryByText("Live")).toBeNull();
+  });
+
+  it("shows no omo session fact for a lane that names none", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    const lane = await showLane("solo");
+    fireEvent.click(lane.getByRole("button", { name: /^Details/ }));
+    const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
+    expect(facts.getByText(en.details.lane.key)).toBeInTheDocument();
+    expect(facts.queryByText(en.details.lane.omoSession)).toBeNull();
   });
 
   it("watches the terminal of a lane claimed done live", async () => {
@@ -564,8 +577,9 @@ function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; 
       }
       if (path.endsWith("/end")) {
         endings.push({ path, body: JSON.parse(String(init.body)) });
-        return ends.shift() ?? Response.json({ outcome: "ended" } satisfies ManualLaneEndReply);
+        return ends.shift() ?? Response.json({ outcome: "ended" } satisfies LaneEndReply);
       }
+      if (path.startsWith("/api/rpc/")) return new Response("Toodo API: not found.\n", { status: 404 });
       controls.push(`${init.method ?? "GET"} ${path}`);
       return init.method === "POST"
         ? (replies.shift() ?? Response.json(LEASE))
@@ -722,7 +736,6 @@ describe("TaskWithLane of a manual Start", () => {
       description: "",
       status: "planned",
       dependsOn: [],
-      issue: null,
       estimate: null,
       dueDate: null,
       labels: [],
@@ -734,6 +747,7 @@ describe("TaskWithLane of a manual Start", () => {
       wait: null,
       autopilot: false,
       autopilotAt: null,
+      resumeRequestedAt: null,
       timeline: [],
       milestones: {
         plannedAt: null,
@@ -827,12 +841,13 @@ function modalDialogs() {
   };
 }
 
-describe("LaneView end of a web-manual lane", () => {
+describe("LaneView end of a lane", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
   beforeAll(modalDialogs);
 
-  const ended = en.details.lane.controlEnded.ended;
+  const ended = en.details.lane.laneEnded;
+  const exited = en.details.lane.controlEnded.ended;
 
   it("ends the lane of its task only once confirmed, then says it ended and offers neither control nor End lane", async () => {
     const lane = await showStartedLane();
@@ -850,7 +865,7 @@ describe("LaneView end of a web-manual lane", () => {
   });
 
   it("says why an end was not confirmed, and ends the lane when tried again", async () => {
-    const lane = await showStartedLane([Response.json({ outcome: "unconfirmed", detail: "runner unreachable" } satisfies ManualLaneEndReply)]);
+    const lane = await showStartedLane([Response.json({ outcome: "unconfirmed", detail: "runner unreachable" } satisfies LaneEndReply)]);
     fireEvent.click(await screen.findByRole("button", { name: "End lane" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("runner unreachable");
@@ -870,9 +885,8 @@ describe("LaneView end of a web-manual lane", () => {
     await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
 
     lane.closeControl("ended");
-    expect(await screen.findByText(ended)).toHaveAttribute("role", "status");
+    expect(await screen.findByText(exited)).toHaveAttribute("role", "status");
     expect(screen.queryByRole("button", { name: "Type here" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -884,7 +898,40 @@ describe("LaneView end of a web-manual lane", () => {
     lane.closeControl("lost");
     expect(await screen.findByRole("button", { name: "Type here" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
-    expect(screen.queryByText(ended)).toBeNull();
+    expect(screen.queryByText(exited)).toBeNull();
+  });
+});
+
+describe("LaneView end of any open lane", () => {
+  beforeAll(modalDialogs);
+
+  it.each<[string, SupervisorLaneStatus]>([
+    ["working", "working"], ["paused", "paused"], ["done claimed", "done-claimed"], ["not done", "not-done"],
+  ])("ends an autopilot lane that is %s with one confirmation, beside its conversation", async (_name, status) => {
+    const lane = serveStart();
+    const shown = snapshot();
+    lane.publish({ ...shown, lanes: shown.lanes.map((each) => (each.key === "ap-7-1" ? { ...each, status } : each)) });
+    render(
+      <ul>
+        <LiveLane laneKey="ap-7-1" />
+      </ul>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "End lane" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
+    expect(await screen.findByText(en.details.lane.laneEnded)).toHaveAttribute("role", "status");
+    expect(lane.endings).toEqual([{ path: "/api/lanes/ap-7-1/end", body: { task: 7 } }]);
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
+  });
+
+  it("offers no end of a closed lane", async () => {
+    serveStart().publish(snapshot());
+    render(
+      <ul>
+        <LiveLane laneKey="ap-9-1" />
+      </ul>,
+    );
+    expect(await screen.findByText(en.app.machines.laneStatus.closed)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
   });
 });
 
@@ -948,7 +995,6 @@ describe("LaneView takeover of an autopilot lane", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(lane.controls).toEqual([]);
     expect(screen.queryByRole("button", { name: t.takeControl })).toBeNull();
-    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
 
     await takeOver(lane);
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -957,7 +1003,6 @@ describe("LaneView takeover of an autopilot lane", () => {
     lane.readyControl();
     expect(await screen.findByText(t.inControl)).toBeInTheDocument();
     expect(screen.getByText(t.takenOverNote)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: t.releaseTakeover }));
     expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
@@ -1086,7 +1131,7 @@ describe("LaneView conversation", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string, init: RequestInit = {}) => {
-        if (path === "/api/supervisor/lanes/ap-7-1/conversation?after=0") {
+        if (path === "/api/supervisor/lanes/ap-7-1/conversation?after=0&outputs=ask&sessions=all") {
           reads.push(path);
           const read = { ok: true, conversation: { entries: [brief], more: false, state: "running" } } satisfies LaneConversationReply;
           return Response.json(read);
@@ -1118,7 +1163,7 @@ describe("LaneView conversation", () => {
     expect(conversation).toBeChecked();
     expect(await lane.findByText(brief.text)).toBeVisible();
     expect(lane.getByRole("combobox", { name: message })).toBeVisible();
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-7-1/conversation?after=0"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-7-1/conversation?after=0&outputs=ask&sessions=all"]);
     const recent = lane.getByLabelText("Recent screen of ap-7-1");
     expect(recent).not.toBeVisible();
 
@@ -1164,7 +1209,7 @@ describe("LaneView conversation", () => {
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.click(await lane.findByRole("button", { name: t.conversation.openTerminal }));
-    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(sends).toEqual([{ text: "Ship it", clientId: expect.any(String) }]);
     expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
 
     fireEvent.click(lane.getByRole("radio", { name: t.conversation.title }));
@@ -1431,8 +1476,9 @@ describe("LaneView workflow and subagents", () => {
     // width.
     const view = screen.getByRole("region", { name: "Lane ap-7-1" });
     expect(view).toHaveClass("grid-cols-2");
-    expect(panels.parentElement).toHaveClass("col-span-2");
-    expect(panels.parentElement).toContainElement(lane.getByRole("button", { name: /^Details/ }));
+    const facts = panels.parentElement!;
+    expect(facts.parentElement).toHaveClass("col-span-2");
+    expect(facts).toContainElement(lane.getByRole("button", { name: /^Details/ }));
     const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
     expect(workflow.parentElement).toBe(view);
     expect(workflow.previousElementSibling).toContainElement(talk);
@@ -1648,7 +1694,7 @@ describe("LoneLane with a saved workflow", () => {
     );
     expect(lane.queryByRole("heading", { name: "Subagents" })).toBeNull();
     expect(lane.queryByRole("combobox")).toBeNull();
-    await vi.waitFor(() => expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]));
+    await vi.waitFor(() => expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]));
   });
 
   it("on a wide window shows the closed lane's conversation and its saved workflow side by side, read once and read only", async () => {
@@ -1662,7 +1708,7 @@ describe("LoneLane with a saved workflow", () => {
     // Read as the lane left it, once, with no version to follow, and with no composer to message the closed lane.
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     expect(within(conversation).getByText("Add the Conversation tab.")).toBeVisible();
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]);
     expect(lane.queryByRole("combobox")).toBeNull();
 
     const heading = await lane.findByRole("heading", { name: "Workflow" });
@@ -1676,7 +1722,7 @@ describe("LoneLane with a saved workflow", () => {
     const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
     expect(workflow.parentElement).toBe(view);
     expect(workflow.previousElementSibling).toContainElement(conversation);
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]);
   });
 
   it("on a wide window shows the closed lane's conversation beside its saved workflow, though the workflow was chosen last", async () => {
@@ -1709,7 +1755,7 @@ describe("LoneLane with a saved workflow", () => {
     fireEvent.click(panels.getByRole("radio", { name: t.conversation.title }));
     expect(conversation).toBeVisible();
     expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
-    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation?outputs=ask&sessions=all"]);
   });
 });
 

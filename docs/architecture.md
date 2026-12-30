@@ -41,32 +41,6 @@ directory or a repository; a channel or a project fits too.
 MCP tools: `list_workspaces`, `create_workspace`, `update_workspace`,
 `archive_workspace`.
 
-A workspace also holds **guidelines**, which agents read before working on one of its
-tasks. Each entry has an `id`, its `workspaceId`, a `kind`, an `effect`, a Markdown `body`
-(trimmed, not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
-
-- `rule`: set by the owner; agents must follow it and change it only when the user asks.
-- `memory`: a durable lesson or fact about the workspace, often recorded by an agent.
-
-A guideline with no workspace (`workspaceId: null`) is **global**: it applies to every
-workspace. Only the owner writes global guidelines, in Settings > AI guidelines.
-A workspace's **effective** guidelines are the global ones plus its own, listed global
-rules, workspace rules, global memories, then workspace memories, each by ascending id.
-A workspace's own list alone is rules first, then memories. `get_task` and the
-`start_task` reply include the effective guidelines of the task's workspace, or only the
-global ones when that workspace is archived. Removing a workspace removes its own
-guidelines and leaves the global ones.
-
-A memory's `effect` records how it bore on the work, as an agent rated it with
-`update_guideline` after a task: `unrated` (the default), `helped`, `no_effect`, or
-`harmful`. A rule is always `unrated`, and rating one is refused. A memory rated
-`no_effect` or `harmful` is **pruned**: `get_task`, the `start_task` reply, and Dori's lane
-brief leave it out, while `get_guidelines` and the web app still list it with its effect,
-so it can be rewritten, rated again, or removed. Changing a memory without an effect keeps
-the stored one.
-
-MCP tools: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
-
 ### Task Types
 
 A fixed set; users can't define their own types for now.
@@ -91,21 +65,31 @@ A unit of work inside a workspace.
 | `id` | Stable identifier. |
 | `workspaceId` | Owning workspace. `move_task` (or the workspace picker in the task's details) moves a task, in any status, into another live workspace; everything else about the task stays, since its links and refs may cross workspaces anyway. |
 | `type` | Kind of change, one of the [task types](#task-types). |
-| `title`, `description` | What the task is for. The description is GitHub-flavored Markdown with `## Purpose` and `## Background` sections. |
+| `title`, `description` | What the task is for. |
 | `estimate` | Optional expected size: an amount greater than 0 in `hours`, `days` (24 hours), `weeks` (7 days), or `months` (30 days) of active work. Reviews compare it with the task's active time. |
 | `dueDate` | Optional calendar day (`YYYY-MM-DD`) the task should be done by. It's met when the task is completed before the end of that day in local time. |
 | `labels` | Free text such as a project or goal; each trimmed, at most 40 characters, without commas, at most 20 per task. |
 | `autopilot`, `autopilotAt` | Whether the task is marked for autopilot, and since when: an executor may take it up on its own once it is ready. Set on creation or edit, by the user in the app or by an agent the user asked; `list_tasks` with `autopilot: true` lists the marked tasks. Toodo stores the mark and never starts work itself. |
+| `resumeRequestedAt` | When the user asked, with Resume in the app, that autopilot run the paused task again; `null` when nobody did or once its status changed. While it is set, the task stays `planned` and shows as waiting to start; see [workflow.md](workflow.md#3-start). |
 | `status` | `planned`, `in_progress`, `in_review`, or `done`; see [workflow.md](workflow.md#task-states). |
 | `resolution` | How a `done` task ended: `completed`, `not_adopted` (concluded without adopting it), or `merged` (historic, for tasks completed before the tracker-only model); `null` for every other status. |
 | `dependsOn` | IDs of tasks that must be done first; see [Task Dependencies](#task-dependencies-dag). |
 | `related` | IDs of [related tasks](#related-tasks). |
-| `issue` | A reference to a linked GitHub issue, stored with `link_issue`. Toodo doesn't create issues. |
+| `issue` | A linked GitHub issue that a task may carry. Toodo doesn't create issues; record an issue as a ref. |
 | `refs` | Where the work is tracked or discussed; see [Refs](#refs). |
 | `notes` | Progress, blocker, and decision notes; see [Notes](#notes). |
-| `completionNote` | What was written about the outcome of a `done` task. For a `not_adopted` task it's the required conclusion: why the work isn't adopted. |
+| `completionNote` | The conclusion of a `done` task; required for a `not_adopted` one. |
 | `criteria` | Completion criteria; see [Completion Criteria](#completion-criteria). |
 | `timeline` | Status history; see [Task Timeline](#task-timeline). |
+
+What belongs in each field, and what doesn't, is defined once, in
+[`server/src/mcp/shared/fields.md`](../server/src/mcp/shared/fields.md), which every agent reads.
+
+Long texts such as reports are **documents** (table `task_documents`, one per task, name, and
+source such as `lane:<key>`; `source` is empty when there is none). `put_task_document`
+writes one: a changed body replaces the old one and raises `revision`, the same body changes nothing. A task holds at most
+20, each up to 256 KiB. They aren't part of a task in lists: `get_task` names them, and
+`get_task_document` reads one in parts.
 
 Tasks completed before the tracker-only model may also carry a pull request snapshot and
 commit records. Those are kept read-only for past reviews; nothing new is recorded in
@@ -122,11 +106,10 @@ them.
   workspaces. Readiness is derived from the DAG whenever it's needed and is not a status.
 - `start_task` is rejected while a prerequisite isn't done; the message names it.
   Dependents can be planned at any time.
-- A task concluded as `not_adopted` doesn't release its dependents: they stay blocked
-  until the dependency is removed or replaced, or its outcome is corrected to adopted
-  (Set outcome, or `conclude_task` with `shipped_with`). The correction is kept as an
-  adoption record, since the status history doesn't change, and announces the dependents
-  it makes ready.
+- A `done` task releases its dependents whatever its resolution: `completed`, `merged`, or
+  `not_adopted`. Concluding work as `not_adopted` means it turned out not to be needed, so
+  it no longer holds anything back. Correcting an outcome later (Set outcome, or
+  `conclude_task` with `shipped_with`) changes neither the status history nor readiness.
 - Dependencies change while a task is `planned` or `in_progress`. A new prerequisite that
   isn't done pauses an `in_progress` task in the same transaction (back to `planned`,
   with a status event naming the prerequisites it waits on).
@@ -164,15 +147,25 @@ shown as a link. Toodo stores refs without interpreting them.
 Notes are timestamped Markdown entries on a task (table `task_notes`) that don't change
 its status. There are three kinds:
 
-| Kind | Added with | Use for |
-| --- | --- | --- |
-| `progress` | `add_progress_note` | What was done or found along the way. |
-| `decision` | `add_progress_note` with `kind: "decision"` | A choice made and why. |
-| `blocker` | `report_blocker` | What stops the work. |
+| Kind | Added with |
+| --- | --- |
+| `progress` | `add_progress_note` |
+| `decision` | `add_progress_note` with `kind: "decision"` |
+| `blocker` | `report_blocker` |
 
-Decisions are the task's work memory. `get_task` returns them with the other notes and
-the review report lists them, so a later task (found with
-`search_tasks` and read with `get_task`) can see what was decided and why without going
+Each note keeps who wrote it (`author`: `agent` over MCP, `user` in the web app, `toodo` for
+the notes the server words itself, `null` when it is older than authors) and whether it still
+stands (`closedAt`, with `closedNote` saying why). A decision closes when another one replaces
+it (`supersedes`, kept as `closedBy`) or `close_note` withdraws it. A blocker closes with
+`close_note`, when its task starts, resumes, or is done, and, for the server's own blocker on
+unfinished prerequisites, once none is left. `close_note` is both the MCP tool and the command behind
+the Resolve and Withdraw buttons of a task's details; a note that is already closed is refused.
+`decidedBy` says whether the owner or an agent took a decision. A note sent with an `effect_key` is
+stored once per key in its task, so a retry adds nothing.
+
+Decisions are the task's work memory. `get_task` returns them with the other notes,
+`get_task_context` those in force, and the review report lists them, so a later task (found
+with `search_tasks` and read with `get_task_context`) can see what was decided and why without going
 back to chat logs or pull requests.
 
 ### Completion Criteria
@@ -206,12 +199,20 @@ Every task keeps an append-only status history. Each entry is a `TaskEvent`:
 Status changes carry their reasons, so the history explains itself:
 
 - `start_task` takes an optional `reason`: why the work starts now.
-- `pause_task` requires a `reason`. A task paused by a new prerequisite records the
+- `pause_task` requires a `reason`. It and the note of `resume_task` are recorded in the
+  status history, not as task notes. A task paused by a new prerequisite records the
   prerequisites it waits on, and reopening records why.
 - `complete_task` and `conclude_task` record their `note`, which is also the task's
   completion note.
 
-The task details list these under Timeline.
+The task details list these under Timeline, in one list with the changes that have no reason.
+
+The task details show first what matters in the task's status and fold its records to one line
+each, with a count or summary. The actions, open blockers, and what the task waits on stand under
+the title. A task that is not done then shows its description, criteria, linked tasks, and results
+(links, documents, and files), and folds its notes and timeline. A done task shows its conclusion
+and results, and also folds its description, linked tasks, and the criteria it met; a criterion
+that was not met never folds.
 
 - Creating a task records its initial status (`planned`). Every later status change
   records one event in the same transaction as the change itself. Dependency changes
@@ -248,54 +249,6 @@ Before the tracker-only model, Toodo recorded the commits of each task branch an
 snapshot of each merged pull request (size, reviews, merge time). Schema version 71
 dropped those rows, so no review has commit counts or changed lines any more; only
 reviews saved before then still carry them.
-
-### Sticky Notes
-
-A sticky note is a piece of work the owner jots down for the lead to turn into tasks,
-optionally for a workspace. Notes live in `sticky_notes`, the tasks a note was registered
-as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain/sticky.ts`.
-
-| Status | Meaning |
-| --- | --- |
-| `posted` | On the board. The owner edits it in place or removes it. The lead takes it once the board no longer holds it (`held_until`). |
-| `taken` | Handed to the lead, which does not mean the lead read it. The owner may still remove it, or edit it, which replaces it with a new posted note. |
-| `asking` | The lead asks the owner about it in its chat thread (`thread_id`). |
-| `registered` | Closed with the tasks the lead made for it. |
-| `dismissed` | Closed without tasks, with a note why; the owner's removal of an open note, and the edit of a taken or asking one, end here. |
-
-- A closed note is kept (`closed_at`, `close_note`) so the board can show what became of it.
-  The owner changes no closed note: a registered one's work lives on in its tasks.
-- Once the lead has a note, the owner's edit does not change it under the lead: the note is
-  dismissed as `replaced by sticky note #<id>` and the edit is posted as that new note, which
-  the supervisor hands to the lead as a note of its own. A removal dismisses it as
-  `removed by owner`. Either closes the note's question thread, and the lead's
-  `close_sticky_note` on it is refused, so `get_sticky_note` tells the lead what happened.
-- A posted note is held on the board (`held_until`) for 30 seconds after it is posted and
-  while the owner edits it, so the lead takes the text the owner settled on instead of a
-  draft. Opening an edit holds it for two minutes, renewed every minute while the edit stays
-  open; saving or closing the edit lets it go, and a hold left by a closed tab lapses on its
-  own. When the earliest hold ends the server announces `sticky-notes-changed`, so the
-  supervisor takes the note then. A note the lead has already is not held: its edit replaces
-  it.
-- Each note carries an `autopilot` flag, on unless the owner turns it off when posting or
-  editing it: the lead creates the note's tasks with that autopilot value, and an edit that
-  replaces a taken note carries the flag over to the new note.
-- `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
-  note first stored.
-- A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,
-  the lead's own reminders cover it.
-- A chat thread names the note asked about in it (`ChatThread.stickyNoteId`), so the
-  owner's answer in the thread leads back to its note.
-- The web app reads and changes notes with `list_sticky_notes`, `create_sticky_note`,
-  `update_sticky_note`, `hold_sticky_note`, and `remove_sticky_note`; each change is
-  announced as `sticky-notes-changed`.
-- The lead takes, asks about, and closes notes with MCP tools only local agents reach
-  (`take_sticky_notes`, `create_thread` with `sticky_note_id`, `close_sticky_note`; see
-  [Sticky Notes in docs/server.md](server.md#sticky-notes)).
-- Removing a workspace, a thread, or a task keeps the note: its workspace or thread becomes
-  unset, and a purged task drops off its list.
-- A merge import leaves the other server's notes out; the tasks they became come over as
-  tasks.
 
 ## Timeline View
 
@@ -387,10 +340,12 @@ to one workspace, and the search, status, and type filters apply.
 ## Review
 
 A report of the work recorded in a period, across all workspaces, for status updates and
-for the year-end report. It's built only from recorded facts: the status history and its
-reasons, task types, labels, refs, completion notes, and decision notes, plus the
-read-only [historic records](#historic-records) of past periods. Nothing is generated
-or guessed by an agent.
+for the year-end report. Its numbers and task lists come only from recorded facts: the
+status history and its reasons, task types, labels, refs, completion notes, and decision
+notes, plus the read-only [historic records](#historic-records) of past periods. A period
+can also have a [summary](#review-summaries), which an agent writes from those records. The
+screen, the Markdown report, and the printout show it in a section of its own, with the time
+of the records it was written from.
 
 - The user picks a week (from any first day, by default the Monday of the current week),
   a calendar month, quarter, or year, or a custom range of days. The `review_period`
@@ -398,18 +353,19 @@ or guessed by an agent.
   period `[start, end)` from midnight of the first day to midnight after the last day in
   its review time zone, so the same days give the same numbers on every device.
 - The review time zone is a server setting (`settings` table), changed from the Recap
-  page (Change time zone, with Export & advanced > Show advanced details) or with `set_review_time_zone`; until one is set, it's the
-  server's own time zone (UTC when that has no IANA name). The review's monthly counts are
-  in it too.
-- A review can be saved as a snapshot (Export & advanced > Save as snapshot, or
-  `save_review_snapshot`): the server stores its reviewed tasks as JSON, the names of
-  their workspaces, the time zone, and the Markdown and CSV reports in
-  `review_snapshots`. Reopening it from Saved recaps (shown with the advanced details) shows and exports exactly what was
-  saved, with durations and due dates judged at the time it was saved, however the tasks
-  change later. Snapshots are kept until deleted and aren't merged by
-  `toodo-server import`.
-- The review can be narrowed to one workspace and to one label. The summary, plan, and
-  exports cover the narrowed tasks.
+  page (Export > Change time zone) or with `set_review_time_zone`; until one is set, it's
+  the server's own time zone (UTC when that has no IANA name). The review's monthly counts
+  are in it too.
+- A review is kept by exporting it to a file; the app and the server save none. Reviews
+  saved by earlier versions stay in `review_snapshots`: their reviewed tasks as JSON, the
+  names of their workspaces, the time zone, and the Markdown and CSV reports. Saved recaps,
+  shown only when there are some, opens one exactly as it was saved, with durations and due
+  dates judged at that time, and exports or deletes it. They are kept until deleted and
+  aren't merged by `toodo-server import`.
+- The review can be narrowed to one workspace and to one label; the label filter shows
+  only when the period has labels. The screen and the exports cover the narrowed tasks.
+  Filters that match nothing offer Clear filters. A period without records offers the
+  period before and has no Export.
 - A task is in the review when it reached a milestone in the period (or, for past
   periods, got a historic commit record in it). Its outcome is the most advanced
   milestone reached in the period, in this order:
@@ -422,15 +378,51 @@ or guessed by an agent.
   | Worked on | No milestone, but a historic commit record |
   | Planned | `plannedAt` |
 
-- Each task is listed once, under its outcome, with its workspace, the time of the
-  outcome, its completion note, its refs, and the decision notes left in the period. A
-  started task also shows its active time (`in_progress` or `in_review`) against its
+- The Markdown report starts with the [summary](#review-summaries) of its workspace and days
+  when there is one: its lines, the time of the records it was written from, and how many
+  tasks were finished or reopened since. The numbers follow under "Counts". Without a summary
+  they come first, under "Summary". A report narrowed to a label, or in another time zone
+  than the review's, has none, and the CSV never does.
+- The Markdown report lists each task once, under its outcome, with its workspace, the
+  day of the outcome, its conclusion (the first sentence of its completion note), its refs, and the
+  notes left in the period. A started task also shows its active time (`in_progress` or `in_review`) against its
   waiting time (back in `planned` after its first start: paused, blocked by a
   prerequisite, or reopened, until it was started again), and each wait in the period
   with the reason its event recorded; time still under way counts until now. The CSV
   export has both as `Active hours` and `Waiting hours`.
-- A summary leads the review: the count of tasks per outcome, completed tasks by task
-  type and by workspace, and the median durations of the tasks completed in the period:
+- The screen opens with one line of numbers, leaving out any that are zero: completed
+  tasks, tasks ended without changes (concluded without adopting), remaining work, and
+  commits. Pull request changes show when there are values.
+- A month, a quarter, or a custom period of more than 31 days counts its completed tasks by
+  week (from Monday), and a year by calendar month. Each is a row that opens the recap of
+  that week or month. A week that reaches out of the period shows only its days in the
+  period and counts only the tasks completed on them, while its own recap has all of them.
+- With more than 10 completed tasks in a shorter period, the screen sorts them into five
+  sections:
+
+  | Section | Tasks |
+  | --- | --- |
+  | New and changed | `feat`, `modify` |
+  | Fixed | `fix` |
+  | Looked into | `rnd` |
+  | Upkeep and checks | `refactor`, `docs`, `test`, `chore` |
+  | Ended without changes | Concluded without adopting, of any type |
+
+  A follow-up folds under the task it came from: the first `#N` in its title that is
+  another task completed in the period with a lower number. A task that ended without
+  changes keeps its own row, and its follow-ups join the task above it. Related links
+  play no part. A thread of a task and its follow-ups sits in the section of the original
+  task. Each section shows three tasks, those with the most follow-ups first, until "Show
+  N more" is pressed.
+- With 10 or fewer completed tasks, in any period, the screen lists them in one open list,
+  each with the first sentence of its completion note.
+- "Remaining work" holds the tasks with activity in the period, not completed in it, that
+  are still open now; deleted tasks and tasks finished later are left out. It starts
+  folded beside the sections.
+- "Details" of a task holds its labels, full completion note, active and waiting time
+  (from one hour), waits, and commits.
+- The screen's "Time and plan" and the Markdown report's summary give the median durations
+  of the tasks completed in the period; the screen shows those of at least one hour:
 
   | Duration | From | To |
   | --- | --- | --- |
@@ -441,32 +433,75 @@ or guessed by an agent.
 
   Cycle time includes pauses and active time leaves them out, so the two together show
   how long a task took and how long it was worked on. A task without one of the
-  milestones (or without status history, for active time) is left out of that median. A
-  period over several calendar months also counts the tasks completed in each month.
-  The review also says how many completed tasks were concluded without adopting them;
-  the Markdown report marks those tasks "not adopted" and lists their conclusion.
-- When reviewed tasks have estimates or due dates, a "Plan vs actual" section compares the
-  plan with what happened: the summed estimates of the completed tasks against their
-  summed active time, how many completed tasks met their due date, and the late tasks:
+  milestones (or without status history, for active time) is left out of that median.
+- The Markdown report also counts the completed tasks by task type and by workspace, and
+  those of each month in a period over several calendar months. It says how many were
+  concluded without adopting them, marks those "not adopted", and lists the first
+  sentence of their conclusion.
+- When reviewed tasks have estimates or due dates, "Time and plan" and the Markdown report
+  compare the plan with what happened: the summed estimates of the completed tasks against
+  their summed active time, how many completed tasks met their due date, and the late tasks:
   those completed after their due date, and open tasks whose due date passed before the
-  end of the period (or before now, while the period is under way). The Markdown report
-  adds these lines to its summary and a "Late" section.
+  end of the period (or before now, while the period is under way). The screen shows each
+  only when it has a value. The Markdown report puts the first two in its summary and the
+  late tasks in a "Late" section.
 - A year review adds a "Year in review" section, also in its Markdown report, from the
   tasks completed in the year: every completed `rnd` task with whether it was adopted and
-  its conclusion, and the three tasks whose active time overran their estimate the most.
+  the first sentence of its conclusion, and the three tasks whose active time overran
+  their estimate the most.
   For years with historic pull request snapshots it also sums them.
 - The review can be copied as Markdown, or saved as a Markdown or CSV file (one row per
   task with its milestones as local times, its resolution, its active hours so far, its
   estimate and unit, its due date and whether it was met (`On time`, `Late`, `Overdue`,
-  or `Not due yet`), and its completion note; UTF-8 with a byte order mark; a text cell
+  or `Not due yet`), its completion note, and its conclusion, the first
+  sentence of that note; UTF-8 with a byte order mark; a text cell
   that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'` so
   spreadsheet apps don't evaluate it as a formula, while numbers stay as they are). The server
-  renders both reports with the `review_report` command, in the review time zone unless
+  renders the reports with the `review_report` command, in the review time zone unless
   the caller names another IANA time zone, and the browser downloads the file. Agents get
   the same report from the MCP tool `review_report`, and the CLI prints it with
   `toodo review` (see [server.md](server.md)).
 - Printing the review (Export > Print or save as PDF, or the browser's print command)
-  leaves out the sidebar, the controls, and banners, and uses the light theme.
+  leaves out the sidebar, the controls, and banners, uses the light theme, and opens every
+  fold, so the page holds every task. The period's summary, when the screen shows one, comes
+  right under the title.
+
+### Review Summaries
+
+An agent can write a short summary of a period with the MCP tool `save_review_summary`.
+`review_summaries` keeps one per workspace (or for all of them) and days.
+
+- A summary has lines and topics, each with the IDs of the tasks it rests on. The server
+  refuses one with a line or topic that names no task, with a task that has no milestone in
+  the period or is of another workspace, or with a task in two topics, and says every
+  reason. Only the one line marked `nothingLeft`, which says that no work is left, names no
+  task.
+- The web app asks Dori's lead for one through `POST /api/supervisor/review-summary`: the server records the request,
+  so a period is asked for once at a time, and the host hands the order to the supervisor, which wakes the lead. The
+  request ends when a summary of its workspace and days is saved, by the lead or any other agent, and counts as failed
+  after 10 minutes, when it can be asked for again (see [server.md](server.md)).
+- The Recap screen shows the summary above the completed tasks, each line with a toggle that opens the tasks it rests
+  on, and lists more than 10 completed tasks of a week, or of up to 31 days, by its topics instead of by section. It
+  says which records the summary was written from and how many tasks were finished or reopened since, and never writes
+  it again by itself. A recap filtered by label, or saved, shows none. Its Write summary button (with 10 or fewer completed tasks, an item of the
+  Export menu) is left out without Dori and disabled while the supervisor is not connected.
+- To write one, the agent reads `review_report` with `format: "brief"`: the ID, title, and
+  first sentence of the completion note of each task, and the time of the records. It passes
+  that time as `as_of`; without it, the summary counts as written from the records of now.
+- For a month, a quarter, or a custom period of more than 31 days, that report has the summaries saved of its weeks (any
+  seven days), and only the titles of the tasks none of them covers. A year takes the summaries of its months first,
+  then those of weeks. A summary covers the tasks of its days up to its `asOf`, less those reopened since, and each task
+  counts once. A line keeps only the tasks completed in the period or still open, so a task of a week in two months
+  counts in the month it was completed in. Only summaries of the same workspace (or of all) are taken, and none for a
+  report narrowed to a label or in another time zone than the review's.
+- Writing a summary again replaces the old one only when the new one is accepted, so a
+  refused one leaves the old in place.
+- `get_review_summary` (command and MCP tool) returns the summary with what the records say
+  now: `otherTaskIds`, the completed tasks of the period that no topic has, and
+  `completedSince` and `reopenedSince`, how many tasks were completed in the period or
+  reopened after `asOf`. The server never rewrites a summary by itself.
+- Its period is judged in the review time zone. Deleting a workspace for good deletes its
+  summaries, and `toodo-server import` doesn't merge them.
 
 ## Components
 
@@ -503,13 +538,15 @@ or guessed by an agent.
     hex encoded, created once in `mcp-token` in the server's data directory. rmcp also
     rejects non-loopback `Host` headers against DNS rebinding.
   - Tools: `read_toodo_skill`, `list_workspaces`, `create_workspace`, `update_workspace`,
-    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`, `add_related`,
+    `archive_workspace`, `list_tasks`, `search_tasks`, `get_task`,
+    `get_task_context`, `get_task_document`,
+    `put_task_document`, `attach_to_task`, `add_related`,
     `remove_related`, `current_task`, `create_task`, `create_plan`, `check_criterion`,
     `add_criterion`, `remove_criterion`, `update_task`, `move_task`, `add_dependency`,
-    `remove_dependency`, `add_progress_note`, `report_blocker`, `pause_task`,
+    `remove_dependency`, `add_progress_note`, `report_blocker`, `close_note`, `pause_task`,
     `resume_task`, `delete_task`, `delete_done_tasks`, `reopen_task`, `start_task`,
-    `complete_task`, `conclude_task`, and `review_report`. They reuse the storage rules, so cycles are
-    rejected.
+    `complete_task`, `conclude_task`, `review_report`, `get_review_summary`, and
+    `save_review_summary`. They reuse the storage rules, so cycles are rejected.
   - The lifecycle tools only record: `start_task` moves a ready task to `in_progress` and
     creates nothing else; `update_task` with `status: "in_review"` marks work that awaits
     review; `complete_task` checks the criteria and moves the task to `done`;
@@ -521,22 +558,46 @@ or guessed by an agent.
   - `delete_task`, `delete_done_tasks`, `reopen_task`, and `archive_workspace` change
     nothing unless called with `confirm: true`; without it the reply says what the change would do.
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
-    title, description, completion note, notes, and refs; tasks containing every word come first, then
-    (when fewer than the limit do) tasks containing at least half of the words, those with
-    more words first, and
-    results come best match first with their `depends_on`, `dependents`, and `related`
-    IDs. A task number alone (`431` or `#431`) puts that task first. `get_task` returns
-    one task with its whole history and its linked tasks. Search runs on `task_search`,
+    title, conclusion (completion note), decisions, description, criteria with their evidence,
+    notes, refs, and documents, or only in the `fields` named. `decisions` are those in force;
+    withdrawn and replaced ones and the server's own notes are in `notes`. Tasks with every
+    word in their own text besides the criteria come first. When fewer than the limit do,
+    tasks with some of the words follow: first those with most of the words in that text, two
+    thirds of them in the title, or all of them together with their criteria and documents,
+    then by score. Rarer words count more, words in the title most, those that only a
+    document has half, and those only in the criteria least. A Korean word also matches without its ending and, next to other words, by
+    its first two syllables, both for less than the word as written. The best 50 of these
+    tasks are ranked again: words within 100 characters of each other, or in the title, raise
+    a score up to twofold. Results come best match first with their `depends_on`,
+    `dependents`, and `related` IDs. A task number alone (`431` or `#431`) puts that task
+    first.
+  - Each result has an `excerpt` of up to 200 characters (`server/src/commands/excerpt.ts`): the start of its
+    completion note, else the part of a note or the description that matches, else the start of
+    its newest note or description. `match` is the passage, up to 120 characters, that has words
+    the title and the excerpt do not show, with `from` naming its text; the best results get
+    theirs first, and those that would take the reply past 6,000 characters get null, unless the
+    search names `fields`. When a document has words of the query that the task's own text lacks,
+    `document` gives its `id`, `name`, and the matching passage as `text`; otherwise it is null.
+    The web app's task list runs the same search: a row found by such a document shows its name
+    and passage, and pressing them opens the document over the list.
+    The reply, `{ "tasks", "omitted" }`, is at most 20,000 characters; `omitted` lists the IDs of
+    the tasks that did not fit. `get_task` returns
+    one task with its whole history and its linked tasks, and `get_task_context`
+    (`server/src/commands/task-context.ts`) what still holds of it within a length the caller
+    sets. Search runs on `task_search`,
     an FTS5 table with the trigram tokenizer, ranked by bm25 with the title weighted
-    highest; words shorter than three characters are matched with `LIKE`.
+    highest, and on `task_document_search`, the same for the documents. A word shorter than
+    three characters is looked up as the trigrams that start with it, which the `_vocabulary`
+    tables of both list; the indexed texts end with two line breaks so that a word at their end
+    has such a trigram.
   - Tool failures come back as tool errors with the error's kind, code, and message as
     structured content `{ "error": { "kind", "code", "message" } }`; unknown arguments
     are rejected, naming the ones the tool accepts.
   - The `initialize` instructions and the `toodo` skill (`toodo-skill.md`) share rules
     kept once in `server/src/mcp/shared/` and filled in where a template says
-    `{{name}}`; see [agents.md](agents.md). They tell agents to search before planning,
-    record decisions and blockers as they work, and use `add_dependency` only for real
-    prerequisites. Toodo never prompts agents itself.
+    `{{name}}`; see [agents.md](agents.md). They tell agents what each field holds, to search
+    before planning, to read `get_task_context` before relying on a task, and to record decisions
+    and blockers as they work. Toodo never prompts agents itself.
   - The coding agents card under Settings > External AI connections copies the Claude Code and
     Codex commands or an MCP client config with the URL and token (`mcp_server_info`), tests that the server accepts that
     token, and shows the last request `/mcp` turned away with its reason; Settings >
@@ -552,11 +613,18 @@ or guessed by an agent.
 - **Web Push** (`server/src/push/`): notifications to subscribed browsers.
 - **Storage**: SQLite database `toodo.sqlite3` in the server's data directory
   (`TOODO_DATA_DIR`) for workspaces, tasks, dependencies, related links, notes,
-  criteria, status history, reviews, sticky notes, and the historic records
+  criteria, documents, status history, reviews, and the historic records
   (`server/src/storage/`).
   - The schema is versioned with `PRAGMA user_version` and migrated forward on startup;
     a database from a newer Toodo version is refused rather than modified. Migrations
     are only appended, never edited once released.
+  - Before it migrates an existing database, the server writes a backup of it,
+    `toodo-pre-migration-v<version>-<time>.sqlite3`, and does not start when it can't; see
+    [server.md](server.md) for the ones it keeps.
+  - The search index `task_search` has the columns `title`, `conclusion` (the completion note),
+    `decisions` (those in force that the server did not write), `description`, `criteria` (with
+    their evidence), `notes` (all other notes), and `refs`; `task_document_search` has the name and
+    body of each document. Triggers keep both in step with their tables.
   - Workspace and task IDs are never reused after a delete.
   - Writes that touch the task DAG run in one transaction: new edges are validated
     against the DAG rules, and starting a task checks in the same transaction that all
@@ -590,7 +658,7 @@ the background from Toodo's own endpoint (`https://app.toodo.dev/mobile-updates/
 Capgo's cloud; see `app/README.md`). The web app calls `platform.appReady()`
 (`CapacitorUpdater.notifyAppReady()`) once its UI has rendered; a new bundle that does not
 within `appReadyTimeout` is rolled back to the previous one and marked failed. The store builds use the
-`production` channel, published from main. The test app (the Android workflow dispatched from dev with
+`production` channel, published from main. The test app (the Android workflow run on dev with
 channel `dev`, `versionName` with a `-dev` suffix, Google Play internal testing only) uses the `dev` channel,
 published on every merge to dev. A store app never matches a dev bundle: both the channel and the native
 version differ. In `mobile/`,
@@ -611,32 +679,60 @@ or in Quick Look (iOS), whose share button saves it. A release build is signed w
 `TOODO_ANDROID_KEYSTORE_FILE`, `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and
 `TOODO_ANDROID_KEY_PASSWORD` name the upload key, whose certificate fingerprint
 `assetlinks.json` lists. Push needs APNs signing (the iOS target's `App.entitlements` sets
-`aps-environment`) and `android/app/google-services.json`, both supplied later; without that
+`aps-environment`) and `android/app/google-services.json`, supplied later; without that
 file the Android build skips the google-services plugin.
 
-##### Android release (Play internal testing)
+##### Mobile releases
+
+The `Mobile release` workflow (`.github/workflows/mobile-release.yml`) runs on every push to `main` and `dev` and
+compares `mobile/package.json`'s `version` before and after the push. When it is the same, nothing is built for the
+stores: the apps get the change as a live update. When it went up on `main`, the workflow dispatches the `iOS` and
+`Android` workflows with `submit`, which build the store apps and submit them to App Review and to Google Play's
+production track; both stores release the version as soon as it is approved. When it changed on `dev`, it dispatches
+the `Android` workflow with channel `dev`: live-update bundles reach only an app of their exact version, so a new
+version needs a new test app. The `iOS` and `Android` workflows never start on a push themselves, and a run started by
+hand without `submit` stops at TestFlight or Play's internal testing track.
+
+`submit` is refused for any branch but `main` and for channel `dev`. The "What's new" text comes from
+`mobile/release-notes/<version>.json`, or from `mobile/release-notes/default.json` when the version has no file of its
+own; both map a language (`en`, `ko`) to at most 500 characters. A failed submission fails the workflow run. Re-run it
+(or its failed jobs) once the cause is fixed: a version that is already in review or released is left alone, and a
+half-done submission is completed. An older version still in review is replaced by the new one, which starts its
+review over.
+
+##### Android release (Google Play)
 
 The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
-upload key. It runs on a push to `main` or a manual dispatch, and builds without uploading on a pull request to
-`dev`; a push to `dev` neither builds nor uploads, because each dev merge hit Play's daily save quota.
+upload key. It runs when dispatched, and builds without uploading on a pull request to `dev`. With `submit`,
+`scripts/play-submit.mjs` uploads the AAB and releases it to all users on the production track; it refuses an AAB whose
+`versionName` has a `-dev` suffix. Without `submit` the AAB goes to the internal testing track, which is the only
+track the channel `dev` build may reach. A later release from `main` replaces that build for testers until the next
+dispatch with channel `dev`. `node scripts/play-submit.mjs <file.aab> --validate-only` has Play check a production
+release without submitting it.
 Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
 (`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName` is
 the app version, `mobile/package.json`'s `version`, which `app/build.gradle` reads and the iOS app shares (the root
-`package.json` version is the server's). Raise it once a version has shipped to the stores. The signed AAB is
+`package.json` version is the server's). Raise it to release a new version to the stores, with
+`npm run bump:mobile <major|minor|patch|X.Y.Z>`, which also records the native side in
+`mobile/native-version.json`. Live-update bundles are matched to this version, so the workflow first runs the check
+of `npm run check-mobile-version` and fails when the native side (`mobile/android`, `mobile/ios`, the Capacitor
+config, or the app's dependencies) changed without a new version. The signed AAB is
 always kept as the `toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
-upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
-owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
-release status. CI never publishes to production. Play re-signs what it delivers with the app signing key, so
+workflow uploads to Play only when the repository variable `PLAY_UPLOAD` is `true`, which the owner sets after that
+first upload; `submit` fails without it. `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
+release status on the internal testing track. Play re-signs what it delivers with the app signing key, so
 `assetlinks.json` lists that key's fingerprint (Play Console > App integrity > App signing) next to the upload key's.
 
-##### iOS release (TestFlight)
+##### iOS release (TestFlight and App Review)
 
-The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight, where a CI build can
-be tested and attached to an App Store version for review. The workflow itself never submits a
-build for review or releases it. On each push to `main` that touches the app (not on a push to `dev`), and
-when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
+The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight when dispatched. With `submit`,
+`scripts/app-store-submit.mjs` first checks what App Store Connect already has of the version, so a re-run uploads
+nothing twice, and after the upload it waits until Apple has processed the build, creates the App Store version (released
+automatically on approval) with its "What's new" text, attaches the build, and submits it for review. The rest of the
+listing carries over from the version before. `node scripts/app-store-submit.mjs plan --build <number>` only reads that
+state. To build, the workflow builds the web bundle, runs `cap sync ios`, and runs
 `mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
 temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
 Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,
@@ -654,6 +750,23 @@ version the Android `versionName` uses. To run the
 script on a Mac, export the same variables plus `BUILD_NUMBER` (greater than any earlier upload)
 and `UPLOAD=0` to export only the signed `.ipa`, or `UPLOAD=1` to upload it. Output goes to
 `mobile/ios/build/`. The upload fails until the app's App Store Connect record exists.
+
+## Search Benchmark
+
+`bun scripts/search-eval.ts --db <file> --questions <file.json> [--json <out>] [--time]`
+measures how well `search_tasks` finds known tasks, before and after a change to search.
+It copies the database to a temporary directory, never writing the given file, migrates the
+copy to the checkout's schema, and calls the MCP tool's own search with the default limit.
+
+A question file is a JSON array of `{ "id", "kind", "query", "expect" }`, where `expect`
+lists the IDs of the tasks that answer the query, plus optionally `fields`, passed to the
+tool as is (`scripts/search-eval.example.json`). For each kind it prints the questions,
+those with an expected task in the top 5 and top 10, those without any result, and the
+median and maximum characters of the reply's JSON. `--json` also writes each question's
+best rank, the rank of each expected task (null outside the top 10), the first 10 result
+IDs, and the reply length. The same database and questions give the same output on every
+run. `--time` prints each query's median time over 5 repeats after a warm-up, apart from
+that output. The logic is in `server/src/search-eval/`.
 
 ## Decisions
 

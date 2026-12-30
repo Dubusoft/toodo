@@ -83,7 +83,7 @@ test("after the conversion the public APIs act on the converted state", async ()
   try { convertStateFiles(dir, NOW); } finally { error.mockRestore(); }
 
   const ctx = context(dir);
-  expect((await closeOwnerDecision(ctx, "d2", { text: "Keep it.", choice: 1 })).decision.state).toBe("closed");
+  expect((await closeOwnerDecision(ctx, "d2", { text: "Keep it.", choice: 1 })).state).toBe("closed");
   await expect(closeOwnerDecision(ctx, "d2", { text: "Again" })).rejects.toMatchObject({ code: "DECISION_ALREADY_CLOSED" });
   expect((await openOwnerDecision(ctx, { ...choices, source: "lead" })).decision.id).toBe("d3");
   expect(readDecisions(dir).decisions.map((d) => d.id)).toEqual(["d2", "d3"]);

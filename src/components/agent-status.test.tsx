@@ -107,8 +107,8 @@ function show(
 
 /** The list column: the page's heading and what is listed under it, apart from the lane shown beside it. */
 function listColumn(): HTMLElement {
-  // Found while a phone hides it behind the lane, too.
-  return screen.getByRole("heading", { hidden: true, level: 2, name: "Agents" }).parentElement!;
+  // Found while a phone hides it behind the lane, too. The heading shares its row with Open lane.
+  return screen.getByRole("heading", { hidden: true, level: 2, name: "Agents" }).parentElement!.parentElement!;
 }
 
 /** The card button of lane `key` in the list. */
@@ -155,6 +155,7 @@ describe("agentLanes", () => {
         lane("claimed", { status: "done-claimed", report: report(50) }),
         lane("paused", { status: "paused", report: report(10) }),
         lane("reported-blocked", { report: report(200, "blocked") }),
+        lane("needs-sign-in", { modelStop: "login", report: report(250) }),
         lane("not-done", { status: "not-done", report: report(20) }),
         lane("asking", { task: 9, report: report(1) }),
         lane("closed", { status: "closed", report: report(5) }),
@@ -165,6 +166,7 @@ describe("agentLanes", () => {
 
     expect(lanes.open.map(({ lane, standing }) => [lane.key, standing])).toEqual([
       ["asking", "answer"],
+      ["needs-sign-in", "blocked"],
       ["reported-blocked", "blocked"],
       ["not-done", "blocked"],
       ["paused", "blocked"],
@@ -242,7 +244,7 @@ describe("AgentStatus", () => {
     const handlers = show(
       {
         snapshot: snapshot([
-          lane("ap-7-1", { task: 7, machine: "mac-mini", progress: "old line", report: { kind: "result", text: "수정안이 자동 검사를 통과했습니다.", at: Date.now() - 120_000, state: { stage: "pr-open", checks: "passed" } } }),
+          lane("ap-7-1", { task: 7, machine: "mac-mini", progress: "old line", report: { kind: "milestone", text: "진행 단계 갱신", at: Date.now() - 120_000 } }),
           lane("ap-8-1", { task: 8, progress: "Reading the code" }),
           lane("solo", { status: "paused" }),
         ]),
@@ -259,7 +261,7 @@ describe("AgentStatus", () => {
     expect(working).toHaveTextContent("#7 Add the agents page");
     expect(working).toHaveTextContent("toodo · Studio");
     expect(within(working).getByRole("img", { name: "Offline" })).toBeInTheDocument();
-    expect(working).toHaveTextContent("The fix passed its checks.");
+    expect(working).toHaveTextContent("Progress updated");
     expect(working).not.toHaveTextContent("old line");
     expect(working.querySelector("time")).not.toBeNull();
     expect(solo).toHaveTextContent("solo");
@@ -407,6 +409,79 @@ describe("AgentStatus", () => {
     expect(screen.getByRole("region", { name: "Agents" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Live screens" })).toBeNull();
     expect(handlers.onSelectTask).not.toHaveBeenCalled();
+  });
+});
+
+describe("AgentStatus: a lane opened in a workspace without a task", () => {
+  const direct = lane("ws-1-0123456789", { webManual: true, workspace: 1 });
+
+  beforeEach(() => {
+    vi.mocked(useTasks).mockReturnValue({ data: [] } as unknown as ReturnType<typeof useTasks>);
+    vi.mocked(useWorkspaces).mockReturnValue({ data: [toodo] } as ReturnType<typeof useWorkspaces>);
+    vi.mocked(useDoriConnected).mockReturnValue(true);
+  });
+  afterEach(() => settleLaneScreenRequest(direct.key));
+
+  it("is named by its workspace, in the list and on its screen, where files can be attached and nothing says it works", () => {
+    const { unmount } = show({ snapshot: snapshot([direct]) });
+    const card = cardOf(direct.key);
+    expect(card).toHaveTextContent(en.app.openLane.lane);
+    expect(card).toHaveTextContent("toodo");
+    expect(card).toHaveTextContent(en.app.openLane.quiet);
+    unmount();
+    show({ snapshot: snapshot([direct]) }, [], direct.key);
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(`${en.app.openLane.lane} · toodo`);
+    expect(screen.getByRole("button", { name: en.details.lane.conversation.attach })).toBeInTheDocument();
+    expect(screen.queryByText(en.details.lane.conversation.emptyWorking)).toBeNull();
+  });
+
+  it("shows its conversation to type in at once, and keeps what was typed once the status lists it", () => {
+    showLaneScreen({ laneKey: direct.key, task: null, start: true, workspace: 1 });
+    const { showLane } = show({ snapshot: snapshot([]) }, [], direct.key);
+    const input = screen.getByRole("combobox", { name: en.details.lane.conversation.message(direct.key) });
+    expect(input).toHaveFocus();
+    input.textContent = "Fix the header";
+    fireEvent.input(input);
+    vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: snapshot([direct]), error: null });
+    showLane(direct.key);
+    expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: en.details.lane.conversation.message(direct.key) })).toHaveTextContent("Fix the header");
+  });
+
+  it("has no composer once it closed, as no lane continues it", () => {
+    show({ snapshot: snapshot([], [archived(direct.key, 2000, { workspace: 1 })]) }, [], direct.key);
+    expect(screen.getByText(en.details.lane.closedDirectNote)).toBeInTheDocument();
+    expect(document.querySelector("[contenteditable]")).toBeNull();
+  });
+
+  describe("once its work was recorded on tasks", () => {
+    const recorded = archived(direct.key, 2000, { workspace: 1, recordedTasks: [21, 22] });
+
+    beforeEach(() => {
+      vi.mocked(useTasks).mockReturnValue({ data: [task(21, "Fix the header"), task(22, "Tidy the footer")] } as ReturnType<typeof useTasks>);
+    });
+
+    it("is named by the first of them in the list, which loads them all", () => {
+      show({ snapshot: snapshot([], [recorded]) });
+      expect(cardOf(direct.key)).toHaveTextContent("#21 Fix the header");
+      expect(cardOf(direct.key)).not.toHaveTextContent(en.app.openLane.lane);
+      expect(useTasks).toHaveBeenCalledWith(expect.arrayContaining([21, 22]));
+    });
+
+    it("is headed by the first even when opened from another, stays read only, and opens the others over it", () => {
+      showLaneScreen({ laneKey: direct.key, task: 22 as Task["id"], start: false });
+      const { onSelectTask } = show({ snapshot: snapshot([], [recorded]) }, [], direct.key);
+      const heading = within(screen.getByRole("heading", { level: 3 })).getByRole("button");
+      expect(heading).toHaveTextContent("#21 Fix the header");
+      expect(heading).toHaveTextContent(en.app.agents.moreRecorded(1));
+      expect(screen.getByText(en.details.lane.closedDirectNote)).toBeInTheDocument();
+
+      fireEvent.click(heading);
+      const others = within(screen.getByRole("list", { name: en.app.agents.alsoRecorded }));
+      expect(others.getAllByRole("listitem")).toHaveLength(1);
+      fireEvent.click(others.getByRole("button", { name: en.tasks.openLinkedTask("#22") }));
+      expect(onSelectTask).toHaveBeenCalledWith(22);
+    });
   });
 });
 
@@ -597,6 +672,19 @@ describe("AgentStatus: the lane screen", () => {
     const closed = screen.getByRole("region", { name: "Lane ap-8-1" });
     expect(within(closed).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Live screen of ap-8-1" })).toBeNull();
+  });
+
+  it("tells a lane that finished and waits for the owner from one whose claim is being checked, and lists it last", () => {
+    const closesAt = Date.now() + 20 * 60_000;
+    const waits = lane("ap-9-1", { status: "done-claimed", task: 9, closesAt });
+    const shown = snapshot([waits, lane("ap-8-1", { status: "done-claimed", task: 8 }), lane("ap-7-1", { task: 7 })]);
+    expect(agentLanes(shown, []).open.map(({ lane: { key }, standing }) => [key, standing])).toEqual([
+      ["ap-8-1", "claimed"], ["ap-7-1", "working"], ["ap-9-1", "waiting"],
+    ]);
+    show({ snapshot: shown }, [], "ap-9-1");
+    const view = screen.getByRole("region", { name: "Lane ap-9-1" });
+    expect(within(view).getByText(en.app.machines.laneWaits)).toBeInTheDocument();
+    expect(within(view).queryByText(en.app.machines.laneStatus["done-claimed"])).toBeNull();
   });
 
   it("shows no lane while the first status is awaited, saying why it has not come", () => {

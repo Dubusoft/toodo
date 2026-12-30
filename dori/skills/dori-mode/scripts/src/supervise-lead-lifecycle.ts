@@ -5,14 +5,16 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import type { FlowDeps } from "./done-flow.ts";
-import { leadLanguageInstruction, leadModels, leadCommand, LEAD_DIET_ARGS, LEAD_DIET_ENV, qualifiedModel } from "./config.ts";
+import { assignConfig, leadLanguageInstruction, leadModels, leadCommand, LEAD_DIET_ARGS, LEAD_DIET_ENV, leadExcludeToolsArgs, qualifiedModel } from "./config.ts";
 import { eventClass } from "./event-policy.ts";
 import { paneRow, type Pane, quoteForPane, readScreen } from "./panes.ts";
 import type { Runner } from "./run.ts";
-import { readCarried, writeCarried } from "./inbox.ts";
+import { completeLines, parseLogLine, readCarried, writeCarried } from "./inbox.ts";
 import { processPwd, procTable, resolveSession, sessionDirFor, sessionDirOf, type SessionHit } from "./session-id.ts";
 import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-restart.ts";
 import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, launchDrift, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
+import { failureCause, newestCalls } from "./lead-model-failure.ts";
+import { newestTurn, type Stall, stallOf } from "./lead-stall.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
 import { sessionRuntime } from "./runtime/index.ts";
 import { powershellLaunchLine } from "./runner/lane-launch.ts";
@@ -20,12 +22,12 @@ import { redactSecrets } from "./redact.ts";
 import { launchQueue, launchQueueText } from "./routing.ts";
 import { MEMORY_FILE, resolveMemoryRepo } from "./memory-check.ts";
 import type { Durability } from "./store.ts";
-import { type Journal, type JournalCore, type Restart, SuperviseError, TransientSuperviseError } from "./supervise-journal.ts";
+import { type Journal, type JournalCore, type ModelFailure, type Restart, type StuckLead, SuperviseError, TransientSuperviseError } from "./supervise-journal.ts";
 import type { AnnouncementOutbox, SupervisorHooks } from "./supervise-owner-tracking.ts";
 
 /** The lead's hc terminal: its name, and the label that marks it as the lead's (never a lane's `dori.lane`). */
-export const LEAD_TERMINAL = "dori-lead";
-export const LEAD_TERMINAL_LABEL = "dori.lead=1";
+const LEAD_TERMINAL = "dori-lead";
+const LEAD_TERMINAL_LABEL = "dori.lead=1";
 
 /** config.json keys that decide the lead's model and thinking (leadModels). */
 const LEAD_MODEL_KEYS: readonly string[] = ["leadModel", "leadThinking", "defaultModel"];
@@ -54,7 +56,8 @@ export const leadLaunchArgv = (deps: FlowDeps, leadConfig: FlowDeps["config"], s
     executable,
     ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", session,
     "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
-    ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
+    ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []),
+    ...leadExcludeToolsArgs(deps.tunables.leadDiet), ...agent.slice(1),
   ];
 };
 
@@ -85,11 +88,16 @@ export const sessionTail = (file: string): string | undefined => {
  */
 const CHILD_SOURCES: ReadonlySet<string> = new Set(["senpi-task", "senpi-codemode"]);
 
-/** Work the lead's omo session waits on: running children, own background work, and since when it has been waiting. */
-export type ChildWork = { readonly children: number; readonly background: number; readonly since: number };
+/**
+ * Work the lead's omo session waits on: running children, own background work, the questions it asked the owner that
+ * omo still waits on (`waitingOn.human`; closing the session would cancel them, and typed text would answer them), and
+ * since when it has been waiting.
+ */
+type ChildWork = { readonly children: number; readonly background: number; readonly questions: number; readonly since: number };
 
-export const childWorkText = (work: ChildWork): string =>
-  [work.children ? `${work.children} child task(s)` : "", work.background ? `${work.background} background job(s)` : ""].filter(Boolean).join(" and ");
+const childWorkText = (work: ChildWork): string =>
+  [work.children ? `${work.children} child task(s)` : "", work.background ? `${work.background} background job(s)` : "",
+    work.questions ? `${work.questions} open owner question(s)` : ""].filter(Boolean).join(" and ");
 
 /**
  * What the lead's session still waits on, from its newest session-lifecycle entry (omo writes one on every state
@@ -104,21 +112,27 @@ export const childWork = (file: string): ChildWork | undefined => {
     try { entry = JSON.parse(line); }
     catch (e) { if (e instanceof SyntaxError) continue; throw e; }
     if (typeof entry !== "object" || entry === null || !("customType" in entry) || entry.customType !== "session-lifecycle" || !("data" in entry)) continue;
-    const data = entry.data as { since?: unknown; waitingOn?: { children?: unknown; background?: unknown } };
+    const data = entry.data as { since?: unknown; waitingOn?: { children?: unknown; background?: unknown; human?: unknown } };
     const children = typeof data.waitingOn?.children === "number" && data.waitingOn.children > 0 ? data.waitingOn.children : 0;
     const background = (Array.isArray(data.waitingOn?.background) ? data.waitingOn.background as { source?: unknown; activeCount?: unknown }[] : [])
       .filter((item) => typeof item.source === "string" && CHILD_SOURCES.has(item.source))
       .reduce((sum, item) => sum + (typeof item.activeCount === "number" && item.activeCount > 0 ? item.activeCount : 0), 0);
-    if (!children && !background) return undefined;
+    const questions = (Array.isArray(data.waitingOn?.human) ? data.waitingOn.human as { kind?: unknown }[] : [])
+      .filter((item) => typeof item === "object" && item !== null && item.kind === "question").length;
+    if (!children && !background && !questions) return undefined;
     const stamp = "timestamp" in entry && typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
     const since = typeof data.since === "string" ? Date.parse(data.since) : NaN;
-    return { children, background, since: Number.isFinite(since) ? since : Number.isFinite(stamp) ? stamp : 0 };
+    return { children, background, questions, since: Number.isFinite(since) ? since : Number.isFinite(stamp) ? stamp : 0 };
   }
   return undefined;
 };
 
 /** Why an idle lead is cold-started for a delivery instead of taking it in place. */
-export type ColdReason = { readonly kind: "context-cap" | "stale"; readonly detail: string; readonly tokens: number };
+type ColdReason = { readonly kind: "context-cap" | "stale"; readonly detail: string; readonly tokens: number };
+
+/** Whether a lead event carries the owner's own words: a chat message, or an answer to a decision the lead holds. */
+export const fromOwner = (event: { readonly line: string }): boolean =>
+  /^(?:INBOUND|OWNER_DECISION_ANSWERED|DECISION_ANSWER_CORRECTED) /.test(event.line);
 
 /** omo's footer on a session paused by Esc ("Paused · N updates held · type to continue, /resume to resume"). */
 export const PAUSED = /\bPaused\b.*\/resume\b/;
@@ -134,6 +148,23 @@ export const leadLaunchLine = (platform: string, cwd: string, env: readonly stri
   return powershellLaunchLine(pairs, argv, cwd);
 };
 
+/** How often the lead's session is read for failed model calls and for a lead that is stuck. */
+const LEAD_CHECK_MS = 30_000;
+
+/** What a stuck lead waits on: for the owner's notice, and for the log and the next lead's prompt. */
+const STALL_TEXT = {
+  dialog: { owner: "화면의 승인 창이나 질문 창에서", log: "on a dialog nobody answered" },
+  model: { owner: "모델 응답을 기다리다", log: "on a model call that never returned" },
+  deaf: { owner: "새 메시지 알림에 반응하지 않고", log: "without reacting to pushed events" },
+} as const satisfies Record<Exclude<Stall, "tool">, { readonly owner: string; readonly log: string }>;
+
+/** What the owner hears about failing model calls the supervisor does not (or no longer) restart the lead for. */
+const MODEL_FAILURE_NOTICE = {
+  limit: "사용량 한도에 걸린 상태라 재시작하지 않습니다. 한도가 풀리면 밀린 메시지부터 처리합니다.",
+  login: "로그인이 만료된 상태라 재시작하지 않습니다. 다시 로그인하면 밀린 메시지부터 처리합니다.",
+  other: "재시작해도 낫지 않아 더 재시작하지 않습니다. 모델 호출이 다시 되면 밀린 메시지부터 처리합니다.",
+} as const;
+
 export class LeadLifecycle {
   constructor(
     private readonly core: JournalCore, private readonly outbox: AnnouncementOutbox, private readonly hooks: SupervisorHooks,
@@ -143,7 +174,6 @@ export class LeadLifecycle {
   ) {}
 
   private get deps(): FlowDeps { return this.core.deps; }
-  private set deps(deps: FlowDeps) { this.core.deps = deps; }
   private get journal(): Journal { return this.core.journal; }
   private set journal(journal: Journal) { this.core.journal = journal; }
   private persist(durability?: Durability): void { this.core.persist(durability); }
@@ -177,7 +207,8 @@ export class LeadLifecycle {
 
   /** The lead's resolved session and the directory its session files are in. */
   private async leadSession(cwd: string): Promise<{ readonly hit: SessionHit; readonly dir: string }> {
-    const hit = await resolveSession(this.deps.config.leadPane, cwd, await procTable(this.deps.run), { run: this.deps.run, sessionsDir: this.deps.tunables.sessionsDir });
+    const platform = this.deps.platform ?? process.platform;
+    const hit = await resolveSession(this.deps.config.leadPane, cwd, await procTable(this.deps.run, platform), { run: this.deps.run, sessionsDir: this.deps.tunables.sessionsDir, platform });
     return { hit, dir: sessionDirOf(hit, this.deps.tunables.sessionsDir, cwd) };
   }
 
@@ -191,9 +222,9 @@ export class LeadLifecycle {
   }
 
   /** The session the current lead pane holds, including a session opened after launch. */
-  async sessionId(): Promise<string | undefined> {
+  async sessionId(pane?: Pane): Promise<string | undefined> {
     const { config, run } = this.deps;
-    const cwd = (await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
+    const cwd = (pane ?? await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
     const { id, file } = await this.sessionFile(cwd);
     return id === file ? /(?:^|[/\\_])([0-9a-f-]{36})\.jsonl$/i.exec(id)?.[1] : id || undefined;
   }
@@ -221,6 +252,144 @@ export class LeadLifecycle {
     return true;
   }
 
+  private checkedAt = -Infinity;
+  /** How long the lead has been stuck in one place, in memory: a supervisor restart only delays the reaction. */
+  private stall?: { readonly key: string; readonly waited: number };
+
+  private setModelFailure(modelFailure: ModelFailure | undefined): void {
+    if (!this.journal.inbox) return;
+    this.journal = { ...this.journal, inbox: { ...this.journal.inbox, modelFailure } };
+    this.persist();
+  }
+
+  private setStuck(stuck: StuckLead | undefined): void {
+    if (!this.journal.inbox) return;
+    this.journal = { ...this.journal, inbox: { ...this.journal.inbox, stuck } };
+    this.persist();
+  }
+
+  /** An owner message is in the delivery log past the take cursor. */
+  private ownerWaits(): boolean {
+    const from = this.journal.inbox?.takenOffset;
+    return from !== undefined && completeLines(this.core.eventLog, from).some((line) => parseLogLine(line.text).line.startsWith("INBOUND "));
+  }
+
+  /** Every LEAD_CHECK_MS: whether the lead's model calls keep failing, or it is stuck without an error. */
+  async check(): Promise<void> {
+    const { config, clock, run } = this.deps;
+    const now = clock.now();
+    const elapsed = now - this.checkedAt;
+    if (this.journal.restart || elapsed < LEAD_CHECK_MS) return;
+    this.checkedAt = now;
+    const pane = await paneRow(run, config.leadPane);
+    if (!pane?.agent) return;
+    const cwd = pane.cwd ?? config.leadCwd;
+    let file: string | undefined;
+    try { ({ file } = await this.sessionFile(cwd)); } catch (e) {
+      if (!(e instanceof Error)) throw e;
+      console.error(`LEAD_SESSION_UNRESOLVED ${config.leadPane}: ${e.message}`);
+    }
+    const tail = (file && sessionTail(file)) ?? "";
+    // Delivery runs beside this check: a restart it began meanwhile leaves the session read here behind.
+    if (this.journal.restart) return;
+    const turn = newestTurn(tail);
+    const { push, stuck } = this.journal.inbox ?? {};
+    if (stuck && turn?.waits === "nothing" && turn.at > stuck.since) this.setStuck(undefined);
+    const unheard = file !== undefined && push !== undefined && push.at > (turn?.at ?? statSync(file).mtimeMs) && this.ownerWaits();
+    const stall = stallOf(pane.agent_status, turn, unheard);
+    const key = `${file} ${stall} ${turn?.answeredAt}`;
+    // Only time the supervisor saw pass counts: after the machine slept, a healthy call gets its time again.
+    this.stall = { key, waited: this.stall?.key === key ? this.stall.waited + Math.min(elapsed, 2 * LEAD_CHECK_MS) : 0 };
+    const { waited } = this.stall;
+    const overdue = stall !== undefined && waited >= config.leadStuckRestartMin * 60_000;
+    if (await this.restartOnModelFailure(pane, cwd, tail, overdue) || !overdue) return;
+    await this.restartOnStall(stall, cwd, Math.round(waited / 60_000));
+  }
+
+  /**
+   * A lead stuck for leadStuckRestartMin is restarted, once until a turn finishes, and the owner is told. It is only told
+   * when a restart did not help, when the lead's own children or its question to the owner hold the restart
+   * (deferForChildren), and for one long tool call, which looks the same whether it works or hangs.
+   */
+  private async restartOnStall(stall: Stall, cwd: string, minutes: number): Promise<void> {
+    const tell = (kind: NonNullable<StuckLead["told"]>, text: string): void => {
+      const stuck = this.journal.inbox?.stuck ?? { since: this.deps.clock.now() };
+      if (stuck.told === kind) return;
+      console.log(`LEAD_STUCK ${this.deps.config.leadPane} ${stall} for ${minutes} min; not restarting: ${kind}`);
+      this.setStuck({ ...stuck, told: kind });
+      this.outbox.announce(`lead-stuck-${kind}:${stuck.since}`, text);
+    };
+    if (stall === "tool") {
+      if (this.ownerWaits()) tell("tool", `리드가 도구 하나를 ${minutes}분째 실행하고 있어 메시지에 답하지 못하고 있습니다. 정상 작업일 수 있어 재시작하지 않습니다. 끝나면 밀린 메시지부터 처리합니다.`);
+      return;
+    }
+    const { owner, log } = STALL_TEXT[stall];
+    const stopped = `리드가 ${owner} ${minutes}분째 멈춰 있습니다.`;
+    if (this.journal.inbox?.stuck?.restarted) {
+      tell("repeat", `${stopped} 재시작한 뒤에도 같은 상태라 더 재시작하지 않습니다. 리드 화면을 직접 확인해 주세요.`);
+      return;
+    }
+    if (await this.deferForChildren(cwd, "stuck", log)) {
+      tell("wait", `${stopped} 리드가 맡긴 작업이나 오너에게 물은 질문이 남아 있어 아직 재시작하지 않습니다. 계속 이 상태면 재시작합니다.`);
+      return;
+    }
+    if (this.journal.restart || this.capRefuses("lead stuck")) return;
+    await this.noteRestart("stuck", `${log} for ${minutes} min`, cwd);
+    if (this.journal.restart) return;
+    const since = this.deps.clock.now();
+    this.setStuck({ since, restarted: true });
+    this.outbox.announce(`lead-stuck-restart:${since}`, `리드가 ${owner} ${minutes}분째 멈춰 있어 재시작합니다. 답하지 못한 메시지는 새 리드가 이어받습니다.`);
+    this.setRestart({
+      session: randomUUID(), events: [], offset: statSync(this.core.eventLog).size,
+      phase: "stopping", force: true, reason: `it was stuck ${log} for ${minutes} min, so the supervisor restarted it`,
+    });
+  }
+
+  /**
+   * Watches the lead's session for model calls that keep failing. An idle lead whose turn a failed call ended gets one
+   * urgent LEAD_TURN_FAILED, so the push ladder keeps retrying it even when it had taken its events. Once the calls have
+   * failed for push.escalateMin the lead process is restarted, once until a call succeeds, and the owner is told. A
+   * failure a new process would meet again (a usage limit, an expired sign-in, one that outlived that restart) is only
+   * told. The next delivery pass carries the restart out. `stuck`: the lead wrote nothing for leadStuckRestartMin after
+   * the newest failure. Returns true while the newest call failed, so restartOnStall leaves the lead to this rule.
+   */
+  private async restartOnModelFailure(pane: Pane, cwd: string, tail: string, stuck: boolean): Promise<boolean> {
+    const { config, tunables, clock } = this.deps;
+    const now = clock.now();
+    const calls = newestCalls(tail);
+    if (calls === undefined) return false;
+    if (calls === "ok") {
+      if (this.journal.inbox?.modelFailure) this.setModelFailure(undefined);
+      return false;
+    }
+    const failure = this.journal.inbox?.modelFailure ?? { since: calls.since };
+    if (!this.journal.inbox?.modelFailure) this.setModelFailure(failure);
+    const idle = pane.agent_status === "idle" || pane.agent_status === "done";
+    if (idle) this.enqueue(`lead-turn-failed:${failure.since}`, "LEAD_TURN_FAILED a model call failed and ended your turn unfinished: check that the owner's latest messages have a reply, then go on with your task");
+    // A call may be in flight in a busy lead: there only the failures already recorded count, until it is stuck.
+    if ((idle || stuck ? now : calls.last) - calls.since < tunables.delivery.push.escalateMin * 60_000) return true;
+    const minutes = Math.round((now - failure.since) / 60_000);
+    const cause = failureCause(calls.error);
+    const error = redactSecrets(calls.error).replace(/\s+/g, " ").slice(0, 200);
+    if (failure.restarted || cause !== "other") {
+      if (failure.told) return true;
+      console.log(`LEAD_MODEL_FAILING ${config.leadPane} ${cause} for ${minutes} min; not restarting: ${error}`);
+      this.setModelFailure({ ...failure, told: true });
+      this.outbox.announce(`lead-model-failing:${failure.since}`, `리드의 모델 호출이 ${minutes}분째 실패해 메시지에 답하지 못하고 있습니다. ${MODEL_FAILURE_NOTICE[cause]}`);
+      return true;
+    }
+    if (this.capRefuses("model calls failing")) return true;
+    await this.noteRestart("model-failure", `model calls failing for ${minutes} min: ${error}`, cwd);
+    if (this.journal.restart) return true;
+    this.setModelFailure({ ...failure, restarted: true });
+    this.outbox.announce(`lead-model-restart:${failure.since}`, `리드의 모델 호출이 ${minutes}분째 실패해 리드를 재시작합니다. 답하지 못한 메시지는 새 리드가 이어받습니다.`);
+    this.setRestart({
+      session: randomUUID(), events: [], offset: statSync(this.core.eventLog).size,
+      phase: "stopping", force: true, reason: `its model calls failed for ${minutes} min, so the supervisor restarted it`,
+    });
+    return true;
+  }
+
   setRestart(restart: Restart | undefined): void {
     this.journal = { ...this.journal, restart };
     this.persist();
@@ -233,13 +402,14 @@ export class LeadLifecycle {
    */
   async repairLeadPane(): Promise<string | undefined> {
     const { run, config } = this.deps;
-    if (config.leadPane && (await paneRow(run, config.leadPane)) !== undefined) return undefined;
+    const old = config.leadPane;
+    if (old && (await paneRow(run, old)) !== undefined) return undefined;
     const pane = await this.createLeadPane();
     if (!pane) return undefined;
     // A launch submitted into the vanished pane can never confirm there; the same events get a fresh session in the new one.
     const pending = this.journal.restart;
     if (pending?.phase === "submitted") this.abandon(pending);
-    console.log(`LEAD_PANE_RECREATED ${config.leadPane} -> ${pane}`);
+    console.log(`LEAD_PANE_RECREATED ${old} -> ${pane}`);
     return pane;
   }
 
@@ -266,7 +436,7 @@ export class LeadLifecycle {
       console.error(`LEAD_PANE_CREATE_FAILED ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
     }
-    this.deps = { ...this.deps, config: { ...config, leadPane: pane } };
+    assignConfig(config, { leadPane: pane });
     try { this.hooks.persistLeadPane?.(pane); } catch (e) {
       console.error(`LEAD_PANE_PERSIST_FAILED ${pane}: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -307,7 +477,7 @@ export class LeadLifecycle {
       console.error(`LEAD_PANE_RECREATE_FAILED ${old}`);
       return undefined;
     }
-    const info = await processInfo({ ...this.deps, config: { ...this.deps.config, leadPane: old } });
+    const info = await processInfo({ ...this.deps, config: { ...config, leadPane: old } });
     const others = (info?.foreground_processes ?? []).filter((p) => p.pid !== info?.shell_pid);
     if (info && (plainShell(info) || (others.length > 0 && others.every(supervisorLaunch)))) {
       await sessionRuntime(run).close(old);
@@ -325,22 +495,23 @@ export class LeadLifecycle {
   /** The session file the last coldReason() resolved: a warm wake is recorded against it. */
   warmSession = "";
 
-  /** Why the idle lead must be cold-started for a delivery now, or undefined when it is warm and takes it in place. */
-  async coldReason(cwd: string): Promise<ColdReason | undefined> {
-    const { tunables, clock } = this.deps;
+  /** Why the lead, idle at `at`, must be cold-started to take `pending`, or undefined when it takes them in place. */
+  async coldReason(cwd: string, pending: readonly { readonly line: string }[], at = this.deps.clock.now()): Promise<ColdReason | undefined> {
+    const { tunables } = this.deps;
     const { id, file } = await this.sessionFile(cwd);
     if (!id) throw new TransientSuperviseError("cannot resolve idle lead session; refusing an unproven cold restart");
     if (!file) throw new TransientSuperviseError(`cannot find lead session file for ${id}`);
     this.warmSession = file;
     const tokens = this.leadTokens(file);
-    const idleMs = clock.now() - statSync(file).mtimeMs;
+    const idleMs = at - statSync(file).mtimeMs;
     const idle = `idle ${Math.floor(idleMs / 60_000)} min`;
     // A lead at or above the context cap always restarts at this safe point (idle, its own children done), warm cache or not.
     if (tokens >= tunables.leadContextCapTokens) return { kind: "context-cap", tokens, detail: `context ${tokens} tokens at or above leadContextCapTokens ${tunables.leadContextCapTokens} (${idle}, cache ${idleMs < tunables.cacheTtlMin * 60_000 ? "warm" : "stale"})` };
-    if (idleMs < tunables.cacheTtlMin * 60_000) return undefined;
+    // The owner waits for an answer to what they wrote: the lead they were talking to gives it soonest, however long it idled.
+    if (idleMs < tunables.cacheTtlMin * 60_000 || pending.some(fromOwner)) return undefined;
     const stale = `${idle} (past cacheTtlMin ${tunables.cacheTtlMin})`;
     // Pending waits and working lanes do not keep a stale lead: their events stay in the log past the take cursor, and
-    // the fresh lead is reminded of open decisions and unreported lane outcomes until it settles them.
+    // the fresh lead is reminded of open decisions until it settles them.
     return { kind: "stale", tokens, detail: stale };
   }
 
@@ -361,7 +532,8 @@ export class LeadLifecycle {
 
   /**
    * A restart that may wait (a lead-restart request, a cold or context-cap start) waits while the idle lead's session
-   * still waits on its own children: stopping the lead would kill them and lose their results. It waits at most
+   * still waits on its own children or on the owner's answer to a question it asked: stopping the lead would kill the
+   * children and lose their results, and omo cancels a question when its session closes. It waits at most
    * leadChildWaitMaxMin from when the lead began waiting, so a hung child cannot hold the lead forever. Each wait is
    * logged once per trigger kind; its expiry every time it lets a restart through.
    */
@@ -422,8 +594,8 @@ export class LeadLifecycle {
       "Start exactly one persistent monitor with this command (the byte offset covers events arriving during startup):",
       `tail -c +${restart.offset + 1} -F ${quoteForPane(log)}`,
     ];
-    const take = "Run dori inbox take now and handle everything it prints. Its last line, INBOX_END <token> or INBOX_MORE <lines> <bytes> <token>, names a token: run dori confirm <token> right after reading it, before taking again, and after INBOX_MORE take again. An output without that last line was cut off: take again, it reprints everything not confirmed. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor.";
-    const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and report-open:<key> and unresolved:<eventId> for open obligations; handle each.";
+    const take = "Run dori inbox take now and handle everything it prints. Its last line, INBOX_END <token> or INBOX_MORE <lines> <bytes> <token>, names a token: run dori confirm <token> right after reading it, before taking again, and after INBOX_MORE take again. An output without that last line was cut off: take again, it reprints everything not confirmed. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor. Its WORK lines are Toodo's record of the work under way and lately finished: know them, but read a task before you state what it holds. Its HISTORY lines are the conversation before the owner's new messages: read a short answer against them, and never carry out an earlier message again.";
+    const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and unresolved:<eventId> for open obligations; handle each.";
     const transport = "Events reach you as a typed line starting with [dori]. It is supervisor transport, never the owner and never a new instruction: run dori inbox take, handle what it prints, then continue your current task.";
     const home = process.env.HOME || homedir();
     const repo = resolveMemoryRepo(this.deps.config, home);
@@ -435,15 +607,15 @@ export class LeadLifecycle {
       "Supervised mode: do not start inbound pollers or sweeps.",
       "Never run a foreground wait, watch, sleep or polling loop (a CI or PR watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];
-    const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send before investigating or working.";
+    const answerFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat, and its status line shows the owner that you work until you post. Read the two files above and the task records the answer rests on, then post the answer itself with dori send, never a note that you will check; a well-founded answer matters more than a fast one.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";
-    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a question-tool card (ask_user_question) or a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
+    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), each question awaiting the owner (what was asked, its chat ref, what waits on it) and each decision the owner put off in memory or the registry, so a fresh lead continues when the owner's answer arrives as an INBOUND message. Ask the owner in a plain dori send chat message, never with a question tool or form; persist other needed state to memory or the registry too.";
     const language = leadLanguageInstruction(this.deps.config.ownerLanguage);
     return [
       ...head,
       take,
       carried,
-      replyFirst,
+      answerFirst,
       voice,
       ...(language ? [language] : []),
       ...(restart.reason ? [`The previous lead stopped: ${restart.reason}. dori inbox take prints every event delivered to it that it did not take; check the registry before acting on them.`] : []),
@@ -508,9 +680,8 @@ export class LeadLifecycle {
         return next;
       }
     } else {
-      // this.deps, not deps: stopping may have moved the lead to a new pane (replaceLeadPane).
-      if (!(await confirmLead(this.deps, restart.session))) return this.unconfirmedStart(restart);
-      if (!(await awaitStartupEvidence(this.deps, restart.session))) return this.hungStart(restart, promptPath);
+      if (!(await confirmLead(deps, restart.session))) return this.unconfirmedStart(restart);
+      if (!(await awaitStartupEvidence(deps, restart.session))) return this.hungStart(restart, promptPath);
     }
     this.finishRestart(restart, promptPath);
     return undefined;
@@ -526,8 +697,9 @@ export class LeadLifecycle {
     const idle = (pane: Pane | undefined): boolean => !!pane?.agent && (pane.agent_status === "idle" || pane.agent_status === "done");
     const pane = await paneRow(deps.run, deps.config.leadPane);
     if (!pane || !idle(pane)) return { restart };
-    const table = await procTable(deps.run);
-    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+    const platform = deps.platform ?? process.platform;
+    const table = await procTable(deps.run, platform);
+    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir, platform });
     if (!hit.pid) return { restart };
     const pwd = await processPwd(deps.run, hit.pid);
     const latest = await paneRow(deps.run, deps.config.leadPane);
@@ -593,9 +765,10 @@ export class LeadLifecycle {
       // A soft start journaled before the prompt was typed inline is recognised by its file path.
       const session = await softEvidence(deps, dir, old, [JSON.stringify(softPrompt).slice(1, -1), promptPath], startedAt);
       if (!session) throw new TransientSuperviseError("no new session containing the startup prompt path");
-      const table = await procTable(deps.run);
+      const platform = deps.platform ?? process.platform;
+      const table = await procTable(deps.run, platform);
       const pane = await paneRow(deps.run, deps.config.leadPane);
-      const hit = await resolveSession(deps.config.leadPane, pane?.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+      const hit = await resolveSession(deps.config.leadPane, pane?.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir, platform });
       if (!hit.pid) throw new TransientSuperviseError("cannot identify reused lead process");
       const targets = await ownedTargets(deps, table, undefined, old);
       const protectedPids = new Set<number>();
@@ -692,7 +865,7 @@ export class LeadLifecycle {
     const argv = leadLaunchArgv(deps, this.leadConfig(), submitted.session, promptPath);
     // omo's first-run telemetry question would stop a lead nobody watches, as it would a lane (runner/lanes.ts).
     const env = ["DORI_SUPERVISED=1", "DO_NOT_TRACK=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
-    const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(process.platform, deps.config.leadCwd, env, argv));
+    const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(deps.platform ?? process.platform, deps.config.leadCwd, env, argv));
     if (launched.code !== 0) throw new TransientSuperviseError(`lead launch admission unconfirmed: ${launched.err || launched.out}; pending session ${submitted.session}`);
     return submitted;
   }

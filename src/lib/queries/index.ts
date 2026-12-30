@@ -13,11 +13,11 @@ export {
   useReorderChatChannels,
   useDeleteChatChannel,
   useDeleteChatMessage,
-  useUpdateChatThread,
   chatMessages,
   useChooseChatAction,
   useSaveChatFormDraft,
   useSubmitChatForm,
+  useDismissChatForm,
   useSearchChat,
 } from "./chat";
 export {
@@ -28,6 +28,7 @@ export {
   useChatAttachmentUrls,
   useChatAttachmentText,
 } from "./attachments";
+export { useTaskDocuments, useTaskDocumentText } from "./documents";
 export {
   useMcpServerInfo,
   useBackups,
@@ -40,16 +41,6 @@ export {
   useUploadRestore,
 } from "./settings";
 export {
-  useStickyNotes,
-  useClosedStickyNotes,
-  isPostingStickyNote,
-  useCreateStickyNote,
-  useUpdateStickyNote,
-  useHoldStickyNote,
-  useRemoveStickyNote,
-  useAnswerStickyNote,
-} from "./sticky-notes";
-export {
   useArchive,
   useRestoreWorkspace,
   usePurgeWorkspace,
@@ -61,21 +52,16 @@ export {
   useCreateWorkspace,
   useUpdateWorkspace,
   useDeleteWorkspace,
-  useGuidelines,
-  useAddGuideline,
-  useUpdateGuideline,
-  useDeleteGuideline,
 } from "./workspaces";
 export {
-  finishedTasksPage,
   listTasks,
-  loadedTasks,
   cachedTasks,
   useOlderTasksWhileShown,
   useRecentlyCompleted,
   useTasks,
   useTaskSearch,
   startTaskKey,
+  useRequestResume,
   useStartTask,
   useCompleteTask,
   useConcludeTask,
@@ -88,24 +74,29 @@ export {
   useWaitTask,
   useEndWait,
   useCheckCriterion,
+  useCloseNote,
   useDeleteTask,
   useDeleteDoneTasks,
   useDoneTaskCount,
   useAddDependency,
   useRemoveDependency,
+  useNumberedTask,
+  relatedIds,
+  useRelatedIds,
   useTaskRelations,
   useAddRelation,
   useRemoveRelation,
   useCreateTask,
 } from "./tasks";
-export type { TasksPage, TaskStartVariables, TaskStart } from "./tasks";
+export type { TaskStartVariables, TaskStart } from "./tasks";
+export { useLaneMachines, useLaneOpening, useOpenLane } from "./lanes";
 export {
   useReview,
+  useReviewSummary,
   useReviewTimeZone,
   useSetReviewTimeZone,
   useReviewSnapshots,
   useReviewSnapshot,
-  useSaveReviewSnapshot,
   useDeleteReviewSnapshot,
 } from "./review";
 export { useServerEvents } from "./events";

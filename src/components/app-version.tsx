@@ -46,7 +46,8 @@ export function NewerNotice({ children }: { children: ReactNode }) {
 /**
  * The app's own version, apart from the server's: in a browser the build this tab runs, which Update app swaps for the
  * one the server serves once they differ; in the desktop app its release, which its updater checks and installs; in the
- * mobile app its release, which the store updates, and the web bundle it runs, which a live update can replace.
+ * mobile app its release, which the store updates, and the web bundle it runs, which a live update replaces: one that
+ * is downloaded is announced with a button to restart into it.
  */
 export function AppVersion() {
   const appUpdate = platform.appUpdate;
@@ -104,7 +105,9 @@ export function useReadyAppUpdate(appUpdate: AppUpdate | undefined): string | nu
  * The desktop or mobile app's release. The desktop app's check tells of a newer one, and its button does what the
  * tray's update item does: it checks for a newer release and downloads it, and restarts into one that is ready. The
  * mobile app is updated by its store, which only the phone can check; it also shows the version of the web bundle it
- * runs, so the owner can tell whether a live update was applied (the desktop bundle always equals its release).
+ * runs, so the owner can tell whether a live update was applied (the desktop bundle always equals its release), and
+ * a live update that is downloaded and queued, with a button to restart into it instead of waiting for the app to
+ * go to the background.
  */
 function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
   const m = useMessages();
@@ -134,6 +137,20 @@ function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
             <span>{t.webBundle}</span>
             <code aria-label={t.webBundle}>{`v${__TOODO_VERSION__}`}</code>
           </div>
+          {ready !== null && (
+            <>
+              <NewerNotice>{t.ready(`v${ready}`)}</NewerNotice>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="self-start max-md:min-h-11"
+                label={restarting ? m.app.appUpdate.restarting : m.app.appUpdate.restart}
+                isDisabled={install.isPending}
+                onClick={() => install.mutate("restart")}
+              />
+              {install.error && <p role="alert" className="break-words text-destructive">{reason(install.error)}</p>}
+            </>
+          )}
           <p className="text-muted-foreground">{t.checkInStore}</p>
           <details>
             <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.showHow}</summary>

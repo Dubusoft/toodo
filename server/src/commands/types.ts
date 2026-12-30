@@ -11,7 +11,7 @@ import {
   type Criterion,
   type NewCriterion,
 } from "../domain/criteria.ts";
-import type { Guideline, Task, TaskNote, Workspace } from "../domain/model.ts";
+import type { Task, TaskNote, Workspace } from "../domain/model.ts";
 import { taskId, workspaceId } from "../domain/model.ts";
 import {
   DueDate,
@@ -23,7 +23,7 @@ import {
   labels as planLabels,
   mergeRefs as planMergeRefs,
 } from "../domain/plan.ts";
-import { charCount, trim } from "../domain/rust.ts";
+import { trim } from "../domain/rust.ts";
 import { milestones } from "../domain/timeline.ts";
 import type { Storage } from "../storage/storage.ts";
 import type { TaskQuery } from "../storage/task-query.ts";
@@ -63,18 +63,6 @@ export function workspace(w: Workspace): B.Workspace {
   };
 }
 
-export function guideline(g: Guideline): B.Guideline {
-  return {
-    id: g.id,
-    workspaceId: g.workspaceId,
-    kind: g.kind,
-    effect: g.effect,
-    body: g.body,
-    createdAt: g.createdAt,
-    updatedAt: g.updatedAt,
-  };
-}
-
 function criterion(c: Criterion): B.Criterion {
   return {
     id: c.id,
@@ -88,8 +76,11 @@ function criterion(c: Criterion): B.Criterion {
   };
 }
 
-function note(n: TaskNote): B.TaskNote {
-  return { kind: n.kind, body: n.body, at: n.at };
+export function taskNote(n: TaskNote): Required<B.TaskNote> {
+  return {
+    id: n.id, kind: n.kind, body: n.body, at: n.at, author: n.author, decidedBy: n.decidedBy,
+    closedAt: n.closedAt, closedBy: n.closedBy, closedNote: n.closedNote,
+  };
 }
 
 export function task(t: Task): B.Task {
@@ -102,7 +93,6 @@ export function task(t: Task): B.Task {
     status: t.status,
     resolution: t.resolution,
     dependsOn: [...t.dependsOn],
-    issue: t.issue === null ? null : { number: t.issue.number, url: t.issue.url },
     estimate: t.estimate === null ? null : { unit: t.estimate.unit, amount: t.estimate.amount },
     dueDate: t.dueDate === null ? null : t.dueDate.toString(),
     labels: [...t.labels],
@@ -115,11 +105,12 @@ export function task(t: Task): B.Task {
       reason: event.reason,
     })),
     milestones: milestones(t.timeline),
-    notes: t.notes.map(note),
+    notes: t.notes.map(taskNote),
     criteria: t.criteria.map(criterion),
     wait: t.wait === null ? null : { until: t.wait.until, status: t.wait.status },
     autopilot: t.autopilotAt !== null,
     autopilotAt: t.autopilotAt,
+    resumeRequestedAt: t.resumeRequestedAt,
   };
 }
 
@@ -127,24 +118,6 @@ export function task(t: Task): B.Task {
 export function required(field: string, value: string): string {
   const trimmed = trim(value);
   if (trimmed === "") throw invalidInput(`${field} must not be empty`);
-  return trimmed;
-}
-
-/** The most characters a guideline body may have, after trimming. */
-export const GUIDELINE_BODY_LIMIT = 4000;
-
-/** A guideline body, trimmed: non-empty and at most `GUIDELINE_BODY_LIMIT` characters. */
-export function guidelineBody(body: string): string {
-  const trimmed = trim(body);
-  if (trimmed === "") {
-    throw invalidInput("guideline body must not be empty; send the rule or memory as Markdown text in body");
-  }
-  const length = charCount(trimmed);
-  if (length > GUIDELINE_BODY_LIMIT) {
-    throw invalidInput(
-      `guideline body has ${length} characters, more than the limit of ${GUIDELINE_BODY_LIMIT}; shorten it, or split it into several guidelines and add each with its own add_guideline call`,
-    );
-  }
   return trimmed;
 }
 
@@ -246,7 +219,7 @@ export function parseCriterionOver(input: B.CriterionInput, known: Criterion): N
 }
 
 /** The criteria of a new task, which cannot refer to existing ones. */
-export function newCriteria(inputs: readonly B.CriterionInput[]): NewCriterion[] {
+function newCriteria(inputs: readonly B.CriterionInput[]): NewCriterion[] {
   return inputs.map((input) => {
     if (input.id !== undefined && input.id !== null) {
       throw invalidInput(`criterion ${input.id} cannot be given by id when creating a task`);

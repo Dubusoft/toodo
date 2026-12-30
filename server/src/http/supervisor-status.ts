@@ -17,7 +17,7 @@ import { json, text } from "../surface/auth.ts";
 import { EventLog } from "./event-log.ts";
 
 /** The largest snapshot a push may carry, in bytes: lane screens are the bulk of it. */
-export const SNAPSHOT_LIMIT = 2 * 1024 * 1024;
+const SNAPSHOT_LIMIT = 2 * 1024 * 1024;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -163,11 +163,17 @@ const isLane = (value: unknown): boolean =>
   isNullableText(value.model) &&
   Number.isFinite(value.ageMin) &&
   (value.closedAt === undefined || Number.isFinite(value.closedAt)) &&
+  (value.closesAt === undefined || Number.isFinite(value.closesAt)) &&
   isNullableText(value.progress) &&
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
+  (value.modelStop === undefined || value.modelStop === "login" || value.modelStop === "limit" || value.modelStop === "other") &&
+  (value.workspace === undefined || Number.isSafeInteger(value.workspace)) &&
+  (value.recordedTasks === undefined ||
+    (Array.isArray(value.recordedTasks) && value.recordedTasks.every(Number.isSafeInteger))) &&
   (value.takeover === undefined || value.takeover === true) &&
+  (value.omoSession === undefined || (isText(value.omoSession) && value.omoSession !== "")) &&
   isDag(value.dag) &&
   isScreen(value.screen);
 
@@ -180,7 +186,7 @@ const isClosedLane = (value: unknown): boolean =>
   !Number.isNaN(new Date(value.closedAt).getTime());
 
 /** Whether a pushed body is a snapshot the panel can show. */
-export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
+function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
   return (
     isObject(value) &&
     Number.isFinite(value.at) &&

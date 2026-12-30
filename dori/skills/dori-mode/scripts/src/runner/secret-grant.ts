@@ -1,10 +1,9 @@
 import type { Runner } from "../run.ts";
 import { type SecretStore, SecretStoreError } from "../secret-store.ts";
 import type { SecretGrant } from "./lane-socket.ts";
-import { githubAppMode, isGitHubTokenName } from "./lane-secret-exec.ts";
 
 /** Match the lanes or repositories allowed to run a host operation. */
-export const laneMatches = (patterns: readonly string[], key: string): boolean =>
+const laneMatches = (patterns: readonly string[], key: string): boolean =>
   patterns.some((p) => (p.endsWith("*") ? key.startsWith(p.slice(0, -1)) : p === key));
 
 /** Whether lane `key` (repo from `laneRepo`, read only when `repos` is non-empty) matches a rule's `lanes` or `repos`. */
@@ -28,29 +27,19 @@ export const readSecretValue = async (src: SecretSource, name: string): Promise<
 export type SecretGranterDeps = {
   readonly store: Pick<SecretStore, "readAll" | "read">;
   readonly onGranted?: (values: readonly string[]) => void;
-  /**
-   * App mode (lane-secret-exec.ts GITHUB_APP_ENV): no GitHub token name is granted. Default: read at each grant from
-   * this process's environment, which the supervisor sets for its local runner.
-   */
-  readonly githubApp?: boolean;
 };
 
-/**
- * Every store value; named requests from older remote runners read just those names. In App mode the GitHub token
- * names are left out of both, as if they were not stored.
- */
+/** Every store value; named requests from older remote runners read just those names. */
 export const secretGranter = (deps: SecretGranterDeps) => async (_key: string, names: readonly string[] = []): Promise<SecretGrant> => {
   try {
-    const app = deps.githubApp ?? githubAppMode(process.env);
     const values: Record<string, string> = {};
     if (names.length) {
       for (const name of names) {
-        if (app && isGitHubTokenName(name)) continue;
         const read = await readSecretValue(deps, name);
         if (!read.ok) return read;
         values[name] = read.value;
       }
-    } else Object.assign(values, Object.fromEntries([...await deps.store.readAll(true)].filter(([name]) => !app || !isGitHubTokenName(name))));
+    } else Object.assign(values, Object.fromEntries(await deps.store.readAll(true)));
     deps.onGranted?.(Object.values(values));
     return { ok: true, values };
   } catch (e) { return { ok: false, code: "RUNNER_SECRET_FAILED", detail: e instanceof Error ? e.message : String(e) }; }

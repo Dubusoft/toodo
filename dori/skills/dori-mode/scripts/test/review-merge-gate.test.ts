@@ -8,12 +8,13 @@ import type { OpenPull } from "../src/github-events.ts";
 import type { Lane } from "../src/registry.ts";
 import { criteriaText, type PrInfo, ReviewGate, type ReviewGateIo } from "../src/review-gate.ts";
 import { snapshotKey } from "../src/review-receipt.ts";
-import type { Ran, Runner } from "../src/run.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, withState } from "./fakes.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
+import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 /**
  * The supervisor's merge path with the real review gate (design D3, D4, D9, D10, D12): CiFollowUp over a fake GitHub
- * (`gh pr view` / `gh pr merge` through deps.run) and a ReviewGate over fake GitHub reads, launch and close effects.
+ * API and a ReviewGate over fake GitHub reads, launch and close effects.
  * A pass is produced the real way: the reviewer lane's out files and claim, taken in by the gate's tick.
  */
 
@@ -25,9 +26,11 @@ const H7 = sha("a"), H8 = sha("8");
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-const greenView = (head: string, patch: Record<string, unknown> = {}): Record<string, unknown> => ({
-  state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-  statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null, ...patch,
+type View = GitHubPull & { readonly statusCheckRollup: readonly GitHubRollupItem[] };
+const greenView = (n: number, head: string, patch: Partial<View> = {}): View => ({
+  url: `https://github.com/${REPO}/pull/${n}`, headRefName: `feat-${n}`, title: `PR ${n}`, body: "", createdAt: "",
+  number: n, state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+  statusCheckRollup: [{ __typename: "CheckRun", name: "ci", workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null, ...patch,
 });
 
 const harness = async () => {
@@ -40,7 +43,7 @@ const harness = async () => {
     [7, { state: "OPEN", baseRef: "dev", headSha: H7, title: "Add thing", body: "body" }],
     [8, { state: "OPEN", baseRef: "dev", headSha: H8, title: "Other", body: "" }],
   ]);
-  const views = new Map<number, Record<string, unknown>>([[7, greenView(H7)], [8, greenView(H8)]]);
+  const views = new Map<number, View>([[7, greenView(7, H7)], [8, greenView(8, H8)]]);
   /** `tips` (when non-empty) answers the next base-tip reads in order, then `baseTip`. */
   /** `files` holds file texts by `<sha>:<path>` for the exemption classifier; a missing one reads as an error. */
   /** `mergeBases` holds the merge base with the head by base SHA; any other base has `mergeBase`. */
@@ -48,20 +51,23 @@ const harness = async () => {
     baseTip: sha("b"), tips: [] as string[], mergeBase: sha("c"), parent: undefined as string | undefined, diff: "diff --git a/x b/x\n+1\n",
     files: new Map<string, string>(), mergeBases: new Map<string, string>(),
   };
-  const merges: string[][] = [];
-  const base = fakeRunner(world);
-  const run: Runner = async (argv, opts): Promise<Ran> => {
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, out: JSON.stringify(views.get(Number(argv[3]))), err: "" };
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
-      merges.push([...argv]);
-      const n = Number(argv[3]);
-      views.set(n, { ...views.get(n), state: "MERGED", mergeCommit: { oid: sha(String(n % 10)).replace(/^./, "f") } });
-      prs.set(n, { ...prs.get(n)!, state: "MERGED" });
-      return { code: 0, out: "", err: "" };
-    }
-    return base(argv, opts);
-  };
-  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), run };
+  const merges: [string, number, string][] = [];
+  const github = fakeGitHubApi({
+    pull: async (_repo, n) => {
+      const value = views.get(n);
+      return value ? { ok: true, value } : { ok: false, code: 1, status: 404, error: `no PR ${n}` };
+    },
+    mergePull: async (repo, n, head) => {
+      merges.push([repo, n, head]);
+      const view = views.get(n), pr = prs.get(n);
+      if (!view || !pr) throw new Error(`no PR ${n}`);
+      const oid = sha(String(n % 10)).replace(/^./, "f");
+      views.set(n, { ...view, state: "MERGED", mergeCommit: { oid } });
+      prs.set(n, { ...pr, state: "MERGED" });
+      return { ok: true, value: { merged: true, sha: oid, message: "merged" } };
+    },
+  });
+  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), github };
   const launches: string[] = [];
   let n = 0;
   const home = join(dir, "home");
@@ -151,7 +157,7 @@ const harness = async () => {
   return { dir, clock, deps, prs, views, gh, merges, launches, gate, ci, author, pull, events, lines, poll, pass, approve, brief };
 };
 
-test("no approval: no gh pr merge, and exactly one review job is triggered across repeated polls", async () => {
+test("no approval: no merge, and exactly one review job is triggered across repeated polls", async () => {
   const h = await harness();
   for (let i = 0; i < 4; i++) await h.poll();
   expect(h.merges).toEqual([]);
@@ -169,7 +175,7 @@ test("a repo outside config review.repos: the claimed green mergeable PR merges 
   const h = await harness();
   Object.assign(h.deps.config, { review: { repos: ["other/repo"] } });
   await h.poll();
-  expect(h.merges).toEqual([["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7]]);
+  expect(h.merges).toEqual([[REPO, 7, H7]]);
   expect(h.lines("CI_MERGED")).toHaveLength(1);
   expect(h.gate.jobs.list()).toEqual([]);
   expect(h.launches).toEqual([]);
@@ -177,11 +183,11 @@ test("a repo outside config review.repos: the claimed green mergeable PR merges 
   expect(h.events.filter(([, l]) => l.startsWith("REVIEW_"))).toEqual([]);
 });
 
-test("approval and everything green: merged with --match-head-commit at the approved head", async () => {
+test("approval and everything green: merged at the approved head", async () => {
   const h = await harness();
   await h.approve();
   await h.poll();
-  expect(h.merges).toEqual([["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7]]);
+  expect(h.merges).toEqual([[REPO, 7, H7]]);
   expect(h.lines("CI_MERGED")).toHaveLength(1);
   expect(h.lines("REVIEW_BASE_RACE")).toEqual([]);
 });
@@ -189,7 +195,7 @@ test("approval and everything green: merged with --match-head-commit at the appr
 for (const [name, change] of [
   ["head moved (claimed again at the new head)", async (h: Awaited<ReturnType<typeof harness>>) => {
     const H9 = sha("9");
-    h.views.set(7, greenView(H9));
+    h.views.set(7, greenView(7, H9));
     h.prs.set(7, { ...h.prs.get(7)!, headSha: H9 });
     await h.deps.registry.update("author", () => h.author([{ number: 7, sha: H9 }]));
     return h.pull(7, H9);
@@ -220,8 +226,8 @@ for (const [name, change] of [
 }
 
 for (const [name, change] of [
-  ["red checks", (h: Awaited<ReturnType<typeof harness>>) => { h.views.set(7, greenView(H7, { statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE" }] })); }],
-  ["not CLEAN", (h: Awaited<ReturnType<typeof harness>>) => { h.views.set(7, greenView(H7, { mergeStateStatus: "BLOCKED" })); }],
+  ["red checks", (h: Awaited<ReturnType<typeof harness>>) => { h.views.set(7, greenView(7, H7, { statusCheckRollup: [{ __typename: "CheckRun", name: "ci", workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion: "FAILURE" }] })); }],
+  ["not CLEAN", (h: Awaited<ReturnType<typeof harness>>) => { h.views.set(7, greenView(7, H7, { mergeStateStatus: "BLOCKED" })); }],
   ["not claimed", async (h: Awaited<ReturnType<typeof harness>>) => { await h.deps.registry.update("author", () => h.author([], { status: "working", claim: undefined, done: `merged ${REPO}#7` })); }],
 ] as const) {
   test(`approval present but ${name}: no merge`, async () => {
@@ -240,7 +246,7 @@ test("approval present and only the base tip moved (other PRs merged): merged on
   const jobId = await h.approve();
   h.gh.baseTip = sha("d");
   await h.poll();
-  expect(h.merges).toEqual([["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7]]);
+  expect(h.merges).toEqual([[REPO, 7, H7]]);
   expect(h.gate.jobs.list().map((r) => [r.job.jobId, r.execution.state])).toEqual([[jobId, "completed"]]);
   expect(h.launches).toHaveLength(1);
   expect(h.lines("REVIEW_STALE")).toEqual([]);
@@ -309,7 +315,7 @@ test("a merge lane's PR: the owner's claim fails, the merge lane's claim at this
   expect(job?.job.snapshot.criteriaSha256).toBe(createHash("sha256").update(criteriaText("Implement the thing.\n"), "utf8").digest("hex"));
   await h.pass(job!.job.jobId);
   await h.poll();
-  expect(h.merges).toEqual([["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7]]);
+  expect(h.merges).toEqual([[REPO, 7, H7]]);
 });
 
 test("the merge lane brief no longer merges: it claims done at the pushed head and leaves review and merge to the supervisor", async () => {
@@ -333,7 +339,7 @@ test("a multi-PR claim into one base is reviewed and merged lowest number first"
   h.gh.parent = sha("b");
   const merged = h.ci.tick(both, (id, line) => { h.events.push([id, line]); });
   await merged;
-  expect(h.merges.map((m) => m[3])).toEqual(["7"]);
+  expect(h.merges.map((m) => m[1])).toEqual([7]);
   // The merge only moves the base tip: #8's merge base is the same, so its review keeps running (no second job).
   h.gh.baseTip = sha("d");
   await h.poll([h.pull(8)]);
@@ -342,7 +348,7 @@ test("a multi-PR claim into one base is reviewed and merged lowest number first"
   const job8 = jobs8[0];
   await h.pass(job8!.job.jobId);
   await h.poll([h.pull(8)]);
-  expect(h.merges.map((m) => m[3])).toEqual(["7", "8"]);
+  expect(h.merges.map((m) => m[1])).toEqual([7, 8]);
 });
 
 /** T6: H7 is a one-line prose fix of README.md on top of the merge base. */
@@ -360,7 +366,7 @@ test("an exempt docs-only PR: merged without a reviewer, recorded once as kind e
   expect(await h.gate.holdsLane(h.author())).toBe(false);
   await h.poll();
   await h.poll();
-  expect(h.merges).toEqual([["gh", "pr", "merge", "7", "-R", REPO, "--merge", "--match-head-commit", H7]]);
+  expect(h.merges).toEqual([[REPO, 7, H7]]);
   expect(h.launches).toEqual([]);
   expect(h.gate.jobs.list()).toEqual([]);
   expect(h.gate.exemptions.list()).toHaveLength(1);
@@ -382,7 +388,7 @@ test("an exemption binds its head: a new head with code is classified again and 
   docsOnly(h);
   expect((await h.gate.exemption(await h.gate.observeSnapshot(h.pull(), h.author()))).kind).toBe("exempt");
   const H9 = sha("9");
-  h.views.set(7, greenView(H9));
+  h.views.set(7, greenView(7, H9));
   h.prs.set(7, { ...h.prs.get(7)!, headSha: H9 });
   await h.deps.registry.update("author", () => h.author([{ number: 7, sha: H9 }]));
   h.gh.diff = "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n";

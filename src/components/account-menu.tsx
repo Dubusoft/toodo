@@ -6,6 +6,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import {
   DropdownMenu,
   DropdownMenuDivider,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -74,12 +75,12 @@ function useTriggerRef(menu: (element: HTMLElement | null) => void, caller: Ref<
   );
 }
 
-/** Dori's usage of its AI accounts, the same as Settings > Dori shows, following the supervisor's snapshots while it is shown. */
+/** Dori's usage of its AI accounts, following the supervisor's snapshots while it is shown. */
 function UsageDialog({ onClose }: { onClose: () => void }) {
   const { m } = useI18n();
   const { snapshot, error } = useSupervisorStatus(true);
   const notice = useSupervisorNotice(true);
-  const problem = notice?.message ?? (snapshot === null ? error : null);
+  const problem = notice ?? (snapshot === null ? error : null);
   const dialog = (
     // Its close button, the only visible way out, is big enough to tap on a phone. It bleeds 6px above and below,
     // so the header keeps the height its title is centred in.
@@ -92,7 +93,7 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
       <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
       {/* The dialog keeps to the screen's height, so the accounts scroll inside it rather than run off its foot. */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-4 text-sm">
-        <p className="break-words-keep text-muted-foreground">{m.settings.doriPanel.usageIntro}</p>
+        <p className="break-words-keep text-muted-foreground">{m.settings.supervisorPanel.usageIntro}</p>
         {problem !== null ? (
           <p role="alert" className="break-words-keep text-destructive">
             {problem}
@@ -151,9 +152,9 @@ function AccountButton({
 }
 
 /**
- * The account row at the foot of the sidebar: who is signed in, opening a menu of the theme, the
- * languages of the app's screens and of Dori, Settings, Dori's usage, and logging this browser out.
- * Settings > General offers the theme and both languages too, and Settings > Dori the usage; this
+ * The account row at the foot of the sidebar: who is signed in, opening a menu of the theme, one Language
+ * submenu for the languages of the app's screens and of Dori, Settings, Dori's usage, and logging this browser out.
+ * Settings > General offers the theme and both languages too; this
  * menu is the shortcut.
  */
 export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: () => void; triggerRef: Ref<HTMLButtonElement> }) {
@@ -161,10 +162,10 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const t = m.app.account;
   const account = useAccount();
   const language = useAppLanguageChoice();
-  const doriLanguage = useDoriLanguageChoice();
+  const agentLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
   const phone = usePhone();
-  // Dori's language waits for the App language to be read too: its first change sets the App language when unset.
+  // The Agent language waits for the App language to be read too: its first change sets the App language when unset.
   const languagesDisabled = language.value === null || serverDown;
   const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
@@ -195,39 +196,39 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
           }
           renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
         >
-          {/* The screens' language (App) and the one Dori writes to the owner in, each a submenu of its own.
-              Beside the menu a flyout fits, but on a phone only about 130px remain to its right, so a wide one
-              slid over the menu and cut its rows. There each drills in and replaces the whole menu, with a Back
-              row. Its header, the submenu's title, makes the menu's own header (the account and the theme) step
-              aside, so the choices do not sit under the theme as if it were part of them. */}
+          {/* One Language submenu holds the screens' language (App) and, on a server with Dori, the one Dori
+              writes to the owner in (Agent), each under a visible group title. Beside the menu a flyout fits, but
+              on a phone only about 130px remain to its right, so a wide one slid over the menu and cut its rows.
+              There it drills in and replaces the whole menu, with a Back row. Its header, the submenu's title,
+              makes the menu's own header (the account and the theme) step aside, so the choices do not sit under
+              the theme as if it were part of them. */}
           <DropdownMenuSubMenu
             icon={<Languages />}
-            label={m.settings.appLanguage}
+            label={m.settings.language}
             presentation={phone ? "drill-in" : "flyout"}
-            header={phone ? <SubMenuHeader title={m.settings.appLanguage} /> : undefined}
+            header={phone ? <SubMenuHeader title={m.settings.language} /> : undefined}
             isDisabled={languagesDisabled}
           >
-            <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
-              {language.options.map((option) => (
-                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubMenu>
-          {doriLanguage && (
-            <DropdownMenuSubMenu
-              icon={<Languages />}
-              label={m.settings.doriLanguage}
-              presentation={phone ? "drill-in" : "flyout"}
-              header={phone ? <SubMenuHeader title={m.settings.doriLanguage} /> : undefined}
-              isDisabled={languagesDisabled}
-            >
-              <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
-                {doriLanguage.options.map((option) => (
-                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
+            <DropdownMenuGroup title={m.settings.appLanguage}>
+              <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
+                {language.options.map((option) => (
+                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
                 ))}
               </DropdownMenuRadioGroup>
-            </DropdownMenuSubMenu>
-          )}
+            </DropdownMenuGroup>
+            {agentLanguage && (
+              <>
+                <DropdownMenuDivider />
+                <DropdownMenuGroup title={m.settings.agentLanguage}>
+                  <DropdownMenuRadioGroup label={m.settings.agentLanguage} value={agentLanguage.value} onChange={agentLanguage.choose}>
+                    {agentLanguage.options.map((option) => (
+                      <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!agentLanguage.editable} />
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
+              </>
+            )}
+          </DropdownMenuSubMenu>
           <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
           <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
           <DropdownMenuDivider />

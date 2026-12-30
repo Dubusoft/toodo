@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseServerSentEvents, readServerSentEvents, type ServerSentEvent } from "@/web/event";
+import { readServerSentEvents } from "@/web/event";
+import { parseServerSentEvents, type ServerSentEvent } from "@/web/server-sent-events";
 
 const TOKEN_KEY = "toodo-server-token";
 

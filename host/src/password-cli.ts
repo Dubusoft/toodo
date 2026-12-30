@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { hashPassword, passwordProblem, readPasswordHash, removePassword, WEB_PASSWORD_FILE, writePasswordHash } from "../../server/src/http/password.ts";
 
-export const PASSWORD_USAGE = `Usage: toodo password [set | off | status] [--data-dir DIR]
+const PASSWORD_USAGE = `Usage: toodo password [set | off | status] [--data-dir DIR]
 
 Sets the server password, which signs a new browser or phone in to this server from another
 machine without running the sign-in command here. A right password registers the device as
@@ -23,7 +23,7 @@ times an hour; the sign-in command keeps working when they are used up.
   off     turn password sign-in off; devices signed in with it stay signed in
   status  print whether a password is set; exits 0 when it is, 3 when it is not`;
 
-export type PasswordDeps = {
+type PasswordDeps = {
   readonly log: (line: string) => void;
   /** Reads a secret after showing `prompt`, without echoing it on a terminal. */
   readonly ask: (prompt: string) => Promise<string>;

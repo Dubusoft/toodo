@@ -20,23 +20,23 @@ import type { AnyRunnerEvent, GuardLevel, LaneMemoryBody, RunnerEventBodies, Run
  */
 
 export const GUARD_SAMPLE_MS = 30_000;
-export const GUARD_SEND_MS = 60_000;
+const GUARD_SEND_MS = 60_000;
 /** A runner's sample is judged while it is at most this old; an older one is skipped. */
 export const GUARD_SAMPLE_FRESH_MS = 3 * GUARD_SAMPLE_MS;
 /** At most this many lanes, each with at most GUARD_LANE_TOP commands, go out in one `guard.sample.lanes`. */
-export const GUARD_LANES_MAX = 20;
-export const GUARD_LANE_TOP = 5;
+const GUARD_LANES_MAX = 20;
+const GUARD_LANE_TOP = 5;
 
 /** Per-lane memory of `procs` as `guard.sample.lanes` carries it: heaviest lanes first, each with its heaviest commands. */
-export const laneMemoryBodies = (procs: readonly Proc[]): LaneMemoryBody[] =>
+const laneMemoryBodies = (procs: readonly Proc[]): LaneMemoryBody[] =>
   laneMemory(procs).slice(0, GUARD_LANES_MAX).map((l) => ({ key: l.lane, rssKb: l.rssKb, top: l.top.slice(0, GUARD_LANE_TOP).map((c) => ({ ...c })) }));
 
 /** A runner's fresh sample as the machine-guard sweep takes it, with the pane count and per-lane memory it carried. */
-export type RunnerSampleResult = Extract<SampleResult, { ok: true }> & { readonly panes?: number; readonly lanes?: readonly LaneMemoryBody[] };
+type RunnerSampleResult = Extract<SampleResult, { ok: true }> & { readonly panes?: number; readonly lanes?: readonly LaneMemoryBody[] };
 
 type Publish = <T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]) => void;
 
-export type RunnerGuardDeps = {
+type RunnerGuardDeps = {
   readonly sample: () => Promise<HostSample>;
   readonly thresholds: GuardThresholds;
   readonly heavyKill: readonly string[];
@@ -49,7 +49,7 @@ export type RunnerGuardDeps = {
   readonly os: string;
 };
 
-export const guardLevel = (s: HostSample, t: GuardThresholds): { readonly level: GuardLevel; readonly reasons: string[] } => {
+const guardLevel = (s: HostSample, t: GuardThresholds): { readonly level: GuardLevel; readonly reasons: string[] } => {
   const critical = criticalReasons(s, t);
   if (critical.length) return { level: "critical", reasons: critical };
   const alert = alertReasons(s, t);

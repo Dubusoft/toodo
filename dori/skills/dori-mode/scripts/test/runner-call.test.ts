@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS, RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
-import { LANE_DAG_PROTO, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
+import {
+  LANE_DAG_PROTO, LANE_QUESTION_RESPONSE_FEATURE, MIN_PROTO, STYLED_SCREEN_PROTO,
+  type AnyRunnerEvent, type RunnerControl,
+} from "../src/runner/protocol.ts";
 
 type Timer = { fn: () => void; ms: number; live: boolean };
 const fakeTimers = () => {
@@ -16,7 +19,9 @@ const fakeTimers = () => {
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
-  older?: boolean; promptAnswer?: boolean;
+  thinkingText?: boolean; older?: boolean; toolOutput?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
+  questionDismiss?: boolean;
+  keepOutput?: boolean; ownerInput?: boolean; sessions?: boolean; sessionId?: boolean; allSessions?: boolean; outputs?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -38,8 +43,18 @@ const setup = (over: {
       laneConversationThinkingTimeSupported: () => over.thinkingTime ?? false,
       laneConversationStatusSupported: () => over.sessionStatus ?? false,
       laneConversationLiveThoughtSupported: () => over.liveThought ?? false,
+      laneConversationThinkingTextSupported: () => over.thinkingText ?? false,
       laneConversationOlderSupported: () => over.older ?? false,
+      laneToolOutputSupported: () => over.toolOutput ?? false,
+      laneSessionsSupported: () => over.sessions ?? false,
+      laneConversationSessionSupported: () => over.sessionId ?? false,
+      laneConversationAllSessionsSupported: () => over.allSessions ?? false,
+      laneOutputsSupported: () => over.outputs ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
+      laneQuestionResponseSupported: () => over.questionResponse ?? false,
+      laneQuestionDismissSupported: () => over.questionDismiss ?? false,
+      laneKeepOutputSupported: () => over.keepOutput ?? false,
+      laneOwnerInputSupported: () => over.ownerInput ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -305,6 +320,17 @@ test("a q.lane.conversation asks for the time the message being written thought 
   ]);
 });
 
+test("a q.lane.conversation asks for what the assistant thought only of a connection that announced it", () => {
+  const ask = { key: "a", thinkingTime: true, thinkingText: true };
+  const older = setup({ conversation: true, thinkingTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const texts = setup({ conversation: true, thinkingTime: true, thinkingText: true });
+  void texts.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...texts.controls].map((c) => c.body)).toEqual([
+    { key: "a", thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
 test("a q.lane.conversation asks for older pages only of a connection that announced them, and refuses a page to any other", async () => {
   const ask = { key: "a", olderPages: true };
   const older = setup({ conversation: true });
@@ -322,17 +348,112 @@ test("a q.lane.conversation asks for older pages only of a connection that annou
   expect(refused.controls).toEqual([]);
 });
 
-test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {
-  for (const proto of [NUDGE_RPC_PROTO - 1, undefined]) {
-    const old = setup({ proto });
-    await expect(old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true })).rejects.toMatchObject({ why: "outdated" });
-    expect([old.sent.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
-    void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true });
-    expect(old.sent.map((c) => c.type)).toEqual(["lane.send"]);
-  }
-  const current = setup({ proto: NUDGE_RPC_PROTO });
-  void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true });
-  expect(current.sent.map((c) => c.body.rpcOnly)).toEqual([true]);
+test("outputs on demand are asked, and one output read, only of a connection that announced them", async () => {
+  const ask = { key: "a", outputOnDemand: true };
+  const one = { key: "a", entry: "0123456789abcdef", line: 7 };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  await expect(older.calls.query("box", "q.lane.tool-output", one)).rejects.toMatchObject({ why: "outdated" });
+  const current = setup({ conversation: true, toolOutput: true });
+  void current.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  void current.calls.query("box", "q.lane.tool-output", one).catch(() => undefined);
+  expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" }, { ...one, qid: "q:1000:2" },
+  ]);
+});
+
+test("a lane's output files are asked for only over a connection that announced them", async () => {
+  const older = setup();
+  await expect(older.calls.query("box", "q.lane.outputs", { key: "a" })).rejects.toMatchObject({ why: "outdated" });
+  expect(older.controls).toEqual([]);
+  const current = setup({ outputs: true });
+  void current.calls.query("box", "q.lane.outputs", { key: "a", path: "plan.md" }).catch(() => undefined);
+  expect(current.controls.map((c) => c.body)).toEqual([{ key: "a", path: "plan.md", qid: "q:1000:1" }]);
+});
+
+test("a lane's sessions are listed, and one of them read, only over a connection that announced them", async () => {
+  const one = { key: "a", session: "01a2532f-0000-4000-8000-000000000001" };
+  const older = setup({ conversation: true });
+  await expect(older.calls.query("box", "q.lane.sessions", { key: "a" })).rejects.toMatchObject({ why: "outdated" });
+  await expect(older.calls.query("box", "q.lane.conversation", one)).rejects.toMatchObject({ why: "outdated" });
+  expect(older.controls).toEqual([]);
+  const current = setup({ conversation: true, sessions: true });
+  void current.calls.query("box", "q.lane.sessions", { key: "a" }).catch(() => undefined);
+  void current.calls.query("box", "q.lane.conversation", one).catch(() => undefined);
+  expect(current.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }, { ...one, qid: "q:1000:2" }]);
+});
+
+test("a q.lane.conversation asks which session it reads only of a connection that announced it", async () => {
+  const ask = { key: "a", sessionId: true };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const current = setup({ conversation: true, sessionId: true });
+  void current.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...current.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("all of a lane's sessions are asked, and an earlier one read, only over a connection that announced them", async () => {
+  const ask = { key: "a", allSessions: true };
+  const page = { ...ask, before: 9, visit: 0 };
+  const output = { key: "a", entry: "0123456789abcdef", session: "01a2532f-0000-4000-8000-000000000001" };
+  const older = setup({ conversation: true, older: true, toolOutput: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  await expect(older.calls.query("box", "q.lane.conversation", page)).rejects.toMatchObject({ why: "outdated" });
+  await expect(older.calls.query("box", "q.lane.tool-output", output)).rejects.toMatchObject({ why: "outdated" });
+  expect(older.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }]);
+  const current = setup({ conversation: true, older: true, toolOutput: true, allSessions: true });
+  for (const body of [ask, page]) void current.calls.query("box", "q.lane.conversation", body).catch(() => undefined);
+  void current.calls.query("box", "q.lane.tool-output", output).catch(() => undefined);
+  expect(current.controls.map((c) => c.body)).toEqual([
+    { ...ask, qid: "q:1000:1" }, { ...page, qid: "q:1000:2" }, { ...output, qid: "q:1000:3" },
+  ]);
+});
+
+test("a lane.close's keepOutput reaches only a runner that announced lane-keep-output-v1; any other still closes the lane", async () => {
+  const close = { key: "a", worktreeChecks: false, keepOutput: true };
+  const old = setup();
+  void old.calls.call("box", "lane.close", close);
+  expect(old.sent.map((c) => c.body)).toEqual([{ key: "a", worktreeChecks: false, cmdId: expect.any(String) }]);
+  const current = setup({ keepOutput: true });
+  void current.calls.call("box", "lane.close", close);
+  expect(current.sent.map((c) => c.body.keepOutput)).toEqual([true]);
+});
+
+test("the owner's input reaches only a runner that announced lane-owner-input-v1, and is refused, never sent unmarked, to any other", async () => {
+  const send = { key: "a", text: "hello", verify: true, owner: true };
+  const old = setup();
+  await expect(old.calls.call("box", "lane.send", send)).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE", why: "outdated" });
+  await expect(old.calls.call("box", "lane.attach", { key: "a", tree: { directories: [], files: [] }, owner: true })).rejects.toMatchObject({ why: "outdated" });
+  expect(old.sent).toEqual([]);
+  const current = setup({ ownerInput: true });
+  void current.calls.call("box", "lane.send", send);
+  expect(current.sent.map((c) => c.body.owner)).toEqual([true]);
+});
+
+test("a lane.send's answer reaches only a runner that announced lane-question-response-v1; any other gets the text alone", async () => {
+  const answer = { questions: ["Where?"], answers: [{ id: "q1", selected: ["West"] }] };
+  const old = setup();
+  void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(old.sent.map((c) => c.body)).toEqual([{ key: "a", text: "n", verify: true, cmdId: expect.any(String) }]);
+  expect(old.logs).toEqual([
+    `RUNNER_ANSWER_DROPPED runner=box lane=a feature=${LANE_QUESTION_RESPONSE_FEATURE}: the runner did not announce it; the text is steered instead`,
+  ]);
+  const current = setup({ questionResponse: true });
+  void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(current.sent.map((c) => c.body.answer)).toEqual([answer]);
+  expect(current.logs).toEqual([]);
+});
+
+test("a lane.send's dismissal reaches only a runner that announced lane-question-dismiss-v1; any other gets the text alone", async () => {
+  const answer = { questions: ["Where?"], answers: [], cancelled: true };
+  const responding = setup({ questionResponse: true });
+  void responding.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(responding.sent.map((c) => c.body.answer)).toEqual([undefined]);
+  const dismissing = setup({ questionResponse: true, questionDismiss: true });
+  void dismissing.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(dismissing.sent.map((c) => c.body.answer)).toEqual([answer]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

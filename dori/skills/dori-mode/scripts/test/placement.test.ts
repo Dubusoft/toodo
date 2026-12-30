@@ -8,8 +8,8 @@ import type { HostSample } from "../src/host-guard.ts";
 import { type LaneOps, LaneOpsError } from "../src/lane-ops.ts";
 import type { Pane } from "../src/panes.ts";
 import {
-  checkMachine, LOAD_PER_CORE_MAX, LOCAL_MACHINE, machineVerdict, placementLine, placementTable, planLaunch, resolvePlacement, type RunnerPlacement,
-  runnerPlacements, verdictLine,
+  checkMachine, LOAD_PER_CORE_MAX, LOCAL_MACHINE, machineVerdict, type PlacementInput, placementLine, placementTable, placementTargets, planLaunch,
+  resolvePlacement, type RunnerPlacement, runnerPlacements, verdictLine,
 } from "../src/placement.ts";
 import { taskWorkspaceHome } from "../src/launch-service.ts";
 import type { MachineSample, SampleResult } from "../src/remote-guard.ts";
@@ -75,7 +75,7 @@ test("checkMachine local asks the local runner and applies canLaunch to its samp
   expect(asked).toEqual([undefined]);
   expect(c).toEqual({
     machine: "local", verdict: { ok: false, reasons: [`panes ${T.panesMax} >= ${T.panesMax}`] }, summary: `memory free 50%, disk free 100 GB, panes ${T.panesMax}`, freeSlots: 0,
-    paneCap: T.panesMax, paneCount: T.panesMax, paneIds: listed(T.panesMax).map((p) => p.pane_id), laneCap: availableParallelism(),
+    paneCap: T.panesMax, paneCount: T.panesMax, paneIds: listed(T.panesMax).map((p) => p.pane_id), laneCap: availableParallelism(), paneNames: [], waiting: [], memoryShort: false,
   });
 });
 
@@ -85,7 +85,7 @@ test("checkMachine remote asks that machine's runner and counts the panes it lis
   expect(asked).toEqual(["big"]);
   expect(c).toEqual({
     machine: "big", verdict: { ok: true, reasons: [] }, summary: "memory free 60%, disk free 200 GB, panes 2", freeSlots: cfg.guard.panesMax - 2,
-    paneCap: cfg.guard.panesMax, paneCount: 2, paneIds: ["p0", "p1"],
+    paneCap: cfg.guard.panesMax, paneCount: 2, paneIds: ["p0", "p1"], paneNames: [], waiting: [], memoryShort: false,
   });
 });
 
@@ -253,20 +253,48 @@ test("a repo-less launch goes to its workspace machine while that runner is conn
   expect(plan.lines).toEqual(["PLACEMENT machine=mini source=workspace-machine rule=acme/blog", "PLACEMENT_FALLBACK mini -> spare (full)"]);
 });
 
-test("a repo task no runner declares goes to its workspace machine when that online runner detects the repo, in that checkout", () => {
+test("a repo task no runner declares goes to its workspace machine when that runner detects the repo, in that checkout", () => {
   const c = config({ defaultMachine: "big" });
   const done = "merged ACME/extra#1";
   const home = { machine: "mini", repository: null };
   expect(resolvePlacement({ done, home }, c, REPORTS))
-    .toEqual({ machine: "mini", source: "workspace-machine", rule: "acme/extra", movable: false, cwd: "/Users/me/work/repos/extra", online: true });
-  // An offline workspace machine, one that does not detect the repo, an unknown one, or no workspace: defaultMachine as before.
+    .toEqual({ machine: "mini", source: "workspace-machine", rule: "acme/extra", movable: true, cwd: "/Users/me/work/repos/extra", online: true });
+  // While it is away it stays the launch's place, unless the launch brings its own directory.
+  const away = REPORTS.map((r) => ({ ...r, online: r.machine !== "mini" }));
+  expect(resolvePlacement({ done, home }, c, away)).toMatchObject({ machine: "mini", movable: true, online: false });
+  // One that does not detect the repo, an unknown one, or no workspace: defaultMachine.
   const fallsThrough = { machine: "big", source: "default" as const, movable: true };
-  expect(resolvePlacement({ done, home }, c, REPORTS.map((r) => ({ ...r, online: r.machine !== "mini" })))).toEqual(fallsThrough);
+  expect(resolvePlacement({ cwd: "/elsewhere", done, home }, c, away)).toEqual(fallsThrough);
   expect(resolvePlacement({ done, home: { machine: "local", repository: null } }, c, REPORTS)).toEqual(fallsThrough);
   expect(resolvePlacement({ done, home: { machine: "ghost", repository: null } }, c, REPORTS)).toEqual(fallsThrough);
   expect(resolvePlacement({ done }, c, REPORTS)).toEqual(fallsThrough);
   // A single declaring runner elsewhere still wins over the workspace machine.
   expect(resolvePlacement({ done: "merged acme/dori#1", home }, c, REPORTS)).toMatchObject({ machine: "local", source: "runner", cwd: "/data/repos/dori" });
+});
+
+test("a launch that needs a worktree moves only to connected machines that can make one, and else holds where it was placed", async () => {
+  const at = (machine: string, opts: { online?: boolean; root?: string } = {}): RunnerPlacement =>
+    ({ ...runner(machine, [], { online: opts.online ?? true, detected: [["acme/extra", `/${machine}/extra`]] }), worktreeRoot: opts.root ?? "/wt" });
+  const reports = [runner("local", [["acme/dori", "/d"]]), runner("bare", []), at("mini"), at("rootless", { root: "" }), at("away", { online: false }), at("zeta"), at("alpha")];
+  const c = config({ defaultMachine: "bare", fallback: ["local", "zeta"] });
+  const home = { machine: "mini", repository: "acme/extra" };
+  const plan = (input: PlacementInput, full: readonly string[], known = reports) =>
+    planLaunch(input, c, async (machine) => ({ machine, verdict: full.includes(machine) ? { ok: false, reasons: ["full"] } : { ok: true, reasons: [] }, summary: "" }), known);
+  // The repo comes from the Done line, or from `repo` when that names none. The fallback order goes before the labels.
+  for (const input of [{ done: "merged acme/extra#1", home }, { done: "", repo: "Acme/Extra", home }, { done: "", repo: "extra", home }]) {
+    expect(placementTargets(input, c, reports)).toEqual(["mini", "zeta", "alpha"]);
+    expect((await plan(input, [])).check.machine).toBe("mini");
+    expect((await plan(input, ["mini"])).check.machine).toBe("zeta");
+    expect((await plan(input, ["mini", "zeta"])).check.machine).toBe("alpha");
+    expect((await plan(input, ["mini", "zeta", "alpha"])).check).toMatchObject({ machine: "mini", verdict: { ok: false, reasons: ["full"] } });
+    // The workspace's machine is away: it moves the same way, and with nowhere to go it holds there.
+    const away = reports.map((r) => (r.machine === "mini" ? { ...r, online: false } : r));
+    expect((await plan(input, ["mini"], away)).check.machine).toBe("zeta");
+    expect((await plan(input, ["mini", "zeta", "alpha"], away)).check).toMatchObject({ machine: "mini", verdict: { ok: false } });
+  }
+  expect((await plan({ done: "", repo: "acme/extra", machine: "mini" }, ["mini"])).check).toMatchObject({ machine: "mini", verdict: { ok: false } });
+  // One that needs no repo moves as the config lists the machines.
+  expect(placementTargets({ done: RESEARCH, home }, c, reports)).toEqual(["mini", "bare", "local", "zeta"]);
 });
 
 test("taskWorkspaceHome reads the task's workspace machine and never fails the launch", async () => {

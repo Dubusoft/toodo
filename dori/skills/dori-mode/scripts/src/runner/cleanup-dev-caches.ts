@@ -20,7 +20,7 @@ import { errText } from "../line-text.ts";
  * removes a simulator), a folder a process holds a file open in or runs in, symlinks and other users' folders.
  */
 
-export const DEV_CACHE_AGES = {
+const DEV_CACHE_AGES = {
   /** Nothing in a DerivedData folder changed for this long. */
   xcodeDerivedData: 14 * DAY_MS,
   /** Nothing in a DeviceSupport version folder changed for this long. */
@@ -40,7 +40,7 @@ const PROBE_TIMEOUT_MS = 30_000;
 const PM_TIMEOUT_MS = 15 * 60_000;
 
 /** Where Xcode keeps its caches under `home` (macOS). Archives and CoreSimulator `Devices` are named only to stay out. */
-export const xcodePaths = (home: string): { derivedData: string; deviceSupport: string; simulatorDevices: string } => ({
+const xcodePaths = (home: string): { derivedData: string; deviceSupport: string; simulatorDevices: string } => ({
   derivedData: posix.join(home, "Library", "Developer", "Xcode", "DerivedData"),
   deviceSupport: posix.join(home, "Library", "Developer", "Xcode", "iOS DeviceSupport"),
   simulatorDevices: posix.join(home, "Library", "Developer", "CoreSimulator", "Devices"),
@@ -108,7 +108,7 @@ export const readLastRuns = (statusFile: string): Partial<Record<DevCacheTarget,
   } catch { return {}; }
 };
 
-export type DevCacheDeps = {
+type DevCacheDeps = {
   readonly paths: CleanupPaths;
   readonly now: number;
   readonly run: Runner;

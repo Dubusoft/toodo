@@ -38,7 +38,7 @@ export const readScreen = (run: Runner, pane: string, lines?: number): Promise<s
 export const paneAlive = (pane: Pane | undefined): boolean =>
   pane?.agent_status !== undefined && ALIVE_STATUSES.has(pane.agent_status);
 
-export const agentStatus = async (run: Runner, pane: string): Promise<string | undefined> => (await paneRow(run, pane))?.agent_status;
+const agentStatus = async (run: Runner, pane: string): Promise<string | undefined> => (await paneRow(run, pane))?.agent_status;
 
 /** Like agentStatus, but a failed lookup comes back as its error text instead of being swallowed. */
 export const statusLookup = async (run: Runner, pane: string): Promise<{ readonly status?: string; readonly error?: string }> => {
@@ -60,7 +60,7 @@ export const PASTE_PLACEHOLDER = /^\[paste#\d+[^\]]*\]$/;
  * omo's input box: the `❯` line and its two-space continuation lines, up to the full-width `───` separator under it.
  * Without a separator below the prompt only the `❯` line counts. Undefined when the screen shows no prompt.
  */
-export const inputRegion = (screen: string): string | undefined => {
+const inputRegion = (screen: string): string | undefined => {
   const lines = screen.split("\n");
   let at = -1;
   for (let i = lines.length - 1; i >= 0; i--) if ((lines[i] ?? "").trimStart().startsWith("\u276f")) { at = i; break; }
@@ -91,14 +91,14 @@ export const holds = (text: string, typed = false) => (seen: string): boolean =>
   seen === squash(text) || (typed && (squash(text).includes(seen) || PASTE_PLACEHOLDER.test(seen)));
 
 /** How long omo gets to take a submitted line out of its input box before the box is read back. */
-export const SUBMIT_CHECK_MS = 1_000;
+const SUBMIT_CHECK_MS = 1_000;
 
 /**
  * Read back after Enter: our text still in the input box was not submitted (a pending autocomplete, a slow paste), so it
  * gets one more Enter. True when it is still there after that; the caller retries later, and its next send only presses
  * Enter. `settled` skips the first wait when the caller already gave omo time.
  */
-export const leftInInput = async (run: Runner, clock: Clock, pane: string, text: string, settled = false): Promise<boolean> => {
+const leftInInput = async (run: Runner, clock: Clock, pane: string, text: string, settled = false): Promise<boolean> => {
   const stuck = async (): Promise<boolean> => inputState(await readScreen(run, pane), holds(text, true)) === "ours";
   if (!settled) await clock.sleep(SUBMIT_CHECK_MS);
   if (!(await stuck())) return false;
@@ -120,10 +120,10 @@ export const CONFIRM_BACKOFF_MS: readonly number[] = [150, 300, 600, 900, 1000, 
 const SHOWN_MARK_CHARS = 40;
 
 /** Sleeps between screen reads looking for a text sent to a working agent; the first read is immediate. */
-export const SHOWN_BACKOFF_MS: readonly number[] = [1000, 2000];
+const SHOWN_BACKOFF_MS: readonly number[] = [1000, 2000];
 
 /** How many times the screen above omo's input box shows the start of `text` (whitespace squashed). */
-export const shownAbove = (screen: string, text: string): number => {
+const shownAbove = (screen: string, text: string): number => {
   const lines = screen.split("\n");
   const at = lines.findLastIndex((line) => line.trimStart().startsWith("\u276f"));
   const above = squash((at < 0 ? lines : lines.slice(0, at)).join("\n"));

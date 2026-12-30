@@ -8,6 +8,7 @@ import { type Lane, statusOf } from "../src/registry.ts";
 import { run, type Runner } from "../src/run.ts";
 import { laneOps, type LaneOps } from "../src/lane-ops.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { laneGitEffect } from "../src/runner/lane-git.ts";
 import type { AnySupervisorControl, SupervisorCommandBodies } from "../src/runner/protocol.ts";
 import { answerQuery } from "../src/runner/queries.ts";
@@ -27,15 +28,18 @@ const removes = () => world.ops.filter((e) => e.op === "git" && (e.args as { op:
 /**
  * The lane facade over the runner's own code on this host: `q.lane.inspect`/`q.stat` answered by runner/queries.ts and
  * `lane.git` by runner/lane-git.ts, both running `run`, so git facts and cleanup are real; every other operation is
- * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`.
+ * `base` (the fake World's). Each `lane.git` is recorded in `w.ops`. The runner directory is the test state's own.
  */
 const runnerGitOps = (run: Runner, base: LaneOps, w: World): LaneOps => {
+  const home = state.dir;
+  const runnerDir = defaultRunnerDir(home);
+  mkdirSync(runnerDir, { recursive: true });
   const call: RunnerCall = {
     query: async (_label, type, body) =>
-      (await answerQuery({ run, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
+      (await answerQuery({ run, home, clock: fakeClock(T0), lane: () => undefined }, { type, body: { qid: "q", ...body } } as unknown as AnySupervisorControl)) as never,
     call: async (_label, type, body, opts) => {
       if (type !== "lane.git") throw new Error(`unexpected runner command ${type}`);
-      const r = await laneGitEffect(run, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
+      const r = await laneGitEffect({ run, dir: join(runnerDir, RUNNER_PATHS.git) }, body as Omit<SupervisorCommandBodies["lane.git"], "cmdId">);
       return { cmdId: opts?.cmdId ?? "-", state: "verified", detail: r.detail, result: r.result } as never;
     },
     connected: () => true,
@@ -95,7 +99,7 @@ test("dori close refuses unpushed work unless forced, and leaves pane, worktree 
   world.aheadCount = "2";
   const r = await closeLane(at(T0), lane, "manual");
   expect(r.closed).toBe(false);
-  expect(r.lines.at(-1)).toBe(`REFUSED demo-lane: unpushed work in ${WT} (commit and push it, or dori close --force)`);
+  expect(r.lines.at(-1)).toBe(`REFUSED demo-lane: unpushed work in ${WT} (commit and push it, or give the lane up with dori close demo-lane --cancelled --reason TEXT --force)`);
   expect(closes()).toHaveLength(0);
   expect(removes()).toHaveLength(0);
   expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("working");
@@ -108,8 +112,11 @@ test("the close removes nothing before the pane closes: the watcher's next pass 
   const ok = await closeLane(at(T0), lane, "manual");
   expect(ok.closed).toBe(true);
   expect(await watchTick(at(T0))).toEqual([`WORKTREE_CLEANED demo-lane ${WT}`]);
-  const order = world.ops.map((e) => (e.op === "git" ? "remove" : e.op === "close" ? "close" : "")).filter(Boolean);
-  expect(order).toEqual(["close", "remove"]);
+  const gitOp = (e: { args: unknown }) => (e.args as { op: string }).op;
+  const order = world.ops
+    .map((e) => (e.op === "git" ? (gitOp(e) === "worktree-prune" ? "prune" : "remove") : e.op === "close" ? "close" : ""))
+    .filter(Boolean);
+  expect(order).toEqual(["close", "remove", "prune"]);
 });
 
 test("a lane whose worktree was removed before the close (someone got there first) closes and records it as already removed", async () => {

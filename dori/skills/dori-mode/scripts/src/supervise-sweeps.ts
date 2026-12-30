@@ -4,14 +4,18 @@ import { machineRunner } from "./lane-ops.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { join } from "node:path";
 import { deadPaneTick, newDeadPaneState } from "./dead-panes.ts";
-import { type Emit, watchTick, type FlowDeps } from "./done-flow.ts";
+import { type Emit, postLateResults, watchTick, type FlowDeps } from "./done-flow.ts";
 import { newPendingCleanup } from "./closed-cleanup.ts";
 import { resumeAnsweredGoals } from "./decision-resume.ts";
 import { freshnessTick, sweepActLine } from "./freshness.ts";
 import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
-import { sweepManualLanes } from "./manual-start.ts";
+import { sweepContinuations } from "./lane-continue.ts";
+import { sweepManualLanes } from "./lane-end.ts";
+import { sweepSessionRecords } from "./session-record.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
+import { receiptSweep } from "./memory-receipts.ts";
 import { alertReasons, type GuardState, guardTick, type HostSample, memIsLow } from "./host-guard.ts";
+import { type AiAccountDeps, aiAccountSweep } from "./ai-account-alerts.ts";
 import { AutoUpdate, releaseUpdates } from "./auto-update.ts";
 import { releaseInstallOf } from "./update.ts";
 import { type GuardMachine, listGuardMachines, loadMachineGuardState, machineGuardTick, saveMachineGuardState } from "./remote-guard.ts";
@@ -41,7 +45,7 @@ export const WARN_REPEAT_MS = 60 * 60_000;
  * How often the watcher also walks every closed lane in the archive (their kept-worktree cleanup). A lane whose close
  * queued cleanup is swept on every pass in between (closed-cleanup.ts PendingCleanup).
  */
-export const ARCHIVE_SWEEP_MS = 10 * 60_000;
+const ARCHIVE_SWEEP_MS = 10 * 60_000;
 
 /**
  * The supervisor's sweeps over one long-lived state (guard transitions, dead-pane memory, pane read cache). The first
@@ -55,6 +59,7 @@ export const supervisorSweeps = (
   openPulls: () => readonly OpenPull[] = () => [],
   ownerAlert: (text: string) => void = () => undefined,
   onAutoUpdate: (autoUpdate: AutoUpdate) => void = () => undefined,
+  announce: AiAccountDeps["announce"] = () => undefined,
 ): readonly Sweep[] => {
   const guard: GuardState = { alerting: false };
   const critical = new Map<string, boolean>();
@@ -68,13 +73,14 @@ export const supervisorSweeps = (
   let view: SweepView = passthroughView(deps.ops);
   let lastArchive = -Infinity;
   const pendingCleanup = newPendingCleanup();
+  const aiAccounts = aiAccountSweep(deps, { announce, admitted: (machine) => admitted(machine) });
   // The lead's calls before this supervisor started are never warned; each call is warned (and logged) once.
   const leadCommandsSince = deps.clock.now();
   const leadCommandsWarned = new Set<string>();
   // The watch, dead-panes and freshness sweeps read a machine only through an admitted runner connection. A runner
   // without one (right after a restart, before its hello, or gone) is one RUNNER_UNAVAILABLE line per outage, by
   // runner label (the machine it serves as value), instead of one warning per lane and sweep every round.
-  const admitted = (machine?: string): boolean => deps.ops.connected(machine);
+  const admitted = (machine?: string): Promise<boolean> => deps.ops.connected(machine);
   const unavailable = new Map<string, string | undefined>();
   // A Toodo release (dori-src/ beside bin/toodo, no checkout) follows its npm channel instead of dori's merges.
   const release = releaseInstallOf(join(PACKAGE_DIR, "..", "..", "..", ".."), process.env);
@@ -97,7 +103,7 @@ export const supervisorSweeps = (
         [machineRunner(undefined), undefined], ...open.flatMap((l) => l.machine ? [[machineRunner(l.machine), l.machine] as const] : []), ...unavailable,
       ]);
       for (const [label, machine] of machines) {
-        if (admitted(machine)) unavailable.delete(label);
+        if (await admitted(machine)) unavailable.delete(label);
         else if (!unavailable.has(label)) {
           unavailable.set(label, machine);
           await emit(`RUNNER_UNAVAILABLE runner=${label} no admitted connection: watch, dead-panes and freshness skip its lanes until it says hello`);
@@ -108,9 +114,12 @@ export const supervisorSweeps = (
     }],
     ["watch", async (emit) => {
       // The archive's lanes are local: their pass waits for the local runner, so it runs right after its hello.
-      const archived = deps.clock.now() - lastArchive >= ARCHIVE_SWEEP_MS && admitted(undefined);
+      const archived = deps.clock.now() - lastArchive >= ARCHIVE_SWEEP_MS && await admitted(undefined);
       await watchTick(deps, emit, archived, admitted, pendingCleanup);
-      if (archived) lastArchive = deps.clock.now();
+      if (archived) {
+        await postLateResults(deps, emit);
+        lastArchive = deps.clock.now();
+      }
       return [];
     }],
     // This host's numbers are the local runner's guard sample (it samples and kills on its host); without a fresh one
@@ -141,10 +150,12 @@ export const supervisorSweeps = (
     // Recovery notices are journaled with stable ids before recover saves the flags that suppress them.
     ["recover", async () => recoverLanes(deps, undefined, enqueueRecovery, view)],
     ["manual-ended", async () => sweepManualLanes(deps)],
+    ["lane-continue", async () => sweepContinuations(deps)],
+    ["session-record", async (emit) => sweepSessionRecords(deps, emit)],
     // A lane that parked its goal on its own blocking ask gets it resumed once the answer reached it and its turn ended.
     ["decision-resume", async () => resumeAnsweredGoals(deps, view, admitted)],
     ["freshness", async () => (await freshnessTick(deps, view, laneReports(), admitted)).map(sweepActLine)],
-    // Urgent LANE_DRIFT for a working lane failing CI head after head; reads the last GitHub poll only.
+    // Urgent LANE_DRIFT for a working lane failing CI head after head; reads the last GitHub snapshot only.
     ["drift", async (emit) => {
       await driftTick({
         stateDir: deps.config.stateDir, drift: deps.config.drift, openLanes: () => deps.registry.open(), owners: pullOwners(deps.ops),
@@ -154,14 +165,16 @@ export const supervisorSweeps = (
     // The size trigger runs every round in its own unit, so a failing daily check never costs its urgent line.
     ["memory-size", async () => memorySizeTrigger(deps, home)],
     ["memory", async () => memorySweep(deps, home)],
+    // Hourly: old omo agreement-event receipts move out of every agent repo's system/ into reference/, committed.
+    ["memory-receipts", async () => receiptSweep(deps, home)],
     // `dori update --dev` after a merge of dori's own repo into dev (a release: `dori update` once npm has a newer version
     // of its channel), in its own unit on the next pass, whatever lanes are open.
     ["auto-update", async (emit) => {
       await autoUpdate.tick(emit);
       return [];
     }],
-    // Urgent LEAD_HOST_COMMAND when the lead itself ran a forbidden host command (ssh, rm, kill, systemctl, git merge, ...)
-    // instead of handing it to a lane, dori host or dori secret run. Lanes run elsewhere, so their sessions are never read.
+    // Urgent LEAD_HOST_COMMAND when the lead itself ran a command that is not short and easily undone (rm -r, kill, stopping
+    // a unit, a merge, ...) instead of handing it to a lane. Lanes run elsewhere, so their sessions are never read.
     ["lead-commands", async (emit) => {
       for (const hit of scanLeadCommands(sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd), leadCommandsSince)) {
         if (leadCommandsWarned.has(hit.id)) continue;
@@ -172,6 +185,9 @@ export const supervisorSweeps = (
       }
       return [];
     }],
+    // Each machine's AI accounts: the owner hears once of one that must sign in again or soon will, and the lanes a
+    // refused sign-in stopped go on once one works.
+    ["ai-accounts", aiAccounts],
     // Each worker machine with an enrolled runner is judged from its runner's guard sample; nothing is sampled over ssh.
     ["machine-guard", async (emit) => {
       const now = deps.clock.now();

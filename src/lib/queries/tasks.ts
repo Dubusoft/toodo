@@ -13,29 +13,29 @@ import {
   type CriterionId,
   type NewTask,
   type Task,
+  type TaskDocumentHit,
   type TaskEdit,
   type TaskId,
   type TaskListFilter,
+  type TaskRelation,
   type TaskResolution,
   type TaskStatus,
   type Timestamp,
   type WorkspaceId,
 } from "@/lib/bindings";
-import { LocalizedError } from "@/lib/error-messages";
-import { randomId } from "@/lib/random-id";
-import { ApiFailure } from "@/web/session";
 import { startManualLane } from "@/web/lane-terminal";
 import { unwrap } from "./command";
 import { queryKeys } from "./keys";
+import { startLane } from "./lanes";
 import { invalidateTasks, useArchiveMutation } from "./archive";
 
 /** How many finished tasks a page of the task list loads, newest first. */
-export const finishedTasksPage = 100;
+const finishedTasksPage = 100;
 
 const openStatuses: TaskStatus[] = ["planned", "in_progress", "in_review"];
 
 /** Loaded tasks, and the ID to load older finished tasks below; null when there are none. */
-export type TasksPage = { tasks: Task[]; olderBefore: TaskId | null };
+type TasksPage = { tasks: Task[]; olderBefore: TaskId | null };
 
 export function listTasks(filter: TaskListFilter): Promise<Task[]> {
   return unwrap(commands.listTasks(filter));
@@ -72,7 +72,7 @@ async function loadTasksPage(before: TaskId | null): Promise<TasksPage> {
 }
 
 /** Every task the pages loaded, once each, ordered by ID: a page may repeat a task another holds. */
-export function loadedTasks(data: InfiniteData<TasksPage, TaskId | null>): Task[] {
+function loadedTasks(data: InfiniteData<TasksPage, TaskId | null>): Task[] {
   const byId = new Map<TaskId, Task>();
   for (const page of data.pages) {
     for (const task of page.tasks) byId.set(task.id, task);
@@ -164,7 +164,7 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
 }
 
 /** How far back `useRecentlyCompleted` reaches: a week, in seconds. */
-export const recentlyCompletedWindow = 7 * 24 * 60 * 60;
+const recentlyCompletedWindow = 7 * 24 * 60 * 60;
 
 /**
  * The tasks of every workspace completed within `recentlyCompletedWindow` of when the caller
@@ -182,12 +182,26 @@ export function useRecentlyCompleted(enabled: boolean) {
   });
 }
 
+export type TaskHits = {
+  readonly ids: readonly TaskId[];
+  readonly documents: Readonly<Record<TaskId, TaskDocumentHit>>;
+};
+
+function taskHits(found: readonly (TaskId | TaskDocumentHit)[]): TaskHits {
+  const hits = found.filter((hit) => typeof hit !== "number");
+  return {
+    ids: found.map((hit) => (typeof hit === "number" ? hit : hit.document.taskId)),
+    documents: Object.fromEntries(hits.map((hit) => [hit.document.taskId, hit])),
+  };
+}
+
 /** How long the search text rests before the server searches it, so typing asks once rather than per key. */
 const searchDelay = 250;
 
 /**
- * IDs of the tasks of every workspace the server's search finds for the search text `query`, best
- * match first, which may be older finished tasks the loaded pages do not hold. The server is asked
+ * The tasks of every workspace the server's search finds for the search text `query`, best match
+ * first, which may be older finished tasks the loaded pages do not hold: their `ids`, and in
+ * `documents` the hit of each that a document adds words to. The server is asked
  * once the text has rested for `searchDelay`, and the hits of the text before stand while it
  * searches. A blank query finds none, at once. `searching` is set from a change of the text until
  * the server first answers for it, not while it refreshes the hits as tasks change.
@@ -203,7 +217,8 @@ export function useTaskSearch(query: string) {
   const search = useQuery({
     // Under the pages' key, so whatever refreshes the pages searches again.
     queryKey: [...queryKeys.tasks, "search", searched],
-    queryFn: () => unwrap(commands.searchTasks(searched, null)),
+    queryFn: () => unwrap(commands.searchTasks(searched, null, null, true)),
+    select: taskHits,
     enabled: searched !== "",
     staleTime: tasksStaleTime,
     // A disabled query would keep the earlier hits too, and a cleared search wants none.
@@ -212,12 +227,41 @@ export function useTaskSearch(query: string) {
   return { ...search, searching: trimmed !== "" && (searched !== trimmed || (search.isFetching && !search.isFetched)) };
 }
 
+/** The tasks `ids` with every task they wait on, directly or through others. */
+async function listWithPrerequisites(ids: TaskId[]): Promise<Task[]> {
+  const listed = new Map<TaskId, Task>();
+  for (let next = ids; next.length > 0; ) {
+    const found = await listTasks({ ids: next });
+    for (const task of found) listed.set(task.id, task);
+    next = [...new Set(found.flatMap((task) => task.dependsOn))].filter((id) => !listed.has(id));
+  }
+  return [...listed.values()];
+}
+
+const noTasks: Task[] = [];
+
 /**
- * The request id of each web Start the server has not answered yet, by task: a retry after a lost answer, or after an
- * answer that the lane could not be confirmed, repeats it, so the server answers with the lane that try opened instead
- * of opening another.
+ * The task numbered `id`, asked of the server once `id` has rested for `searchDelay`, and with
+ * `withPrerequisites` also those it waits on; no tasks for null. `searching` is set until the
+ * server answers; a failed read finds nothing.
  */
-const unansweredStarts = new Map<TaskId, string>();
+export function useNumberedTask(id: TaskId | null, withPrerequisites: boolean): { found: Task[]; searching: boolean } {
+  const [rested, setRested] = useState<TaskId | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(id), searchDelay);
+    return () => clearTimeout(timer);
+  }, [id]);
+  const ids = id === null || rested !== id ? [] : [id];
+  const numbered = useQuery({
+    // Under the pages' key, so whatever refreshes the pages refreshes these too.
+    queryKey: [...queryKeys.tasks, "numbered", ids, withPrerequisites],
+    queryFn: () => (withPrerequisites ? listWithPrerequisites(ids) : listTasks({ ids })),
+    enabled: ids.length > 0,
+    staleTime: tasksStaleTime,
+    retry: false,
+  });
+  return { found: numbered.data ?? noTasks, searching: id !== null && (rested !== id || numbered.isLoading) };
+}
 
 /** The mutation key of task `id`'s Starts (`useStartTask`), which its details read (`TaskWithLane`). */
 export const startTaskKey = (id: TaskId) => ["startTask", id] as const;
@@ -234,9 +278,9 @@ export type TaskStart = { task: Task; laneKey: string | null };
  * task only changes status: it goes in progress with no lane. When no machine has room (`held`), the lane's start could
  * not be confirmed, or the workspace names no repository or machine, the task stays as it was and the start fails with
  * that. A paused (started once, then paused or reopened) manual task resumes the same way, reusing its still-open lane;
- * only a paused task that carries an autopilot lane (`resumeInPlace`) resumes directly, its lane picking the work up
- * again. Every Start of the task carries
- * `startTaskKey(id)`, so the task's details can follow one started anywhere.
+ * only a paused task that carries an autopilot lane (`resumeInPlace`) resumes directly. A paused task marked for
+ * autopilot does not come here (`useRequestResume`). Every Start of the task carries `startTaskKey(id)`, so the task's
+ * details can follow one started anywhere.
  */
 export function useStartTask(id: TaskId) {
   const queryClient = useQueryClient();
@@ -244,25 +288,25 @@ export function useStartTask(id: TaskId) {
     mutationKey: startTaskKey(id),
     mutationFn: async ({ resumeInPlace }: TaskStartVariables): Promise<TaskStart> => {
       if (resumeInPlace) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
-      const requestId = unansweredStarts.get(id) ?? randomId();
-      unansweredStarts.set(id, requestId);
-      const reply = await startManualLane(id, requestId).catch((error: unknown) => {
-        // Only a request that got no answer at all (a network error) may have opened a lane.
-        if (!(error instanceof TypeError)) {
-          unansweredStarts.delete(id);
-          if (error instanceof ApiFailure && error.code === "no-supervisor") return null;
-          throw error;
-        }
-        throw new LocalizedError((m) => m.app.connection.disconnected);
+      const reply = await startLane(`task:${id}`, (requestId) => startManualLane(id, requestId), {
+        held: (m, detail) => m.tasks.startHeld(detail),
+        unconfirmed: (m, detail) => m.tasks.startUnconfirmed(detail),
       });
       if (reply === null) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
-      if (reply.outcome === "unconfirmed") {
-        throw new LocalizedError((m) => m.tasks.startUnconfirmed(reply.detail));
-      }
-      unansweredStarts.delete(id);
-      if (reply.outcome === "held") throw new LocalizedError((m) => m.tasks.startHeld(reply.detail));
       return { task: reply.task, laneKey: reply.laneKey };
     },
+    onSuccess: () => invalidateTasks(queryClient),
+  });
+}
+
+/**
+ * Asks autopilot to run a paused task marked for it again. The task waits to start (`resumeRequestedAt`) until the
+ * supervisor has its open lane go on or starts a new one, so nothing shows as in progress without an agent.
+ */
+export function useRequestResume() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: TaskId) => unwrap(commands.requestResume(id)),
     onSuccess: () => invalidateTasks(queryClient),
   });
 }
@@ -357,7 +401,10 @@ function useTasksMutation<T>(mutationFn: (variables: T) => Promise<unknown>) {
   });
 }
 
-/** Pauses a started task: it becomes planned again. */
+/**
+ * Pauses a started task: its agent stops, then it becomes planned again. It fails when the agent did not stop, and the
+ * task stays started.
+ */
 export function usePauseTask() {
   return useTasksMutation((id: TaskId) => unwrap(commands.pauseTask(id)));
 }
@@ -387,6 +434,19 @@ export function useCheckCriterion() {
   return useTasksMutation(({ taskId, criterionId, met, evidence }: CriterionCheck) =>
     unwrap(commands.checkCriterion(taskId, criterionId, met, evidence)),
   );
+}
+
+/**
+ * Resolves an open blocker or withdraws a decision in force. The tasks load again after a refusal too: the note may
+ * have been closed elsewhere first.
+ */
+export function useCloseNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, noteId, note }: { taskId: TaskId; noteId: number; note: string | null }) =>
+      unwrap(commands.closeNote(taskId, noteId, note)),
+    onSettled: () => invalidateTasks(queryClient),
+  });
 }
 
 /** Archives a task while keeping its history. */
@@ -431,11 +491,23 @@ export function useRemoveDependency() {
 }
 
 /** Every related link between tasks of any workspaces. */
-export function useTaskRelations() {
+export function useTaskRelations({ enabled = true } = {}) {
   return useQuery({
     queryKey: queryKeys.taskRelations,
     queryFn: () => unwrap(commands.listTaskRelations()),
+    enabled,
   });
+}
+
+/** The tasks `relations` link to task `id`, from either end of the link. */
+export function relatedIds(id: TaskId, relations: readonly TaskRelation[]): TaskId[] {
+  return relations.flatMap(({ taskId, relatedId }) => (taskId === id ? [relatedId] : relatedId === id ? [taskId] : []));
+}
+
+/** The tasks linked to the one whose details show, for `useTasks` to load those its pages do not hold; none for null. */
+export function useRelatedIds(id: TaskId | null): TaskId[] {
+  const relations = useTaskRelations({ enabled: id !== null }).data;
+  return id === null || relations === undefined ? [] : relatedIds(id, relations);
 }
 
 /** The link between `taskId` and `relatedId`, which may belong to another workspace. */

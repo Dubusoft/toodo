@@ -6,6 +6,8 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import type { Notifier } from "../../commands/events.ts";
+import { getTaskContext } from "../../commands/task-context.ts";
+import { getTaskDocument } from "../../commands/task-documents.ts";
 import { task } from "../../commands/types.ts";
 import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
@@ -18,7 +20,7 @@ import * as edits from "./edits.ts";
 import * as lifecycle from "./lifecycle.ts";
 import * as queries from "./queries.ts";
 import * as R from "./requests.ts";
-import * as sticky from "./sticky.ts";
+import * as reviewSummaries from "./review-summaries.ts";
 import * as workspaces from "./workspaces.ts";
 
 /** What the tools run on. */
@@ -62,14 +64,34 @@ function changedTask<T extends B.Task>(
   extra: (task: T) => Record<string, unknown> = () => ({}),
   notice: { notice?: string; autopilotWarnings?: string[] } = {},
 ): unknown {
-  changed(context, task, null);
-  return verbose === true ? { ...task, ...notice } : { ...queries.receipt(context.storage, task.id), ...extra(task), ...notice };
+  return changed(context, task, taskReply(context, verbose, task, extra(task), notice));
 }
 
-/** The receipt fields of the note a tool just added: its position in the task's notes, which
- * have no ID of their own, and when it was left. */
-function addedNote(task: B.Task) {
-  return { noteId: task.notes.length - 1, at: task.notes.at(-1)!.at };
+/** `task` whole when `verbose` is true, else its receipt with `extra`; `notice` joins either. */
+function taskReply(
+  context: ToolContext,
+  verbose: boolean | null,
+  task: B.Task,
+  extra: Record<string, unknown>,
+  notice: Record<string, unknown>,
+): unknown {
+  return verbose === true
+    ? { ...task, ...notice }
+    : { ...queries.receipt(context.storage, task.id), ...extra, ...notice };
+}
+
+/** Replies with the note a tool added or closed: `noteId` is its position in the task's notes,
+ * `at` when it was left, and `note` its ID and state. A repeated `effect_key` changed nothing, so it
+ * announces nothing and replies with the stored note as `replayed`. */
+function notedTask(context: ToolContext, verbose: boolean | null, noted: edits.NotedTask): unknown {
+  const { task, note } = noted;
+  const { id, closedAt, closedBy, closedNote } = note;
+  const reply = taskReply(context, verbose, task, {
+    noteId: task.notes.findIndex((candidate) => candidate.id === id),
+    at: note.at,
+    note: { id, closedAt, closedBy, closedNote },
+  }, noted.changed ? {} : { replayed: true });
+  return noted.changed ? changed(context, task, reply) : reply;
 }
 
 /** The receipt fields of a criterion of `task`. */
@@ -77,18 +99,8 @@ function criterionState(task: B.Task, id: number) {
   return { criterionId: id, state: task.criteria.find((criterion) => criterion.id === id)!.state };
 }
 
-function guidelineChanged<T extends { workspaceId: number | null }>(context: ToolContext, guideline: T): T {
-  context.notifier.guidelinesChanged(guideline.workspaceId === null ? null : workspaceId(guideline.workspaceId));
-  return guideline;
-}
-
 function chatChanged<T>(context: ToolContext, value: T): T {
   context.notifier.chatChanged();
-  return value;
-}
-
-function stickyNotesChanged<T>(context: ToolContext, value: T): T {
-  context.notifier.stickyNotesChanged();
   return value;
 }
 
@@ -112,13 +124,15 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   list_tasks: tool(R.listTasks, ({ reader }, args) => queries.listTasks(reader, args)),
   search_tasks: tool(R.searchTasks, ({ reader }, args) => queries.searchTasks(reader, args)),
   get_task: tool(R.getTask, ({ reader }, args) => queries.taskDetails(reader, args.id)),
-  get_guidelines: tool(R.getGuidelines, ({ reader }, args) => workspaces.getGuidelines(reader, args)),
-  add_guideline: tool(R.addGuideline, (context, args) =>
-    guidelineChanged(context, workspaces.addGuideline(context.storage, args))),
-  update_guideline: tool(R.updateGuideline, (context, args) =>
-    guidelineChanged(context, workspaces.updateGuideline(context.storage, args))),
-  remove_guideline: tool(R.removeGuideline, (context, args) =>
-    guidelineChanged(context, workspaces.removeGuideline(context.storage, args))),
+  get_task_context: tool(R.getTaskContext, ({ reader }, args) => getTaskContext(reader, args.id, args.limit)),
+  get_task_document: tool(R.getTaskDocument, ({ reader }, args) =>
+    getTaskDocument(reader, args.id, args.offset, args.limit)),
+  put_task_document: tool(R.putTaskDocument, (context, { task_id, name, source, body }) => {
+    const task = workspaces.storedTask(context.storage, task_id);
+    const [document, written] = context.storage.putDocument(task.id, { name, source: source ?? "", body });
+    const reply = { document, changed: written };
+    return written ? changed(context, task, reply) : reply;
+  }),
   add_related: tool(R.related, (context, args) => {
     const details = queries.addRelated(context.storage, args);
     return changed(context, details.task, details);
@@ -180,14 +194,11 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return changed(context, reply.task.task, reply);
   }),
   add_progress_note: tool(R.addProgressNote, (context, args) =>
-    changedTask(
-      context,
-      args.verbose,
-      edits.addNote(context.storage, args.kind === "decision" ? "decision" : "progress", args),
-      addedNote,
-    )),
+    notedTask(context, args.verbose, edits.addNote(context.storage, args.kind ?? "progress", args))),
   report_blocker: tool(R.addNote, (context, args) =>
-    changedTask(context, args.verbose, edits.addNote(context.storage, "blocker", args), addedNote)),
+    notedTask(context, args.verbose, edits.addNote(context.storage, "blocker", args))),
+  close_note: tool(R.closeNote, (context, args) =>
+    notedTask(context, args.verbose, edits.closeNote(context.storage, args))),
   pause_task: tool(R.pauseTask, (context, args) =>
     changedTask(context, args.verbose, lifecycle.pauseTask(context.storage, args))),
   wait_task: tool(R.waitTask, (context, args) =>
@@ -210,9 +221,7 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return change.confirmed ? changed(context, change.task, change) : change;
   }),
   start_task: tool(R.startTask, (context, args) =>
-    changedTask(context, args.verbose, lifecycle.startTask(context.storage, args), (started) => ({
-      guidelines: started.guidelines,
-    }))),
+    changedTask(context, args.verbose, lifecycle.startTask(context.storage, args))),
   complete_task: tool(R.completeTask, async (context, args) =>
     changedTask(context, args.verbose, await lifecycle.completeTask(context.storage, args), (task) => ({
       resolution: task.resolution,
@@ -226,6 +235,12 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return changed(context, reply.task.task, reply);
   }),
   review_report: tool(R.reviewReport, ({ reader }, args) => queries.reviewReport(reader, args)),
+  get_review_summary: tool(R.getReviewSummary, ({ reader }, args) => reviewSummaries.getReviewSummary(reader, args)),
+  save_review_summary: tool(R.saveReviewSummary, (context, args) => {
+    const saved = reviewSummaries.saveReviewSummary(context.storage, args);
+    context.notifier.reviewSummaryChanged(saved);
+    return saved;
+  }),
   peek_pending: plain(({ storage }) => chat.pendingChat(storage, false)),
   take_pending: tool(R.takeChat, (context, args) => {
     const taken = chat.pendingChat(context.storage, true, args.ids);
@@ -242,6 +257,8 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   }),
   close_chat_actions: tool(R.closeChatActions, (context, args) =>
     chatChanged(context, chat.closeChatActions(context.storage, args))),
+  set_form_notice: tool(R.setFormNotice, (context, args) =>
+    chatChanged(context, chat.setFormNotice(context.storage, args))),
   ack_chat: tool(R.ackChat, (context, args) => chatChanged(context, chat.ackChat(context.storage, args))),
   mark_chat_handled: tool(R.markChatHandled, (context, args) =>
     chatChanged(context, chat.markChatHandled(context.storage, args))),
@@ -261,22 +278,5 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const { thread, awaiting, changed } = chat.updateThread(context.storage, args);
     if (awaiting !== null) context.notifier.agentAwaiting(awaiting.notice, awaiting.latest);
     return changed ? chatChanged(context, thread) : thread;
-  }),
-  peek_sticky_notes: plain(({ storage }) => sticky.pendingStickyNotes(storage, false)),
-  take_sticky_notes: plain((context) => {
-    const taken = sticky.pendingStickyNotes(context.storage, true);
-    return taken.length > 0 ? stickyNotesChanged(context, taken) : taken;
-  }),
-  list_sticky_notes: tool(R.listStickyNotes, ({ reader }, args) => sticky.listStickyNotes(reader, args)),
-  get_sticky_note: tool(R.getStickyNote, ({ reader }, args) => sticky.getStickyNote(reader, args)),
-  ask_sticky_note: tool(R.askStickyNote, (context, args) => {
-    const asked = sticky.askStickyNote(context.storage, args);
-    context.notifier.stickyNoteAsked(asked);
-    return asked;
-  }),
-  close_sticky_note: tool(R.closeStickyNote, (context, args) => {
-    const closed = sticky.closeStickyNote(context.storage, args);
-    if (closed.thread !== null) context.notifier.chatChanged();
-    return stickyNotesChanged(context, closed);
   }),
 };

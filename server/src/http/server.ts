@@ -17,6 +17,7 @@ import * as attachments from "./attachments.ts";
 import { type Caller, failed } from "./auth.ts";
 import { FailedAttempts, text } from "../surface/auth.ts";
 import type * as B from "../../../src/lib/api.ts";
+import { CLIENT_HEADER } from "../../../src/lib/api.ts";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import * as devices from "./devices.ts";
@@ -33,12 +34,15 @@ import {
 } from "./password.ts";
 import { accountSignIn, accountState, serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
-import { conversation as laneConversation, answer as laneAnswer, dir as laneDir, LANE_SEND_BODY_LIMIT, send as laneSend } from "./lane-conversation.ts";
+import { LANE_FILE_MAX_BYTES } from "../../../src/lib/lane-conversation.ts";
+import { conversation as laneConversation, answer as laneAnswer, commands as laneCommands, dir as laneDir, file as laneFile, LANE_SEND_BODY_LIMIT, send as laneSend, toolOutput as laneToolOutput } from "./lane-conversation.ts";
 import { LANE_ACTION_BODY_LIMIT, LANE_OPEN_BODY_LIMIT, type LaneBridge, LaneRoutes } from "./lane-terminal.ts";
 import * as machines from "./machines.ts";
+import { ManualLaneRoutes } from "./manual-lane.ts";
 import * as remote from "./remote.ts";
 import * as runnerEnroll from "./runner-enroll.ts";
 import * as push from "./push.ts";
+import * as reviewSummary from "./review-summary-request.ts";
 import * as rpc from "./rpc.ts";
 import type { Services } from "./services.ts";
 import * as setup from "./setup.ts";
@@ -59,11 +63,13 @@ export type RouterOptions = {
   readonly clientMetadata: ClientMetadataFetcher;
   /** The supervisor's scheduled jobs, when it runs beside the core (the host). */
   readonly schedules?: schedules.ScheduleBridge;
+  /** Asks Dori's lead for review summaries, when the supervisor runs beside the core (the host). */
+  readonly reviewSummary?: reviewSummary.ReviewSummaryBridge;
   /** Dori's config file, which the Settings page edits (the host); without it `/api/dori/config` is 404. */
   readonly doriConfig?: DoriConfigStore;
   /** Dori's secret store, which the Settings page lists and changes (the host); without it `/api/dori/secrets` is 404. */
   readonly doriSecrets?: DoriSecretStore;
-  /** Settings > Dori, when the supervisor runs beside the core (the host). */
+  /** Settings > Agent, when the supervisor runs beside the core (the host). */
   readonly machines?: machines.MachineBridge;
   /** The machines jobs the supervisor sends; without it the job stream stays empty. */
   readonly machineJobs?: machines.MachineJobFeed;
@@ -128,6 +134,11 @@ const SIGN_IN_BODY_LIMIT = 4096;
 
 /** The body as text, or `null` once it runs past `limit` bytes, which are all it reads. */
 async function smallBody(request: Request, limit: number): Promise<string | null> {
+  return (await smallBytes(request, limit))?.toString("utf8") ?? null;
+}
+
+/** The bytes of `request`'s body, or `null` once it runs past `limit` bytes. */
+async function smallBytes(request: Request, limit: number): Promise<Buffer | null> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (request.body !== null) {
@@ -137,7 +148,7 @@ async function smallBody(request: Request, limit: number): Promise<string | null
       chunks.push(chunk);
     }
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 /** The largest body of `PUT /mcp/lead-activity`, well past an activity with the longest step. */
@@ -238,6 +249,7 @@ export function createHandler(options: RouterOptions): Handler {
   };
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
+  const reviewSummaryBridge = options.reviewSummary ?? null;
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
   const doriSecrets = options.doriSecrets ? new DoriSecretsRoutes(options.doriSecrets, password, gate) : null;
   const secretsBody = (request: Request) => smallBody(request, DORI_SECRETS_BODY_LIMIT);
@@ -251,6 +263,7 @@ export function createHandler(options: RouterOptions): Handler {
   const serverUpdateBridge = options.serverUpdate ?? null;
   const hostStatus = options.hostStatus ?? null;
   const lanes = new LaneRoutes(services, options.lanes ?? null);
+  const manualLanes = new ManualLaneRoutes(services, options.lanes ?? null, lanes);
   const laneKey = (raw: string, run: (key: string) => Promise<Response>) => {
     const key = segment(raw);
     return key === null ? NOT_FOUND() : run(key);
@@ -261,7 +274,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/rpc\/([^/]+)$/, async (request, _caller, [command]) => {
       const name = segment(command!);
       if (name === null) return text(400, "Invalid URL: the command is not UTF-8");
-      return rpc.handle(services, name, await request.text());
+      return rpc.handle(services, name, await request.text(), request.headers.get(CLIENT_HEADER), options.lanes ?? null);
     }],
     ["GET", /^\/api\/events$/, (request, _caller, _params, connection) => {
       connection.keepOpen();
@@ -277,6 +290,9 @@ export function createHandler(options: RouterOptions): Handler {
     }],
     ["GET", /^\/api\/supervisor\/schedules$/, () => schedules.list(scheduleBridge)],
     ["POST", /^\/api\/supervisor\/schedules$/, (request) => schedules.change(scheduleBridge, request)],
+    ["GET", /^\/api\/supervisor\/review-summary$/, async (request) =>
+      reviewSummary.status(services, reviewSummaryBridge, new URL(request.url).searchParams)],
+    ["POST", /^\/api\/supervisor\/review-summary$/, (request) => reviewSummary.ask(services, reviewSummaryBridge, request)],
     ["GET", /^\/api\/machines$/, () => machines.list(machineBridge)],
     // A removed machine's workspaces stay, under no machine, and the navigation drops it at once.
     ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request, (machine) => {
@@ -288,10 +304,6 @@ export function createHandler(options: RouterOptions): Handler {
       connection.keepOpen();
       return machineJobs.stream();
     }],
-    ["GET", /^\/api\/machines\/([^/]+)\/config$/, (_request, _caller, [label]) => {
-      const decoded = segment(label!);
-      return decoded === null ? NOT_FOUND() : machines.config(machineBridge, decoded);
-    }],
     ["GET", /^\/api\/machines\/([^/]+)\/omo$/, (_request, _caller, [label]) => {
       const decoded = segment(label!);
       return decoded === null ? NOT_FOUND() : machines.omoModels(machineBridge, decoded);
@@ -302,6 +314,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/host$/, () => hostStatus === null ? NOT_FOUND() : Response.json(hostStatus())],
     ["GET", /^\/api\/remote$/, () => remote.state(remoteBridge)],
     ["POST", /^\/api\/remote$/, (request, caller, _params, connection) => remote.change(remoteBridge, caller, connection.local, request)],
+    ["GET", /^\/api\/github$/, () => remote.github(remoteBridge)],
     ["GET", /^\/api\/dori\/config$/, () => doriConfig?.get() ?? NOT_FOUND()],
     ["PUT", /^\/api\/dori\/config$/, async (request) => doriConfig ? doriConfig.put(await request.text()) : NOT_FOUND()],
     ["GET", /^\/api\/dori\/models$/, () => doriConfig?.models() ?? NOT_FOUND()],
@@ -313,21 +326,34 @@ export function createHandler(options: RouterOptions): Handler {
     ["DELETE", /^\/api\/dori\/secrets\/([^/]+)$/, (request, caller, [name], connection) =>
       doriSecrets ? secretName(name!, async (decoded) => doriSecrets.remove(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
     ["POST", /^\/api\/tasks\/([^/]+)\/manual-start$/, (request, caller, [id], connection) =>
-      int(id!, async (value) => lanes.manualStart(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+      int(id!, async (value) =>
+        manualLanes.start(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT), request.headers.get(CLIENT_HEADER)))],
+    ["POST", /^\/api\/workspaces\/([^/]+)\/lanes$/, (request, caller, [id], connection) =>
+      int(id!, async (value) => manualLanes.open(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["GET", /^\/api\/lane-machines$/, (_request, caller, _params, connection) => manualLanes.machines(caller, connection)],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],
+    ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/tool-output$/, (request, caller, [key], connection) =>
+      lanes.refuseWatch(caller, connection)
+        ?? laneKey(key!, (decoded) => laneToolOutput(options.lanes ?? null, decoded, request))],
     ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/dir$/, (request, caller, [key], connection) =>
       lanes.refuseWatch(caller, connection)
         ?? laneKey(key!, (decoded) => laneDir(options.lanes ?? null, decoded, request))],
+    ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/commands$/, (_request, caller, [key], connection) =>
+      lanes.refuseWatch(caller, connection)
+        ?? laneKey(key!, (decoded) => laneCommands(options.lanes ?? null, decoded))],
     ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/messages$/, (request, caller, [key], connection) =>
       lanes.refuseControl(caller, connection)
         ?? laneKey(key!, async (decoded) => laneSend(options.lanes ?? null, decoded, await smallBody(request, LANE_SEND_BODY_LIMIT)))],
+    ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/files$/, (request, caller, [key], connection) =>
+      lanes.refuseControl(caller, connection)
+        ?? laneKey(key!, async (decoded) => laneFile(options.lanes ?? null, decoded, request, await smallBytes(request, LANE_FILE_MAX_BYTES)))],
     ["POST", /^\/api\/supervisor\/lanes\/([^/]+)\/answer$/, (request, caller, [key], connection) =>
       lanes.refuseControl(caller, connection)
         ?? laneKey(key!, async (decoded) => laneAnswer(options.lanes ?? null, decoded, await smallBody(request, LANE_SEND_BODY_LIMIT)))],
-    ["POST", /^\/api\/lanes\/([^/]+)\/end$/, (request, caller, [key], connection) =>
-      laneKey(key!, async (decoded) => lanes.endManualLane(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["POST", /^\/api\/lanes\/([^/]+)\/end$/, (_request, caller, [key], connection) =>
+      laneKey(key!, async (decoded) => lanes.endLane(caller, connection, decoded))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>
       laneKey(key!, async (decoded) => lanes.open(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal\/watch$/, (request, caller, [key], connection) =>
@@ -360,6 +386,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["DELETE", /^\/api\/push\/native$/, (_request, caller) => push.unregisterNative(services, caller)],
     ["PUT", /^\/api\/push\/settings$/, async (request, caller) => push.saveSettings(services, caller, await request.text())],
     ["POST", /^\/api\/push\/test$/, (_request, caller) => push.test(services, caller)],
+    ["POST", /^\/api\/push\/settled$/, async (request) => push.settled(services, await request.text())],
     ["PUT", /^\/api\/push\/activity$/, async (request, caller) => push.activity(services, caller, await request.text())],
   ];
 

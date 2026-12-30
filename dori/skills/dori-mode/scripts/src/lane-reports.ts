@@ -8,7 +8,7 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { REPORT_KINDS, type ReportKind } from "./runner/report-kinds.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import { type OpenResult, openedLine } from "./owner-decisions.ts";
-import { parseRequestText } from "./runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, parseDecisionText } from "./runner/decision-text.ts";
 import { type LaneReport, type LaneReportStore, laneGeneration, reportOrder, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
 import { type LaneStatusKind, recordLaneMilestone, setPublicStatus } from "./lane-toodo.ts";
@@ -24,9 +24,9 @@ export { REPORT_KINDS, isReportKind, type ReportKind } from "./runner/report-kin
  */
 /** Longest text or evidence an event carries inline; a longer one, or one of more than INLINE_REPORT_LINES lines, is saved to a file the event points at. */
 export const INLINE_REPORT_MAX = 200;
-export const INLINE_REPORT_LINES = 3;
+const INLINE_REPORT_LINES = 3;
 /** Where full report bodies are saved, under the state directory. */
-export const REPORT_BODIES_DIR = "reports";
+const REPORT_BODIES_DIR = "reports";
 /** Report kinds that set the lane's public status (its task thread's status line and the status panel) to a fixed text. */
 const STATUS_KINDS: ReadonlySet<ReportKind> = new Set<ReportKind>(["progress", "milestone", "blocked", "done"]);
 /** Report kinds of a conversation lane whose event is engine-only (event-policy.ts `LANE_REPORT * <kind> (c)`). */
@@ -49,13 +49,21 @@ const writtenAfterClaim = (store: LaneReportStore, report: LaneReport, claim: Cl
   return done ? reportOrder(done, report) < 0 : report.at > Date.parse(claim.at);
 };
 
+/**
+ * Whether the same words were already routed after `claim`: that row is the one that withdrew it, so `report` is a
+ * later repeat and never stands for that withdrawal (withdrawClaim finishes one saved for the same reason).
+ */
+const routedBefore = (store: LaneReportStore, report: LaneReport, claim: Claim): boolean =>
+  store.list({ lane: report.lane }).some((r) => r.id !== report.id && r.consumedAt !== undefined
+    && r.kind === report.kind && summary(r.text) === summary(report.text) && writtenAfterClaim(store, r, claim));
+
 const inline = (text: string): boolean => text.trim().split("\n").length <= INLINE_REPORT_LINES && oneLine(text).length <= INLINE_REPORT_MAX;
 
 /**
  * Saves a row whose text or evidence is long or has many lines to `<stateDir>/reports/<row id>.txt`, as written (already
  * redacted), and returns that path; a short one-line row saves nothing and returns undefined. Rewriting is harmless.
  */
-export const saveReportBody = (stateDir: string, report: LaneReport, always = false): string | undefined => {
+const saveReportBody = (stateDir: string, report: LaneReport, always = false): string | undefined => {
   if (!always && inline(report.text) && (!report.evidence || inline(report.evidence))) return undefined;
   const dir = join(stateDir, REPORT_BODIES_DIR);
   mkdirSync(dir, { recursive: true });
@@ -139,10 +147,10 @@ const writeStatuses = async (deps: FlowDeps, pending: Map<string, PendingStatus>
  * Opens the owner decision a lane question carries (owner-decisions.ts openLaneDecision); undefined for a free-text
  * question, which is routed to the journal as before.
  */
-export type DecisionOpener = (lane: Lane, report: LaneReport) => Promise<OpenResult | undefined>;
+type DecisionOpener = (lane: Lane, report: LaneReport) => Promise<OpenResult | undefined>;
 
 /** Journals one line under a stable id; the supervisor dedupes a repeat of the same id. */
-export type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unknown;
+type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unknown;
 
 const targetedReport = async (
   deps: FlowDeps, report: LaneReport, lane: Lane | undefined, stale: boolean | undefined, enqueue: ReportEnqueue, questions: OwnerQuestions,
@@ -201,11 +209,14 @@ const targetedReport = async (
  * event it became (eventId), the done claim's `done-claim:<key>:<claim version>` included. A routed milestone also becomes a
  * progress note on the lane's Toodo task when the task can show it (owner-post.ts checkNote).
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the
- * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (urgent for a question, digest for a request) under
+ * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (digest) under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
  * a throw is a failed routing pass like any other. Each question row opens its own decision on the pass that routes it:
  * one question tool call is one row (a call with several questions travels as one QUESTIONS v1 row), so one call is one
- * owner form, never merged with another call's questions.
+ * owner form, never merged with another call's questions. A question in DECISION v1/v2 text whose doc is not
+ * LANE_QUESTION_TOOL_DOC (one an older runner or lane CLI sent) is never offered to the opener: it
+ * becomes urgent `LANE_QUESTION_NOT_POSTED <key> <question>: ...` under `lane-question-not-posted:<row id>` (route
+ * `journal`), naming the runner upgrade and the lane's own question tool as the next step.
  * A row whose routing throws is logged and left pending (retried next pass); the rest are still routed. After
  * POISON_ALERT_AFTER failed passes in a row it raises one urgent `LANE_REPORT <key> blocked REPORT_STUCK ...` event
  * under `lane-report-stuck:<row id>`. Returns one log line per routed row.
@@ -241,18 +252,19 @@ export const routeReports = async (
         } finally { messages?.close(); }
         continue;
       }
-      // A nonblocking input request (the lane goes ahead without it) is news for the lead, never an owner thread.
-      const request = !late && report.kind === "question" ? parseRequestText(report.text) : undefined;
-      const deferred = request && !request.blocking ? request : undefined;
-      const opened = !late && !deferred && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
+      // A DECISION text not from the lane's question tool came from an older runner or lane CLI: it is not posted to
+      // the owner, the lane asks again with its question tool.
+      const decision = !late && report.kind === "question" ? parseDecisionText(report.text) : undefined;
+      const legacy = decision && decision.doc !== LANE_QUESTION_TOOL_DOC ? decision : undefined;
+      const opened = !late && !legacy && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
       if (late || !lane) {
         eventId = `lane-report-late:${report.id}`;
         const line = reportLine(report, saveReportBody(deps.config.stateDir, report), "LANE_REPORT_LATE");
         await enqueue(eventId, stale ? `${line} (from a replaced session)` : line, lane ? laneMeta(lane) : { lane: report.lane });
         route = "late";
-      } else if (deferred) {
-        eventId = `lane-request:${report.id}`;
-        await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.secret ? `; secret ${deferred.secret}` : deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself with dori decision open --request only when it is really needed`, laneMeta(lane));
+      } else if (legacy) {
+        eventId = `lane-question-not-posted:${report.id}`;
+        await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path. Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself in a plain chat message with dori send and record the open question in memory or the registry`, laneMeta(lane));
         route = "journal";
       } else if (opened) {
         eventId = `owner-decision-opened:${opened.decision.id}`;
@@ -260,17 +272,22 @@ export const routeReports = async (
         route = "decision";
       } else if (report.kind === "done") {
         if (lane.fileRun && !report.fileReceipt) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
-        // A claim refused (a closed lane, or a blocking owner decision still open; claimDone tells the lane why) records
-        // nothing: no claim event and no done status.
-        notClaimed = (await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text)).startsWith("LANE_DONE_NOT_CLAIMED ");
+        const result = await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text, report.at, report.seq);
+        notClaimed = result.startsWith("LANE_DONE_NOT_CLAIMED ");
+        if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub access failed:`)
+          || result.startsWith(`LANE_DONE_NOT_CLAIMED ${lane.key}: fix result.json`)) {
+          eventId = `lane-report-refused:${report.id}`;
+          await enqueue(eventId, result, laneMeta(lane));
+        }
         const claim = notClaimed ? undefined : (await deps.registry.read(report.lane))?.claim;
         // done-flow.ts claimEventId's format, spelled here: test/cli-sync-watch.test.ts mocks done-flow with a fixed export list.
         if (claim) eventId = `done-claim:${report.lane}:${claim.id ?? claim.at}`;
-        route = "claim";
+        route = notClaimed && eventId ? "journal" : "claim";
       } else {
         // A lane that reports work after its done claim is at work again: the claim is withdrawn, never closed on.
         const claim = lane.claim;
-        if (WORKING_KINDS.has(report.kind) && claim && statusOf(lane) === "done-claimed" && writtenAfterClaim(store, report, claim)) {
+        if (WORKING_KINDS.has(report.kind) && claim && writtenAfterClaim(store, report, claim)
+          && !routedBefore(store, report, claim)) {
           const withdrawn = await withdrawClaim(deps, lane, claim, `it reported ${report.kind} after it (${summary(report.text)})`);
           if (withdrawn) await enqueue(`claim-withdrawn:${report.id}`, withdrawn, laneMeta(lane));
         }
@@ -286,7 +303,7 @@ export const routeReports = async (
       if (lane && route !== "late" && !notClaimed) queueStatus(pendingStatuses, lane, report, eventId);
       // A milestone also lands on the task as a progress note, when the task can show it.
       if (lane && route !== "late" && report.kind === "milestone" && !checkNote(report.text, { laneKeys: [lane.key] }).length) await recordLaneMilestone(deps, lane, report.text);
-      // A routed report is the lane being heard, like a thread reply: it restarts freshness's nudge schedule.
+      // A routed report is the lane being heard, like a thread reply: it restarts freshness's IDLE-ESCALATE count.
       if (route !== "late") await deps.registry.patch(report.lane, { lastReplyAt: deps.clock.now() });
       store.consume(report.id, deps.clock.now(), route, eventId);
       failed.delete(report.id);

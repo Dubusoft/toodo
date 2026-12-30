@@ -1,6 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { createTask, type ScratchServer } from "./server";
+import type { ScratchServer } from "./server";
 
 async function box(locator: Locator) {
   const found = await locator.boundingBox();
@@ -11,21 +11,18 @@ async function box(locator: Locator) {
 type Box = Awaited<ReturnType<typeof box>>;
 const overlaps = (a: Box, b: Box) => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom;
 
-const titles = [
-  "Plan the migration of every workspace to the new storage layout",
-  "Review the notification settings for channels and threads on every device",
-  "Collect the feedback on the resizable chat from the last two weeks",
+/**
+ * Channel names as long as one may be (50 characters), in wide capitals, so the chat's list cuts
+ * them even when it spans the chat.
+ */
+const names = [
+  "WORKSPACE MIGRATION TO THE NEW STORAGE LAYOUT 2026",
+  "NOTIFICATION SETTINGS FOR CHANNELS ON EVERY DEVICE",
 ];
 
-/** The name a listed task's tooltip shows, `#<id> <title>`, from its item's text, which runs them together. */
-const taskName = (text: string | null) => (text ?? "").replace(/^(#\d+)/, "$1 ");
-
-/** Tasks a lane works on, which the chat lists under Opened. */
-async function startTasks(server: ScratchServer, named: readonly string[]) {
-  for (const [index, title] of named.entries()) {
-    const task = await createTask(server, { workspaceId: 1, title });
-    await server.mcp("start_task", { id: task.id, reason: "Working on it", refs: [`lane:tooltip-${index}`] });
-  }
+/** Makes the channels the chat lists, in this order, after the one a fresh server starts with. */
+async function createChannels(server: ScratchServer) {
+  for (const name of names) await server.rpc("create_chat_channel", { name });
 }
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -37,27 +34,25 @@ test.beforeEach(async ({ app }) => {
   );
 });
 
-test("shows a cut chat list title at the cursor like a native tooltip, and the item below stays in reach", async ({
+test("shows a cut channel name at the cursor like a native tooltip, and the item below stays in reach", async ({
   app,
   server,
 }, testInfo) => {
-  await startTasks(server, titles);
+  await createChannels(server);
   // Wide enough that the list shows beside the conversation.
   await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 800 })));
   await app.reload();
   await app.getByRole("button", { name: /^Open chat/ }).click();
   const chat = app.getByRole("dialog", { name: "Chat" });
   await expect.poll(async () => await chat.evaluate((element) => element.getAnimations().length)).toBe(0);
-  const list = chat.getByRole("list", { name: "Opened" });
-  const items = list.getByRole("button");
-  await expect(items).toHaveCount(titles.length);
+  const list = chat.getByRole("list", { name: "Channels" });
 
-  const item = items.nth(0);
+  const item = list.getByRole("button", { name: `#${names[0]}` });
   const at = await box(item);
   const cursor = { x: at.x + at.width / 3, y: at.y + at.height / 2 };
   await app.mouse.move(cursor.x, cursor.y);
   const tooltip = app.getByRole("tooltip");
-  await expect(tooltip).toHaveText(taskName(await item.textContent()));
+  await expect(tooltip).toHaveText(`#${names[0]}`);
   await expect.poll(async () => await tooltip.evaluate((element) => element.getAnimations().length)).toBe(0);
   const tip = await box(tooltip);
   // Its top-left corner just below and right of the cursor, as a native tooltip opens.
@@ -67,8 +62,8 @@ test("shows a cut chat list title at the cursor like a native tooltip, and the i
   await testInfo.attach("tooltip at the cursor", { body: await app.screenshot(), contentType: "image/png" });
 
   // Straight down onto the item below, under the tooltip: the pointer reaches it, and its own tooltip replaces this one.
-  const below = items.nth(1);
-  const belowTitle = (await below.textContent()) ?? "";
+  const belowName = `#${names[1]}`;
+  const below = list.getByRole("button", { name: belowName });
   const target = await box(below);
   expect(overlaps(tip, target)).toBe(true);
   const y = target.y + target.height / 2;
@@ -77,36 +72,33 @@ test("shows a cut chat list title at the cursor like a native tooltip, and the i
     (element, [px, py]) => element.ownerDocument.elementFromPoint(px, py)?.closest("button")?.textContent ?? null,
     [cursor.x, y],
   );
-  expect(hit).toBe(belowTitle);
-  await expect(tooltip).toHaveText(taskName(belowTitle));
+  expect(hit).toBe(belowName);
+  await expect(tooltip).toHaveText(belowName);
   const next = await box(tooltip);
   expect(next.y).toBeGreaterThan(y);
   await testInfo.attach("tooltip of the item below", { body: await app.screenshot(), contentType: "image/png" });
 });
 
-test("keeps a cut chat list title's tooltip inside the window when the cursor is near its right edge", async ({
+test("keeps a cut channel name's tooltip inside the window when the cursor is near its right edge", async ({
   app,
   server,
 }, testInfo) => {
-  // Long enough to be cut even when the list spans the whole chat.
-  await startTasks(server, titles.map((title) => `${title}, ${title}`));
-  // Narrow enough that the list fills the chat on its own, up against the window's right edge.
-  await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 600 })));
+  await createChannels(server);
+  // At its narrowest the list fills the chat on its own, up against the window's right edge.
+  await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 384 })));
   await app.reload();
   await app.getByRole("button", { name: /^Open chat/ }).click();
   const chat = app.getByRole("dialog", { name: "Chat" });
   await expect.poll(async () => await chat.evaluate((element) => element.getAnimations().length)).toBe(0);
   await chat.getByRole("button", { name: "Channels" }).click();
-  const list = chat.getByRole("list", { name: "Opened" });
-  const items = list.getByRole("button");
-  await expect(items).toHaveCount(titles.length);
+  const list = chat.getByRole("list", { name: "Channels" });
 
-  const item = items.nth(1);
+  const item = list.getByRole("button", { name: `#${names[1]}` });
   const at = await box(item);
   const cursor = { x: at.right - 12, y: at.y + at.height / 2 };
   await app.mouse.move(cursor.x, cursor.y);
   const tooltip = app.getByRole("tooltip");
-  await expect(tooltip).toHaveText(taskName(await item.textContent()));
+  await expect(tooltip).toHaveText(`#${names[1]}`);
   await expect.poll(async () => await tooltip.evaluate((element) => element.getAnimations().length)).toBe(0);
   const tip = await box(tooltip);
   const viewport = app.viewportSize();

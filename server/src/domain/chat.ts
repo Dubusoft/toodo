@@ -4,7 +4,7 @@
 // chose, and the files attached to messages.
 
 import type { TaskId } from "./model.ts";
-import type { StickyNoteId } from "./sticky.ts";
+import { charCount, trim } from "./rust.ts";
 
 export type ChatMessageId = number & { readonly __brand: "ChatMessageId" };
 export type ChatChannelId = number & { readonly __brand: "ChatChannelId" };
@@ -76,8 +76,14 @@ export type ChatFormItem = {
   readonly question: string;
   readonly details: readonly ChatFormDetail[];
   readonly options: readonly string[];
+  /** The description of each option, or `null` for one without; as long as `options`, and absent when no
+   * option has one. */
+  readonly optionDescriptions?: readonly (string | null)[];
   readonly recommend: number | null;
   readonly allowText: boolean;
+  /** The text answer is a one-time value, such as a login code: it is in no draft or message body, and its
+   * submission holds it only until the form closes. Only on an item without options; absent when it is not. */
+  readonly oneTime?: boolean;
 };
 
 /** Questions the agent asks together on its message, answered in one dialog. */
@@ -93,7 +99,7 @@ export type ChatFormAnswer = {
   readonly text: string | null;
 };
 
-/** The form on the agent's message, with the draft people saved and their newest submission. */
+/** The form on the agent's message, with the draft people saved, their newest submission, and the agent's notice. */
 export type ChatFormState = {
   readonly form: ChatForm;
   readonly draft: readonly ChatFormAnswer[];
@@ -103,14 +109,38 @@ export type ChatFormState = {
     /** The person's message that records the submission. */
     readonly answerId: ChatMessageId;
     readonly answers: readonly ChatFormAnswer[];
+    /** What the person added to the whole submission, or `null` when nothing. */
+    readonly note: string | null;
   } | null;
+  /** What the agent tells people while the form takes answers, or `null` when nothing. */
+  readonly notice: string | null;
 };
 
-/** The agent's message a person's message submitted a form on, and the answers. */
+/** The agent's message a person's message submitted a form on, the answers, and what the person added to the whole
+ * submission, or `null` when nothing. */
 export type ChatFormOf = {
   readonly messageId: ChatMessageId;
   readonly answers: readonly ChatFormAnswer[];
+  readonly note: string | null;
 };
+
+/** The most characters the note on a form's submission may have, after trimming, as a text answer may. */
+export const FORM_NOTE_LIMIT = 1000;
+
+/**
+ * What is wrong with the note a person adds to the whole submission of a form, or the note trimmed when nothing
+ * is: `null` for none, and an empty or blank note is none too.
+ */
+export function checkFormNote(note: string | null): { problem: string } | { note: string | null } {
+  if (note === null) return { note: null };
+  const trimmed = trim(note);
+  if (trimmed === "") return { note: null };
+  const length = charCount(trimmed);
+  if (length > FORM_NOTE_LIMIT) {
+    return { problem: `the note has ${length} characters, more than the limit of ${FORM_NOTE_LIMIT}; shorten it` };
+  }
+  return { note: trimmed };
+}
 
 /**
  * What is wrong with `answers` to `form`, or `null` when nothing is: each must name an item of the form at
@@ -142,20 +172,43 @@ export function checkFormAnswers(
   return { answers: form.items.flatMap((item) => byItem.get(item.id) ?? []) };
 }
 
-/** The body of a person's message that submits `answers` to `form`, in the form's order: one line per item,
- * `Q1 → 2. <option>` for a choice or `Q3 → "<text>"` for text, so it reads in any language. Items are named
- * Q1, Q2 by their place in the form, as the form dialog names them; the item ids stay in the answers. */
-export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[]): string {
-  return answers
-    .map((answer) => {
-      const position = form.items.findIndex((candidate) => candidate.id === answer.item);
-      const item = form.items[position];
-      const given =
-        answer.choice !== null ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}` : `"${answer.text}"`;
-      return `Q${position + 1} → ${given}`;
-    })
-    .join("\n");
+/** `answers` to `form` without those that give a one-time value, as a draft keeps them. */
+export function withoutOneTimeAnswers(form: ChatForm, answers: readonly ChatFormAnswer[]): ChatFormAnswer[] {
+  return answers.filter((answer) => !isOneTime(form, answer));
 }
+
+/** `answers` to `form` with the text of each one-time value emptied, as a closed form keeps them. */
+export function eraseOneTimeAnswers(form: ChatForm, answers: readonly ChatFormAnswer[]): ChatFormAnswer[] {
+  return answers.map((answer) => (isOneTime(form, answer) ? { ...answer, text: "" } : answer));
+}
+
+function isOneTime(form: ChatForm, answer: ChatFormAnswer): boolean {
+  return form.items.some((item) => item.id === answer.item && item.oneTime === true);
+}
+
+/** The body of a person's message that submits `answers` to `form`, in the form's order: one line per item,
+ * `Q1 → 2. <option>` for a choice, `Q3 → "<text>"` for text, or `Q4 → ***` for a one-time value, so it reads in any
+ * language. Items are named
+ * Q1, Q2 by their place in the form, as the form dialog names them; the item ids stay in the answers. A `note` on
+ * the whole submission follows on a last line, `Note → "<note>"`. */
+export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[], note: string | null): string {
+  const lines = answers.map((answer) => {
+    const position = form.items.findIndex((candidate) => candidate.id === answer.item);
+    const item = form.items[position];
+    const given =
+      answer.choice !== null
+        ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}`
+        : item?.oneTime
+          ? "***"
+          : `"${answer.text}"`;
+    return `Q${position + 1} → ${given}`;
+  });
+  if (note !== null) lines.push(`Note → "${note}"`);
+  return lines.join("\n");
+}
+
+/** The body of a person's message that closes a form without answering it, which records no answers. */
+export const DISMISSED_FORM_BODY = "Closed the form without answering.";
 
 /** A file uploaded to the chat, attached to a message once it is sent with one. */
 export type ChatAttachment = {
@@ -227,8 +280,6 @@ export type ChatThread = {
   readonly lastMessageAt: number | null;
   /** Its latest message on one line, cut short; e.g. the latest status a lane reported. */
   readonly lastMessage: string | null;
-  /** The sticky note the lead asks about in it. */
-  readonly stickyNoteId: StickyNoteId | null;
 };
 
 /** Who wrote a message: a person in the web app (`user`), the agent connected over MCP
@@ -259,6 +310,12 @@ export function parseChatAuthor(stored: string): ChatAuthor | null {
 export type ChatDecided = {
   readonly key: string | null;
   readonly note: string | null;
+};
+
+/** The message a person's message replies to, with what it says; `original` is `null` once it was deleted. */
+export type ChatReplyTo = {
+  readonly messageId: ChatMessageId;
+  readonly original: { readonly author: ChatAuthor; readonly body: string } | null;
 };
 
 /** How long the agent has to acknowledge or handle a person's message before it is overdue,
@@ -304,6 +361,8 @@ export type ChatMessage = {
   readonly formOf: ChatFormOf | null;
   /** On a person's message that records a choice: what it chose. */
   readonly choiceOf: ChoiceOf | null;
+  /** On a person's message that replies to another: that message. */
+  readonly replyTo: ChatReplyTo | null;
   readonly attachments: readonly ChatAttachment[];
 };
 

@@ -69,7 +69,7 @@ describe("CLI relay over an in-memory listener/connector", () => {
     stop();
   });
 
-  test("RunnerUnavailable and QueryFailed cross the relay with their kind; connected is relayed", async () => {
+  test("RunnerUnavailable and QueryFailed cross the relay with their kind", async () => {
     const net = autoNetwork();
     const logs: string[] = [];
     const stop = serveCliRelay(net.listener, fakeCalls(), (l) => logs.push(l));
@@ -83,11 +83,19 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const c = await client.query("local", "q.stat", { paths: ["/x"] }).catch((e) => e);
     expect(c).toBeInstanceOf(QueryFailed);
     expect(c.message).toBe("stat failed");
-    expect(client.connected("local")).toBe(false);
-    expect(await client.refresh("local")).toBe(true);
-    expect(client.connected("local")).toBe(true);
-    expect(await client.refresh("gone")).toBe(false);
     expect(logs.length).toBe(3);
+    stop();
+  });
+
+  test("connected asks the supervisor's live view each time, before any other request too", async () => {
+    const net = autoNetwork();
+    let live = true;
+    const stop = serveCliRelay(net.listener, { ...fakeCalls(), connected: (label) => live && label === "local" }, () => {});
+    const client = cliRunnerCall("unused", { connect: net.connect });
+    expect([await client.connected("local"), await client.connected("gone")]).toEqual([true, false]);
+    await client.query("local", "q.panes", {});
+    live = false;
+    expect(await client.connected("local")).toBe(false);
     stop();
   });
 
@@ -99,8 +107,6 @@ describe("CLI relay over an in-memory listener/connector", () => {
     expect([await client.laneAnswerSupported!("local"), await client.laneAnswerSupported!("m1")]).toEqual([true, false]);
     live = false;
     expect(await client.laneAnswerSupported!("local")).toBe(false);
-    // Asking does not count as hearing from the runner.
-    expect(client.connected("local")).toBe(false);
     stop();
     const bare = autoNetwork();
     const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});
@@ -122,8 +128,6 @@ describe("CLI relay over an in-memory listener/connector", () => {
     live = false;
     expect(await client.laneConversationSupported!("local")).toBe(false);
     expect(await client.laneConversationStreamSupported!("local")).toBe(false);
-    // Asking does not count as hearing from the runner.
-    expect(client.connected("local")).toBe(false);
     stop();
     const bare = autoNetwork();
     const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});
@@ -145,7 +149,66 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const ops = laneOps(cliRunnerCall("unused", { connect: net.connect }), { now: () => 1_000_000 });
     const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
     expect<unknown>(await ops.conversation(lane)).toEqual(conversation);
-    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true } }]);
+    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: {
+      key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+    } }]);
+    stop();
+  });
+
+  test("laneOps reads older entries, a tool's output, a folder and the commands over the relay only while the runner announces them", async () => {
+    const net = autoNetwork();
+    let connected = true;
+    let announced = true;
+    const answers: Record<string, unknown> = {
+      "q.lane.conversation": { entries: [], more: false, state: "closed" },
+      "q.lane.tool-output": { output: "done" },
+      "q.lane.dir": { entries: [{ name: "src", dir: true }], more: false },
+      "q.lane.commands": { commands: [{ name: "goal" }] },
+    };
+    const feature = () => connected && announced;
+    const calls = {
+      ...fakeCalls(), connected: () => connected, laneConversationSupported: () => connected,
+      laneConversationOlderSupported: feature, laneToolOutputSupported: feature, laneDirSupported: feature,
+      laneCommandsSupported: feature,
+    };
+    calls.query = (async (label: string, type: string, body: unknown) => {
+      calls.seen.push({ label, type, body });
+      return answers[type];
+    }) as never;
+    const stop = serveCliRelay(net.listener, calls, () => {});
+    const ops = laneOps(cliRunnerCall("unused", { connect: net.connect }), { now: () => 1_000_000 });
+    const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
+    const reads = [
+      () => ops.conversation(lane, undefined, 4096), () => ops.toolOutput(lane, "0123456789abcdef", 7), () => ops.dir(lane, ""),
+      async () => ({ commands: await ops.commands(lane) }),
+    ];
+    const refusals = () => Array.fromAsync(reads, (read) => read().then(() => undefined, (e) => [e.code, e.detail]));
+
+    expect<unknown>(await Array.fromAsync(reads, (read) => read())).toEqual(Object.values(answers));
+    expect(calls.seen).toEqual([
+      { label: "box", type: "q.lane.conversation", body: {
+        key: "far", before: 4096, sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true,
+      } },
+      { label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } },
+      { label: "box", type: "q.lane.dir", body: { key: "far", path: "" } },
+      { label: "box", type: "q.lane.commands", body: { key: "far" } },
+    ]);
+
+    announced = false;
+    expect(await refusals()).toEqual([
+      ["RUNNER_CONVERSATION_UNSUPPORTED", "the runner does not announce lane-conversation-older-v1"],
+      ["RUNNER_TOOL_OUTPUT_UNSUPPORTED", "the runner does not announce lane-tool-output-v1"],
+      ["RUNNER_DIR_UNSUPPORTED", "the runner does not announce lane-dir-v1"],
+      ["RUNNER_COMMANDS_UNSUPPORTED", "the runner does not announce lane-commands-v1"],
+    ]);
+    connected = false;
+    expect(await refusals()).toEqual([
+      ["RUNNER_CONVERSATION_UNSUPPORTED", "the runner is not connected"],
+      ["RUNNER_TOOL_OUTPUT_UNSUPPORTED", "the runner is not connected"],
+      ["RUNNER_DIR_UNSUPPORTED", "the runner is not connected"],
+      ["RUNNER_COMMANDS_UNSUPPORTED", "the runner is not connected"],
+    ]);
+    expect(calls.seen).toHaveLength(4);
     stop();
   });
 

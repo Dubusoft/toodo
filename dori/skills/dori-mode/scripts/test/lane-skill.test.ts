@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { languageInstruction } from "../src/config.ts";
 import { FILE_FOOTER_HEADING } from "../src/lane-files.ts";
 import { INPUT_TEXT_RULE, LANE_SKILL_PATH, laneSkillText, remoteEffectRule, SUMMARY_RULE, TASK_NAME_RULE } from "../src/lane-skill.ts";
-import { footer, laneCli, RUNNER_LANE_CLI } from "../src/launch-footer.ts";
+import { footer, laneCli, RUNNER_LANE_CLI, ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
 import { REPORT_KINDS } from "../src/runner/report-kinds.ts";
@@ -47,23 +47,24 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
-/** The wording the footer changed when lanes stopped using gh, turned back into the frozen footer's gh wording. */
+/** The footer's login, report-kind, git sign-in and Toodo read rules, turned back into the frozen footer's wording. */
 const frozenGhWording = (text: string): string => text
   .replace(/^[^]*$/, (all) => all.replace("ask the owner with ask_user_question to check the Chrome sign-in", `send \`${/`(\S+) heavy <label>/.exec(all)?.[1]} report <key> question\` asking the owner to check the Chrome sign-in`))
-  .replace("<milestone|progress|request|blocked>", "<milestone|progress|question|request|blocked>")
-  .replace("; request (owner input, see the owner-input rule above)", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above)")
-  .replace("(no monitor, wait, sleep or polling loop on it)", "(no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it)")
-  .replace(/- In GitHub App mode no GitHub token is in the lane environment: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
+  .replace("<milestone|progress|blocked>", "<milestone|progress|question|request|blocked>")
+  .replace("; blocked wakes the lead. It is also how", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how")
+  .replace(/- Git and GitHub: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
   .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
-  .replace(/backup; ~\/\.npmrc \(in GitHub App mode[^)]*\)[^;]*; /, "backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); ");
+  .replace(/, and `(\S+) toodo search <query>` that workspace's tasks\.[^\n]*? (?=Progress and results)/, ", `$1 toodo search <query>` that workspace's tasks and `$1 toodo guidelines` its rules and memories. ")
+  .replace("toodo get|search|context|document, and only", "toodo get|search|guidelines, and only");
 
 /**
- * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule
- * and the summary rule, which the frozen legacy footer predates, without the owner-decision rule (reworded since, so
- * both sides drop it), and with its first-progress and gh wording turned back into the frozen one.
+ * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name
+ * rule, the ulw context rule and the summary rule, which the frozen legacy footer predates, without the done,
+ * `merged`-signal, owner-decision, owner-input, permission, sandbox-table and login rules (reworded since, so both sides
+ * drop them), and with its first-progress, git sign-in and Toodo read wording turned back into the frozen one.
  */
-const DECISION_RULE_START = /^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)/;
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !DECISION_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
+const REWORDED_RULE_START = /^- Done: once |^ {2}A `merged` signal |^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)|^- Owner input \(|^- The lane's omo never stops |^- Sandbox permissions: (?!none)|^- Logins \(web consoles/;
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== ULW_CONTEXT_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !REWORDED_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [
@@ -86,6 +87,18 @@ test("a legacy footer holds the remote-effect rule once unless the lane is web m
     expect(count, name).toBe(l.webManual ? 0 : 1);
   }
   expect(laneSkillText()).toContain(remoteEffectRule("<dori>"));
+});
+
+test("only a lane opened with ulw gets the context rule, once, in either footer kind", () => {
+  for (const conversation of [undefined, "c" as const]) {
+    for (const [name, l] of variants) {
+      for (const mode of [undefined, "ulw" as const, "mass-ulw" as const]) {
+        const count = footer({ ...l, conversation, mode }).split(ULW_CONTEXT_RULE).length - 1;
+        expect(count, `${name} ${conversation} ${mode}`).toBe(l.webManual || mode === "mass-ulw" ? 0 : 1);
+      }
+    }
+  }
+  expect(laneSkillText()).not.toContain(ULW_CONTEXT_RULE);
 });
 
 test("the input-text rule is in the lane skill and in every footer", () => {

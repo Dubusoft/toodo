@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import {
-  type LaneAnswerReply, type LaneAnswerRequest, laneAnswerPath, LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
-  type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
+  type LaneAnswerReply, type LaneAnswerRequest, laneAnswerPath, LANE_FILE_MAX_BYTES, laneFilesPath, LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
+  type LaneCommandsReply, type LaneDirReply, type LaneDirRequest, type LaneFileReply, type LaneFileRequest, type LaneSendReply, type LaneSendRequest, type LaneToolOutputReply,
+  type LaneToolOutputRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { conversation as readConversation } from "./lane-conversation.ts";
@@ -16,9 +17,12 @@ function bridge(
   send: LaneBridge["send"],
   answer: LaneBridge["answer"],
   dir: LaneBridge["dir"],
+  toolOutput: LaneBridge["toolOutput"],
+  file: LaneBridge["file"] = () => Promise.reject(new Error("not used by this test")),
+  commands: LaneBridge["commands"] = () => Promise.reject(new Error("not used by this test")),
 ): LaneBridge {
   const unused = () => Promise.reject(new Error("not used by the conversation routes"));
-  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, dir, send, answer };
+  return { stage: unused, machines: unused, discard: unused, end: unused, ofTask: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, toolOutput, dir, commands, file, send, answer };
 }
 
 async function start(
@@ -26,11 +30,14 @@ async function start(
   send?: LaneBridge["send"],
   answer?: LaneBridge["answer"],
   dir?: LaneBridge["dir"],
+  toolOutput?: LaneBridge["toolOutput"],
+  file?: LaneBridge["file"],
+  commands?: LaneBridge["commands"],
 ): Promise<TestServer> {
   const unused = () => Promise.reject(new Error("not used by this test"));
   const server = await startTestServer(
-    conversation || send || answer || dir
-      ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused, dir ?? unused) }
+    conversation || send || answer || dir || toolOutput || file || commands
+      ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused, dir ?? unused, toolOutput ?? unused, file, commands) }
       : {},
   );
   servers.push(server);
@@ -116,7 +123,117 @@ describe("lane folder", () => {
   });
 });
 
+describe("lane commands", () => {
+  const COMMANDS = "/api/supervisor/lanes/ap-2730-1/commands";
+  const serve = (commands: LaneBridge["commands"]) =>
+    start(undefined, undefined, undefined, undefined, undefined, undefined, commands);
+
+  test("relays the lane's commands to whoever may watch the lane, and to nobody without a token", async () => {
+    const seen: string[] = [];
+    const commands = [{ name: "goal", description: "Set the goal" }, { name: "skill:review" }];
+    const server = await serve(async ({ laneKey }) => { seen.push(laneKey); return { ok: true, commands }; });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    for (const token of [WEB, reader]) {
+      const answer = await server.fetch("GET", COMMANDS, { token });
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({ ok: true, commands });
+    }
+    expect((await server.fetch("GET", COMMANDS)).status).toBe(401);
+    expect(seen).toEqual(["ap-2730-1", "ap-2730-1"]);
+  });
+
+  test("answers why there is no list", async () => {
+    let reply: LaneCommandsReply | Error = { ok: false, code: "not-found", error: "No open lane ap-2730-1" };
+    const server = await serve(async () => { if (reply instanceof Error) throw reply; return reply; });
+    const ask = async () => {
+      const answer = await server.fetch("GET", COMMANDS, { token: WEB });
+      return { status: answer.status, body: await answer.json() };
+    };
+    expect(await ask()).toEqual({ status: 404, body: reply });
+    reply = { ok: false, code: "no-bridge", error: "RUNNER_LANE_NO_BRIDGE ap-2730-1" };
+    expect(await ask()).toEqual({ status: 503, body: reply });
+    reply = new Error("the supervisor is idle");
+    expect(await ask()).toEqual({ status: 503, body: { ok: false, code: "unavailable", error: "the supervisor is idle" } });
+  });
+});
+
+describe("lane tool output", () => {
+  const OUTPUT = "/api/supervisor/lanes/ap-2730-1/tool-output";
+  const entry = "0123456789abcdef";
+  const serve = (toolOutput: LaneBridge["toolOutput"]) => start(undefined, undefined, undefined, undefined, toolOutput);
+
+  test("relays one call's output to a lane watcher, a read-only device too, and refuses anyone else", async () => {
+    const seen: LaneToolOutputRequest[] = [];
+    const server = await serve(async (request) => {
+      seen.push(request);
+      return { ok: true, output: "built", truncated: true };
+    });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    const answer = await server.fetch("GET", `${OUTPUT}?entry=${entry}&line=42`, { token: reader });
+    expect([answer.status, answer.headers.get("cache-control")]).toEqual([200, "no-store"]);
+    expect(await answer.json()).toEqual({ ok: true, output: "built", truncated: true });
+    expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: WEB })).status).toBe(200);
+    const session = "01a2532f-0000-4000-8000-000000000001";
+    expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}&session=${session}`, { token: WEB })).status).toBe(200);
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", entry, line: 42 }, { laneKey: "ap-2730-1", entry }, { laneKey: "ap-2730-1", entry, session },
+    ]);
+    expect((await server.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: AGENT })).status).toBe(401);
+    for (const query of ["", "?entry=../x", `?entry=${entry}&line=-1`, `?entry=${entry}&session=../x`]) {
+      expect((await server.fetch("GET", `${OUTPUT}${query}`, { token: WEB })).status).toBe(400);
+    }
+    expect(seen).toHaveLength(3);
+  });
+
+  test("answers 404 for a call the session does not hold, 503 when the runner cannot answer or the supervisor is down", async () => {
+    let reply: LaneToolOutputReply | Error = { ok: false, code: "not-found", error: "no such call" };
+    const server = await serve(async () => {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    const ask = async (from = server) => {
+      const answer = await from.fetch("GET", `${OUTPUT}?entry=${entry}`, { token: WEB });
+      return { status: answer.status, body: await answer.json() };
+    };
+    expect(await ask()).toEqual({ status: 404, body: reply });
+    reply = { ok: false, code: "unsupported", error: "an older runner" };
+    expect(await ask()).toEqual({ status: 503, body: reply });
+    reply = new Error("the supervisor is idle");
+    expect(await ask()).toEqual({ status: 503, body: { ok: false, code: "unavailable", error: "the supervisor is idle" } });
+    expect((await ask(await start())).status).toBe(503);
+  });
+});
+
 describe("lane conversation", () => {
+  test("asks for entries without tool outputs only for an app that asks", async () => {
+    const seen: LaneConversationRequest[] = [];
+    const server = await start(async (request) => {
+      seen.push(request);
+      return { ok: true, conversation };
+    });
+    for (const query of ["?outputs=ask", "?before=7&outputs=ask", "?after=3", ""]) await server.fetch("GET", `${PATH}${query}`, { token: WEB });
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", outputOnDemand: true }, { laneKey: "ap-2730-1", before: 7, outputOnDemand: true },
+      { laneKey: "ap-2730-1", after: 3 }, { laneKey: "ap-2730-1" },
+    ]);
+  });
+
+  test("asks for all the lane's sessions only for an app that asks, and takes a visit only for a page of them", async () => {
+    const seen: LaneConversationRequest[] = [];
+    const server = await start(async (request) => {
+      seen.push(request);
+      return { ok: true, conversation };
+    });
+    for (const query of ["?sessions=all", "?before=7&visit=0&sessions=all"]) await server.fetch("GET", `${PATH}${query}`, { token: WEB });
+    for (const query of ["?visit=0&sessions=all", "?before=7&visit=0", "?before=7&visit=-1&sessions=all"]) {
+      expect((await server.fetch("GET", `${PATH}${query}`, { token: WEB })).status).toBe(400);
+    }
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", allSessions: true }, { laneKey: "ap-2730-1", before: 7, allSessions: true, visit: 0 },
+    ]);
+  });
+
   test("refuses a caller without the web token or a device token", async () => {
     const server = await start(async () => ({ ok: true, conversation }));
     expect((await server.fetch("GET", PATH)).status).toBe(401);
@@ -191,7 +308,7 @@ describe("lane conversation", () => {
 
   test("keeps only a read after a version open past the idle timeout: a page before an offset is answered at once", async () => {
     const never = () => Promise.reject(new Error("not used by this test"));
-    const lanes = bridge(async () => ({ ok: true, conversation }), never, never, never);
+    const lanes = bridge(async () => ({ ok: true, conversation }), never, never, never, never);
     const held: string[] = [];
     for (const query of ["?after=3", "?before=4096", ""]) {
       const answer = await readConversation(lanes, "ap-2730-1", new Request(`http://core${PATH}${query}`), () => held.push(query));
@@ -262,6 +379,22 @@ describe("lane message", () => {
     ]);
   });
 
+  test("relays the app's client id of the text, and refuses one that is no client id with 400 invalid", async () => {
+    const seen: LaneSendRequest[] = [];
+    const server = await start(undefined, async (request) => {
+      seen.push(request);
+      return { ok: true, delivery: "delivered" };
+    });
+    const clientId = "0190a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b";
+    expect((await post(server, WEB, JSON.stringify({ text: "hi", clientId }))).status).toBe(200);
+    for (const bad of ["", "x".repeat(49), "a b", "../a", "a\n", 7, null]) {
+      const answer = await post(server, WEB, JSON.stringify({ text: "hi", clientId: bad }));
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toMatchObject({ ok: false, code: "invalid" });
+    }
+    expect(seen).toEqual([{ laneKey: "ap-2730-1", text: "hi", clientId }]);
+  });
+
   test("refuses a read-only device and a caller without a token without asking the supervisor", async () => {
     let asked = 0;
     const server = await start(undefined, async () => { asked++; return { ok: true, delivery: "delivered" }; });
@@ -307,6 +440,36 @@ describe("lane message", () => {
     const answer = await post(alone, WEB, JSON.stringify({ text: "hi" }));
     expect(answer.status).toBe(503);
     expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "the Dori supervisor does not run in this server" });
+  });
+});
+
+describe("lane file", () => {
+  const post = (server: TestServer, token: string, body: Uint8Array<ArrayBuffer>, name = "my shot.png") =>
+    fetch(`${server.url}${laneFilesPath("ws-1-0123456789", name)}`, { method: "POST", body, headers: { authorization: `Bearer ${token}` } });
+
+  test("relays the owner's file byte for byte and answers its path, refusing a read-only device", async () => {
+    const seen: LaneFileRequest[] = [];
+    const server = await start(undefined, undefined, undefined, undefined, undefined, async (request) => {
+      seen.push(request);
+      return { ok: true, path: "/runner/briefs/ws-1.files/a0001/my_shot.png" };
+    });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    const answer = await post(server, WEB, new Uint8Array([0, 255, 128]));
+    expect([answer.status, await answer.json()]).toEqual([200, { ok: true, path: "/runner/briefs/ws-1.files/a0001/my_shot.png" }]);
+    expect((await post(server, reader, new Uint8Array([1]))).status).toBe(403);
+    expect(seen).toEqual([{ laneKey: "ws-1-0123456789", name: "my shot.png", base64: "AP+A" }]);
+  });
+
+  test("refuses an empty, unnamed or oversized file before it reaches the runner, and answers each refusal with its status", async () => {
+    let reply: LaneFileReply = { ok: false, code: "unsupported", error: "the lane has a task" }, asked = 0;
+    const server = await start(undefined, undefined, undefined, undefined, undefined, async () => { asked++; return reply; });
+    expect((await post(server, WEB, new Uint8Array())).status).toBe(400);
+    expect((await post(server, WEB, new Uint8Array([1]), " ")).status).toBe(400);
+    expect((await post(server, WEB, new Uint8Array(LANE_FILE_MAX_BYTES + 1))).status).toBe(413);
+    expect(asked).toBe(0);
+    expect((await post(server, WEB, new Uint8Array(LANE_FILE_MAX_BYTES))).status).toBe(503);
+    reply = { ok: false, code: "not-found", error: "no open lane" };
+    expect((await post(server, WEB, new Uint8Array([1]))).status).toBe(404);
   });
 });
 

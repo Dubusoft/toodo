@@ -1,3 +1,4 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { run, RUN_KILL_GRACE_MS, type Ran, type Runner } from "../src/run.ts";
 import { checkSignal } from "../src/signals.ts";
 import { openStateDb } from "../src/store.ts";
 import { unreportedCorruptWaits, Waits } from "../src/waits.ts";
-import { fakeClock, withState } from "./fakes.ts";
+import { fakeClock, fakePull, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
@@ -21,7 +22,7 @@ test("timeout returns within the grace even when a descendant left the process g
   const marker = "7.31";
   try {
     const started = performance.now();
-    const result = await run(["bash", "-c", `setsid sleep ${marker} & sleep 30`], { timeoutMs: 300 });
+    const result = await run(["bash", "-c", `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep ${marker} & sleep 30`], { timeoutMs: 300 });
     expect(result).toMatchObject({ code: 124, timedOut: true });
     expect(performance.now() - started).toBeLessThan(300 + RUN_KILL_GRACE_MS + 1_000);
   } finally {
@@ -33,7 +34,7 @@ test("a command that exits while a detached descendant holds its pipes returns i
   const marker = "7.32";
   try {
     const started = performance.now();
-    const result = await run(["bash", "-c", `echo hi; setsid sleep ${marker} & exit 3`], { timeoutMs: 20_000 });
+    const result = await run(["bash", "-c", `echo hi; perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep ${marker} & exit 3`], { timeoutMs: 20_000 });
     expect(result).toEqual({ code: 3, out: "hi", err: "" });
     expect(performance.now() - started).toBeLessThan(RUN_KILL_GRACE_MS + 1_000);
   } finally {
@@ -76,7 +77,8 @@ const failures: readonly { readonly name: string; readonly until: string; readon
 
 test.each([...failures])("operational $name failures reach WAIT_FAILED through checkSignal", async ({ until, result }) => {
   const dir = state();
-  const waits = new Waits(dir, 2);
+  const refuse = async () => ({ ok: false as const, code: result.code, error: result.err });
+  const waits = new Waits(dir, 2, undefined, fakeGitHubApi({ pull: refuse, issueState: refuse }));
   const clock = fakeClock(1_800_000_000_000);
   waits.register({ key: "review", until, note: "notify", cwd: dir }, clock.now());
   const runner: Runner = async () => result;
@@ -110,12 +112,14 @@ test("a real missing executable reaches WAIT_FAILED", async () => {
 });
 
 test.each([
-  { until: "merged acme/app#1", result: { code: 0, out: '{"state":"OPEN","mergeCommit":null}', err: "" } },
-  { until: "closed acme/app#1", result: { code: 0, out: '{"state":"OPEN"}', err: "" } },
+  { until: "merged acme/app#1", result: { code: 0, out: "", err: "" } },
+  { until: "closed acme/app#1", result: { code: 0, out: "", err: "" } },
   { until: "published example@1.0.0", result: { code: 1, out: "", err: "npm error code E404" } },
   { until: 'command ["check"]', result: { code: 1, out: "", err: "not ready" } },
 ])("an unmet condition remains distinct from a failed check: $until", async ({ until, result }) => {
-  const checked = await checkSignal(until, async () => result);
+  const github = fakeGitHubApi({ pull: async () => ({ ok: true, value: fakePull({ number: 1 }) }),
+    issueState: async () => ({ ok: true, value: { state: "OPEN" } }) });
+  const checked = await checkSignal(until, async () => result, { github });
   expect(checked.ok).toBe(false);
   expect(checked.error).toBeUndefined();
 });

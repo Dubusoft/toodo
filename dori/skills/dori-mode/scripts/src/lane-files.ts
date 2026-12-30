@@ -4,9 +4,11 @@ import { closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstat
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bytes, checkLaneFilesBody, compare, FILE_LIMITS, hash, invalidFiles, LaneFileError, limit, MARKER, portableComponent, portablePath, treeDigest, validateFileKey, validateLaneTree } from "./lane-file-contract.ts";
-import type { Lane } from "./registry.ts";
+import type { ToodoTask } from "./autopilot.ts";
+import { type Lane, LANE_KEY } from "./registry.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import { syncDir } from "./durable-write.ts";
+import { RECORDED_SECTION } from "./task-context.ts";
 import { saveJsonFile } from "./store.ts";
 import type { LaneBriefFiles, LaneFile, LaneFileReceipt, LaneFileRun, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { currentUserSid, evaluateSddl, readSddl } from "./runner/win-acl.ts";
@@ -50,16 +52,17 @@ const absent = (path: string): Stats | undefined => {
 const runValid = (run: LaneFileRun): boolean =>
   typeof run?.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(run.id) && typeof run.requiredReport === "boolean";
 
+const obj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const keys = (x: Record<string, unknown>, names: string[]): boolean => Object.keys(x).length === names.length && names.every((n) => n in x);
+export const isLaneFile = (f: unknown): f is LaneFile => obj(f) && keys(f, ["path", "bytes", "sha256", "base64"]) && typeof f.path === "string"
+  && Number.isSafeInteger(f.bytes) && (f.bytes as number) >= 0 && typeof f.sha256 === "string" && typeof f.base64 === "string";
 /** Structural q.result guard; semantic errors remain permanent event refusals at the consumer. */
 export const isLaneOutputFiles = (v: unknown): v is LaneOutputFiles => {
-  const obj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-  const keys = (x: Record<string, unknown>, names: string[]): boolean => Object.keys(x).length === names.length && names.every((n) => n in x);
   if (!obj(v) || !keys(v, ["run", "revision", "sha256", "tree"]) || !obj(v.run) || !keys(v.run, ["id", "requiredReport"])
     || typeof v.run.id !== "string" || typeof v.run.requiredReport !== "boolean" || !Number.isSafeInteger(v.revision) || (v.revision as number) < 0 || typeof v.sha256 !== "string"
     || !obj(v.tree) || !keys(v.tree, ["directories", "files"]) || !Array.isArray(v.tree.directories) || !v.tree.directories.every((p) => typeof p === "string")
     || !Array.isArray(v.tree.files)) return false;
-  return v.tree.files.every((f) => obj(f) && keys(f, ["path", "bytes", "sha256", "base64"]) && typeof f.path === "string"
-    && Number.isSafeInteger(f.bytes) && (f.bytes as number) >= 0 && typeof f.sha256 === "string" && typeof f.base64 === "string");
+  return v.tree.files.every(isLaneFile);
 };
 export const validateLaneOutput = (key: string, files: LaneOutputFiles, expected: LaneFileRun): void => {
   if (!isLaneOutputFiles(files) || !runValid(files.run)) throw invalidFiles(key, "run-id");
@@ -78,18 +81,19 @@ export const checkLaneReportText = (key: string, text: string, evidence?: string
 };
 
 /** `home`: the reference was written `~/...`; `path` is its expansion against the lead's home, the range covers the `~/` text. */
-export type BriefPath = { readonly start: number; readonly end: number; readonly path: string; readonly home?: true };
+type BriefPath = { readonly start: number; readonly end: number; readonly path: string; readonly home?: true };
 export const briefBody = (text: string): string => text.split(FILE_FOOTER_HEADING, 1)[0]!;
 const globComponent = (component: string): boolean => /[*?]|\[[^\]]+\]/.test(component);
 const slashPath = (path: string): string => sep === "\\" ? path.replaceAll("\\", "/") : path;
 /** A glob names optional lane inputs rather than a required literal path. */
-export const isGlobPath = (path: string): boolean => slashPath(path).split("/").some(globComponent);
+const isGlobPath = (path: string): boolean => slashPath(path).split("/").some(globComponent);
 /**
  * Ranges are UTF-16 indices, deliberately independent of Markdown rendering. A `~/` path is the lead's home as a lead
  * writes it (`~/.dori/research/<key>/report.md`), so it is expanded here; on a remote lane it would name another machine.
+ * The section of what prerequisites recorded (RECORDED_SECTION) names no lane file.
  */
 export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process.platform, home: string = homedir()): BriefPath[] => {
-  const body = briefBody(text);
+  const body = briefBody(text).replace(RECORDED_SECTION, (section) => " ".repeat(section.length));
   const native = (s: string): boolean => platform === "win32" ? /^[A-Za-z]:[\\/]/.test(s) : s.startsWith("/") && !s.startsWith("//");
   const found = (start: number, source: string): BriefPath => source.startsWith("~/")
     ? { start, end: start + source.length, path: join(home, source.slice(2)), home: true }
@@ -439,8 +443,8 @@ export const prepareLaneAttachment = (input: {
   return { tree: prepared.files.tree, targets };
 };
 
-export type CollectionNote = { readonly id: string; readonly line: string };
-export type InstallOptions = {
+type CollectionNote = { readonly id: string; readonly line: string };
+type InstallOptions = {
   readonly now?: () => number;
   readonly emit?: (id: string, line: string) => void;
   readonly checkCurrent: () => Promise<Lane | null | undefined>;
@@ -467,9 +471,22 @@ export const laneReportFile = (stateDir: string, key: string): string => install
 export const LANE_NOT_ADOPTED_NAME = "not-adopted.md";
 /** Where a lane's `not-adopted.md` lands on the lead host: it closes the lane not adopted instead of on its PR (done-flow.ts). */
 export const laneNotAdoptedFile = (stateDir: string, key: string): string => installedLaneFile(laneOutputDir(stateDir, key), key, LANE_NOT_ADOPTED_NAME);
+/** The plan a planning lane writes in DORI_LANE_OUT for the tasks that depend on its task. */
+const LANE_PLAN_NAME = "plan.md";
 /**
- * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in every
- * result post about it once they pass the owner post checks (lane-toodo.ts laneSummary).
+ * The plan file each of `prerequisites` left on the lead host, by task id: the `plan.md` of its newest lane (the last
+ * `lane:` ref) that wrote one. Only that name counts, so a prerequisite's report and other outputs never reach the next
+ * lane. A prerequisite that is open or was not adopted has no plan to follow.
+ */
+export const prerequisitePlans = (stateDir: string, prerequisites: readonly ToodoTask[]): ReadonlyMap<number, string> =>
+  new Map(prerequisites.filter((t) => t.status === "done" && t.resolution !== "not_adopted").flatMap((t) => {
+    const path = t.refs.filter((ref) => ref.startsWith("lane:")).map((ref) => ref.slice("lane:".length).trim()).reverse()
+      .filter((key) => LANE_KEY.test(key)).map((key) => installedLaneFile(laneOutputDir(stateDir, key), key, LANE_PLAN_NAME)).find(existsSync);
+    return path === undefined ? [] : [[t.id, path] as const];
+  }));
+/**
+ * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in
+ * its outcome once they pass the owner post checks (lane-toodo.ts laneSummary).
  */
 export const LANE_SUMMARY_NAME = "summary.md";
 const unsafeDestination = (key: string, path: string): LaneFileError => new LaneFileError("LANE_REPORT_DESTINATION_UNSAFE", key,

@@ -1,6 +1,6 @@
 import { languageInstruction } from "./config.ts";
 import { FILE_RULES, hostRules, INPUT_TEXT_RULE, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, remoteEffectRule, REPO_TEXT_RULE, SUMMARY_RULE, TASK_NAME_RULE, toolRules } from "./lane-skill.ts";
-import type { Lane } from "./registry.ts";
+import { type Lane, staysForOwner } from "./registry.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { parseSignal, splitDone } from "./signals.ts";
@@ -20,7 +20,7 @@ export const RUNNER_LANE_CLI = "~/.toodo/runner/bin/dori";
 const hasMergedSignal = (done: string): boolean => splitDone(done).some((part) => /^merged\s/i.test(part.trim()));
 
 /** Whether a `Done =` line names a `pr <repo> <branch>` signal. */
-const hasPrSignal = (done: string): boolean => splitDone(done).some((part) => {
+export const hasPrSignal = (done: string): boolean => splitDone(done).some((part) => {
   try { return parseSignal(part).kind === "pr"; } catch { return false; }
 });
 
@@ -34,7 +34,10 @@ const repoFactsLine = (f: RepoFacts): string => {
   const base = repoBase(f);
   const facts = [`default branch ${f.defaultBranch}`, ...(f.hasMergeBase ? [] : [`no ${f.mergeBase} branch`]), ...(f.hasCi ? [] : ["no CI workflows, so its PRs get no checks"])];
   const names = [...(f.hasMergeBase ? [] : [f.mergeBase]), ...(f.hasCi ? [] : ["CI"])];
-  return `- Repo facts for ${f.repo} (read at launch): ${facts.join("; ")}. These facts override any rule above that names ${names.join(" or ")}: branch from origin/${base} and open the PR into ${base} unless the brief's execution contract names another base branch${f.hasCi ? "" : "; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it)"}.`;
+  const finished = f.hasMergeBase
+    ? `do not add CI workflows or tests to create checks. Claim done once the PR is open: with no check to wait for, the supervisor merges a claimed PR into ${f.mergeBase} a few minutes after the claim when it has no conflict; if an outside service does check the PR, its result decides`
+    : "an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it)";
+  return `- Repo facts for ${f.repo} (read at launch): ${facts.join("; ")}. These facts override any rule above that names ${names.join(" or ")}: branch from origin/${base} and open the PR into ${base} unless the brief's execution contract names another base branch${f.hasCi ? "" : `; ${finished}`}.`;
 };
 
 /**
@@ -50,8 +53,13 @@ const factLines = (lane: Lane, laneRules: readonly string[], repoFacts: readonly
 /** What stands in for the goal, `Done =` and claim rules on a lane its owner started from the web app (`Lane.webManual`). */
 const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web terminal and completes its Toodo task; there is no `Done =` signal and nothing to claim.";
 
+/** The same for a web-manual lane its owner opened in a workspace without a task (`Lane.workspace`). */
+const WORKSPACE_DONE = "- Done: the owner drives this lane from its conversation and its web terminal, and ends it. It has no Toodo task, no `Done =` signal and nothing to claim, and no lead follows it: answer the owner in the conversation instead of sending reports.";
+
+const webManualDone = (lane: Lane): string => lane.workspace === undefined ? WEB_MANUAL_DONE : WORKSPACE_DONE;
+
 /** What a `merged` signal asks of the claim. */
-const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must.";
+const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and open, without waiting for its CI. Push nothing after the claim, or claim again if you must.";
 
 /** What a `pr` signal asks of the branch. */
 const PR_NOTE = "A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead.";
@@ -68,17 +76,17 @@ const claimNotes = (lane: Lane): string[] => [
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
 const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
-  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep or polling loop on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
+  "- Done: once all work is pushed, your PR is open (when the work ships one) and every other `Done =` signal is live, run the done command below, then stop and stay idle. A lane ends once its PR is open: never wait for its CI or the merge (no monitor, wait, sleep or polling loop on either). The supervisor follows the CI, merges the PR at the head your claim recorded once its checks are green, and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes or a check has already failed. When a check fails or the PR conflicts after your claim, a `[system]` message wakes you: fix it, push and claim done again at the new head, again without waiting. On `[system] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
   ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`, `  ${NO_CHANGE_NOTE}`] : []),
   // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
-  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the thread's status line and a result post Dori builds from verified facts (the task, its PR and checks). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it to report for you.",
+  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the lane's status, and its result on the task once the lane closes (the completion note, the report and the review files). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it when it checks your claim.",
   `  ${SUMMARY_RULE.slice(2)}`,
 ];
 
 export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [
   ...FILE_RULES,
-  ...(lane.webManual ? [WEB_MANUAL_DONE] : claimRules(lane)),
+  ...(lane.webManual ? [webManualDone(lane)] : claimRules(lane)),
   REPO_TEXT_RULE,
   INPUT_TEXT_RULE,
   TASK_NAME_RULE,
@@ -106,26 +114,23 @@ const worktreeLine = (root: string, key: string): string =>
  * host (templates/lane-sandbox.sh and lane-sandbox-macos.sh); a lane without a sandbox is told it has none.
  */
 const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
-  ? "- Sandbox permissions: reads (all but the hidden paths below), writes, and socket and network connects are open. "
+  ? "- Sandbox permissions: a safety net against what cannot be undone, not confinement. Reads, writes, sockets and "
+    + "network are open, and git and gh use this machine's own sign-ins. "
     + "Deleting and renaming away work only in the deletable set: the cwd and its git dir, DORI_LANE_OUT, "
-    + "the runner's worktree root and each .git under its repos root (not its hooks), TMPDIR, /tmp, ~/.omo, "
-    + "~/.cache and the package caches, the Toodo root's work dirs (research and heavy), write grants, and the agent "
-    + "and build tool state in ~/.claude, ~/.codex, ~/.local/state/claude, ~/.gradle, ~/.android and ~/.swiftpm. "
+    + "the runner's worktree root and each .git under its repos root, TMPDIR, /tmp, "
+    + "the Toodo root's work dirs (research and heavy), write grants, ~/.omo, ~/.cache and the package caches, and tool "
+    + "state in ~/.claude, ~/.codex, ~/.local/state/claude, ~/.gradle, ~/.android, ~/.swiftpm, ~/.config/gh, "
+    + "~/.config/git, ~/.local/bin, ~/.bun and ~/.cargo (on macOS also /var/tmp and ~/Library/Caches and Developer). "
     + "Anywhere else rm, rmdir, moving a file away and saving by rename over a file are refused, while plain writes "
     + "and truncating a file in place (> file) still work. "
-    + "Read-only = the system as the OS allows; on Linux $HOME itself, so no new top-level entry there; what the host "
-    + "runs: shell startup files, ~/.gitconfig, ~/.config/git and gh, ~/.local/bin, ~/.bun/bin, ~/.cargo/bin, ~/.ssh, "
-    + "and on macOS ~/Library/LaunchAgents and ~/Library/Keychains; git hooks; the Toodo root (TOODO_HOME if set, "
-    + "otherwise ~/.toodo or legacy ~/.dori) apart from its work dirs and the lane's own writable entries "
-    + "(the brief and briefs/<key>.files stay read-only); plus read grants. "
-    + "On a Linux host without Landlock the delete rule is off and `lane-sandbox --explain` says so. "
-    + "Hidden = the root's runner dir except the lane's own entries, and the root's env, secrets, state, lane-sandbox-hide, "
-    + "gateway-locks, data and backup; ~/.npmrc (in GitHub App mode no GitHub token is in the lane environment: git push gets a short-lived token from the git credential helper and PRs go through `dori pr create|status`; other registry tokens arrive in the lane environment at launch); "
-    + "the rest of ~/.ssh and ~/.config; credential stores (cloud, kube, gpg, keyrings, docker, git and registry logins, "
-    + "browser and chat app profiles, shell history); docker sockets; herdr-core's (hc) control sockets and state dir; "
-    + "and every path or glob in the root's lane-sandbox-hide. On Linux the hides apply after the cwd and grants. "
-    + "On macOS hidden paths can still list by name, but their contents are refused; the credential stores and hide-list paths "
-    + "are also protected from writes after grants. This describes the general profile; `lane-sandbox --explain` prints the exact table on the host."
+    + "Also refused: writing Toodo's own state (the Toodo root, TOODO_HOME or ~/.toodo, and a separate ~/.dori) apart "
+    + "from its work dirs and the lane's own entries, the lane-sandbox wrapper and its guard, ~/.ssh (known_hosts stays "
+    + "writable) and on macOS the keychains but the login one; reading the root's keys (env, secrets, state, data, "
+    + "backup, and the runner dir's keys and databases) and ~/.local/share/toodo-server; the hc and Docker sockets, the "
+    + "runner's control socket and CLI, and on Linux the session bus and systemd user manager; and every path or glob "
+    + "in the root's lane-sandbox-hide. "
+    + "On Linux $HOME itself takes no new top-level entry, and without Landlock the delete rule is off. "
+    + "`lane-sandbox --explain` prints the exact table on the host."
   : "- Sandbox permissions: none. This lane runs without a lane sandbox, so only omo's own path rules bound it.";
 
 /** The footer line naming a lane's path grants; the paths themselves live in its runner's runner-config.json. */
@@ -133,7 +138,7 @@ const grantLine = (grants: readonly string[]): string =>
   `- Path grants: ${grants.join(", ")} (its runner's runner-config.json grants table names the paths). Those paths are writable or readable inside the sandbox as the table says; the hide list still wins, and nothing else outside the lane sandbox opens.`;
 
 /** The kinds of a `dori report` footer and where each goes. */
-const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how you ask the lead a question or for guidance: it reaches only the lead (never an owner card), and the lead answers with a [LEAD] message.";
+const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); blocked wakes the lead. It is also how you ask the lead a question or for guidance: it reaches only the lead (never an owner card), and the lead answers with a [LEAD] message.";
 
 /** What a lane's runner reports about driving a browser: `here` (undefined: never reported) and the machines that can. */
 export type BrowserSupport = { readonly here?: boolean; readonly machines: readonly string[] };
@@ -148,6 +153,37 @@ const browserLine = ({ here, machines }: BrowserSupport): string => {
 
 /** The lane skill inlined in a footer: its headings moved under the footer's, `<dori>` replaced with the lane's CLI. */
 const inlineSkill = (cli: string): string => laneSkillText().replaceAll("<dori>", cli).replace(/^#/gm, "###").replace(/\n$/, "");
+
+/**
+ * The context-budget rule of a lane opened with `ulw`; a `mass-ulw` lane gets none, because its workflow nodes already
+ * do the wide reading.
+ */
+export const ULW_CONTEXT_RULE = "- Context: everything you read stays in this session, so keep wide reading out of it. This rule overrides ultrawork's instructions to over-collect context, to read every source yourself and to run all QA yourself. Before you open any code, run one search that lists only file names for the names the task gives, and count the files you would have to read to understand and make the change: callers, the other side of an API or a process, tests and docs count, also when the task names the function to change. More than three files, or files of more than one part of the repository (such as the server and Dori), means a survey: hand it over before you open them. When you are unsure of the count, or you did start yourself and need a fourth file, hand the rest over then. Hand over the internals of an outside tool (its source, bundles, logs or session records) and long QA (repeated runs, or long output to read through) the same way. Use a subagent (`task` tool, `category: \"unspecified-low\"`, `run_in_background: true`), one per separate question and two at most at a time. Give it the questions to answer, and ask for the conclusion with `file:line` for every claim in at most 60 lines, with no pasted source or raw output. While it runs, do not read the same files; when nothing else is left, end your turn and its result wakes you. Then read yourself only what you will change or must judge: the line ranges the summary names, by offset and limit, never a whole large file or the survey's sources again. Cut long command output down to the lines you need. Start no subagent for a small change: when at most three files of one part hold all you must read and change (the code, its test and its doc), do the work, its reading and its checks yourself.";
+
+/**
+ * What a lane that stays open after its done claim does each time its owner writes again: it reads the present code,
+ * and a change after its pull request merged is a new pull request from its `branch` into `base` (`origin/<name>`).
+ */
+export const ownerAgainRules = (repo: { readonly branch: string; readonly base: string } | undefined): string[] => repo
+  ? [
+    `- Other pull requests may have merged by then. Each time the owner writes, run \`git fetch\` first and read the files you speak of or edit at ${repo.base}; never answer about the current code from memory.`,
+    `- While your pull request is open, a further change goes to it. Once it has merged, a new change starts over from the latest ${repo.base}: make the branch ${repo.branch} again there (\`git switch -C ${repo.branch} ${repo.base}\`), push it with --force-with-lease and open a new pull request that holds only that change. The rule against a second pull request does not cover this one.`,
+  ]
+  : ["- What you read before may have changed by then: read it again before you answer from it."];
+
+/** What a task's lane is told of the time it stays open for its owner after its done claim. */
+const stayLines = (lane: Lane, repoFacts: readonly RepoFacts[] | undefined): string[] => {
+  if (lane.task === undefined || !staysForOwner(lane)) return [];
+  const pr = splitDone(lane.done).map((signal) => { try { return parseSignal(signal); } catch { return undefined; } }).find((s) => s?.kind === "pr");
+  const facts = pr?.kind === "pr" ? repoFacts?.find((f) => f.repo === pr.repo.toLowerCase()) : undefined;
+  return [
+    "- After your done claim is settled this lane stays open for a while, though its task is finished: the owner may read the result and write to you. Answer in this conversation, do any work asked for, and claim done again, also when nothing had to change. Leave the finished task and its result files as they are; for a new pull request, write summary.md anew for that change.",
+    ...ownerAgainRules(pr?.kind === "pr" ? { branch: pr.branch, base: `origin/${facts ? repoBase(facts) : "<the base branch of your pull request>"}` } : undefined),
+  ];
+};
+
+/** ULW_CONTEXT_RULE for a lane that opened with `ulw`; a web-manual lane opens on no keywords. */
+const contextLines = (lane: Lane): string[] => lane.webManual || lane.mode === "mass-ulw" ? [] : [ULW_CONTEXT_RULE];
 
 /**
  * The footer of a conversation lane (`Lane.conversation` "c"): first where the lane skill is (`skillOnRunner`: the lane's
@@ -168,12 +204,14 @@ const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneR
     ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
     sandboxLine(lane),
     browserLine(browser),
+    ...contextLines(lane),
+    ...stayLines(lane, repoFacts),
     ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
     ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
     ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
-    `- Report with: ${cli} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
+    `- Report with: ${cli} report ${lane.key} <milestone|progress|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
     ...(lane.webManual ? [] : [`- When done: ${cli} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
-    ...(lane.webManual ? [WEB_MANUAL_DONE] : claimNotes(lane)),
+    ...(lane.webManual ? [webManualDone(lane)] : claimNotes(lane)),
     ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
     ...laneRules.map((rule) => `- ${rule}`),
     ...factLines(lane, laneRules, repoFacts),
@@ -201,15 +239,17 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
   sandboxLine(lane),
   browserLine(browser),
+  ...contextLines(lane),
+  ...stayLines(lane, repoFacts),
   ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine
     ? [
-      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
+      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|context|document, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
       ...(lane.webManual ? [] : [`- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]
     : [
-      `- Report only with: dori report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
+      `- Report only with: dori report ${lane.key} <milestone|progress|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
       ...(lane.webManual ? [] : [`- When done: dori report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]),
   "",

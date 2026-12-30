@@ -1,18 +1,19 @@
-import type { GitHubTokenBroker } from "./github-token.ts";
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
-  ServerUpdateStatus,
+  LaneMachinesReply, LaneMachinesRequest, LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, LaneEnd, LaneEndReply, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+  ServerUpdateStatus, TaskLanesReply, TaskLanesRequest,
 } from "../../src/lib/api.ts";
 import {
-  LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
+  LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneCommandsReply, type LaneCommandsRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneFileReply, type LaneFileRequest, type LaneSendReply, type LaneSendRequest,
+  type LaneToolOutputReply, type LaneToolOutputRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
+import type { ReviewSummaryOrder, ReviewSummaryOrderReply } from "../../src/lib/review-summary-request.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
-  type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
+  type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type LaneEndedMessage, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
 } from "./protocol.ts";
 
-export type WorkerHandle = {
+type WorkerHandle = {
   readonly post: (message: HostToWorker) => void;
   readonly terminate: () => void;
 };
@@ -63,11 +64,13 @@ export type SupervisorTunables = {
   readonly manualDiscardTimeoutMs: number;
   /** A terminal operation may ask the runner (15 s) and verify the hc terminal. */
   readonly terminalTimeoutMs: number;
+  /** How long a pause or resume of a task's lanes may take: less than the 30 s the app waits, so it shows why. */
+  readonly taskLanesTimeoutMs: number;
   /** Starting the server update waits for its launcher (up to 60 s registering the Windows task) and a release's version. */
   readonly serverUpdateTimeoutMs: number;
 };
 
-export const DEFAULT_TUNABLES: SupervisorTunables = {
+const DEFAULT_TUNABLES: SupervisorTunables = {
   heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
   heartbeatTimeoutMs: 3 * HEARTBEAT_INTERVAL_MS,
   backoffBaseMs: 1_000,
@@ -83,10 +86,11 @@ export const DEFAULT_TUNABLES: SupervisorTunables = {
   manualStartTimeoutMs: 150_000,
   manualDiscardTimeoutMs: 90_000,
   terminalTimeoutMs: 20_000,
+  taskLanesTimeoutMs: 25_000,
   serverUpdateTimeoutMs: 90_000,
 };
 
-export type SupervisorState = "idle" | "starting" | "running" | "backoff" | "open" | "stopping" | "stopped";
+type SupervisorState = "idle" | "starting" | "running" | "backoff" | "open" | "stopping" | "stopped";
 
 export type SupervisorSnapshot = {
   readonly state: SupervisorState;
@@ -111,13 +115,12 @@ export type SupervisorEvent =
  */
 export class SupervisorHost {
   readonly #spawn: Spawn;
-  readonly #githubTokens: GitHubTokenBroker["tokens"];
   readonly #timers: Timers;
   readonly #tune: SupervisorTunables;
   readonly #listeners = new Set<(event: SupervisorEvent) => void>();
   readonly #jobListeners = new Set<(job: MachineJob) => void>();
   readonly #outputListeners = new Set<(output: LaneTerminalOutput) => void>();
-  readonly #laneEndListeners = new Set<(event: ManualLaneEnded) => void>();
+  readonly #laneEndListeners = new Set<(event: LaneEndedMessage) => void>();
   /** Leases whose `attach` or `watch` the Worker accepted and whose `end` it has not sent: the ones a Worker loss must end. */
   readonly #leases = new Set<string>();
 
@@ -144,12 +147,9 @@ export class SupervisorHost {
   }>();
 
   constructor(spawn: Spawn, options: {
-    timers?: Timers; tunables?: Partial<SupervisorTunables>; githubTokens?: GitHubTokenBroker["tokens"];
+    timers?: Timers; tunables?: Partial<SupervisorTunables>;
   } = {}) {
     this.#spawn = spawn;
-    this.#githubTokens = options.githubTokens ?? (async () => ({
-      ok: false, error: "unavailable", detail: "No GitHub token broker",
-    }));
     this.#timers = options.timers ?? realTimers;
     this.#tune = { ...DEFAULT_TUNABLES, ...options.tunables };
   }
@@ -179,7 +179,12 @@ export class SupervisorHost {
     return this.#request<ScheduleReply>((id) => ({ type: "schedules", id, request }), this.#tune.requestTimeoutMs);
   }
 
-  /** Hands a Settings > Dori request to the running Worker, like `schedules`. */
+  /** Hands an order for a review summary to the running Worker, like `schedules`. */
+  reviewSummary(order: ReviewSummaryOrder): Promise<ReviewSummaryOrderReply> {
+    return this.#request<ReviewSummaryOrderReply>((id) => ({ type: "review-summary", id, order }), this.#tune.requestTimeoutMs);
+  }
+
+  /** Hands a Settings > Agent request to the running Worker, like `schedules`. */
   machines(request: MachineRequest): Promise<MachineReply> {
     return this.#request<MachineReply>((id) => ({ type: "machines", id, request }), this.#tune.machinesTimeoutMs);
   }
@@ -189,16 +194,26 @@ export class SupervisorHost {
     return this.#request<ManualLaneStageReply>((id) => ({ type: "manual-start", id, request }), this.#tune.manualStartTimeoutMs);
   }
 
+  /** Has the running Worker say where a lane without a task opens in each workspace; same deadline as the terminal. */
+  laneMachines(request: LaneMachinesRequest): Promise<LaneMachinesReply> {
+    return this.#request<LaneMachinesReply>((id) => ({ type: "lane-machines", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
   /** Has the running Worker close a lane that `manualStart` staged but the core could not commit. */
   manualDiscard(request: ManualLaneDiscard): Promise<ManualLaneDiscardReply> {
     return this.#request<ManualLaneDiscardReply>((id) => ({ type: "manual-discard", id, request }), this.#tune.manualDiscardTimeoutMs);
   }
 
-  manualEnd(request: ManualLaneEnd): Promise<ManualLaneEndReply> {
-    return this.#request<ManualLaneEndReply>((id) => ({ type: "manual-end", id, request }), this.#tune.manualDiscardTimeoutMs);
+  endLane(request: LaneEnd): Promise<LaneEndReply> {
+    return this.#request<LaneEndReply>((id) => ({ type: "lane-end", id, request }), this.#tune.manualDiscardTimeoutMs);
   }
 
-  onManualLaneEnded(listener: (event: ManualLaneEnded) => void): () => void {
+  /** Has the running Worker pause or resume the open lanes of a task. */
+  taskLanes(request: TaskLanesRequest): Promise<TaskLanesReply> {
+    return this.#request<TaskLanesReply>((id) => ({ type: "task-lanes", id, request }), this.#tune.taskLanesTimeoutMs);
+  }
+
+  onLaneEnded(listener: (event: LaneEndedMessage) => void): () => void {
     this.#laneEndListeners.add(listener);
     return () => { this.#laneEndListeners.delete(listener); };
   }
@@ -222,11 +237,29 @@ export class SupervisorHost {
   }
 
   /**
+   * Hands a read of what one tool call of a lane's conversation put out to the running Worker, which asks the lane's
+   * runner; same deadline as the terminal.
+   */
+  toolOutput(request: LaneToolOutputRequest): Promise<LaneToolOutputReply> {
+    return this.#request<LaneToolOutputReply>((id) => ({ type: "lane-tool-output", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
+  /**
    * Hands a read of one folder of a lane's working folder to the running Worker, which asks the lane's runner; same
    * deadline as the terminal.
    */
   dir(request: LaneDirRequest): Promise<LaneDirReply> {
     return this.#request<LaneDirReply>((id) => ({ type: "lane-dir", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
+  /** Hands a read of the commands a lane's agent takes to the running Worker; same way and deadline as `dir`. */
+  commands(request: LaneCommandsRequest): Promise<LaneCommandsReply> {
+    return this.#request<LaneCommandsReply>((id) => ({ type: "lane-commands", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
+  /** Has the running Worker put the owner's file on the machine of the lane it was attached to. */
+  file(request: LaneFileRequest): Promise<LaneFileReply> {
+    return this.#request<LaneFileReply>((id) => ({ type: "lane-file", id, request }), this.#tune.manualDiscardTimeoutMs);
   }
 
   /**
@@ -345,15 +378,9 @@ export class SupervisorHost {
       this.#emit({ kind: "ready", start });
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
-    } else if (message.type === "github-token" && this.#state === "running") {
-      const { id, repo, purpose } = message;
-      void this.#githubTokens(repo, purpose).then((result) => {
-        // A replacement Worker may already have used the same id for a different operation.
-        if (this.#starts === start && this.#state === "running") this.#worker?.post({ type: "github-token", id, result });
-      });
-    } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
-      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-      || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
+    } else if (message.type === "schedules" || message.type === "review-summary" || message.type === "machines" || message.type === "manual-start" || message.type === "lane-machines"
+      || message.type === "manual-discard" || message.type === "lane-end" || message.type === "task-lanes" || message.type === "lane-terminal" || message.type === "lane-conversation"
+      || message.type === "lane-tool-output" || message.type === "lane-dir" || message.type === "lane-commands" || message.type === "lane-file" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);
@@ -362,7 +389,7 @@ export class SupervisorHost {
       request.resolve(message.reply as never);
     } else if (message.type === "machine-job") {
       for (const listener of this.#jobListeners) listener(message.job);
-    } else if (message.type === "manual-lane-ended") {
+    } else if (message.type === "lane-ended") {
       for (const listener of this.#laneEndListeners) listener(message);
     } else if (message.type === "lane-terminal-output") {
       if (message.output.type === "end") this.#leases.delete(message.output.lease);

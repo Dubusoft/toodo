@@ -60,6 +60,20 @@ describe("needsAttention", () => {
 });
 
 describe("openBlocker", () => {
+  it("reads closedAt from a server that sends it, so a progress note hides no blocker", () => {
+    const note = (kind: TaskNote["kind"], closedAt: number | null): TaskNote => ({ kind, body: kind, at: 0, closedAt });
+    const noted = (status: TaskStatus, notes: TaskNote[]): Task => ({ ...task(1, status), notes });
+    const open = note("blocker", null);
+    const progress = note("progress", null);
+    const resumed = [{ status: "in_progress" as const, at: 5, reopened: false, reason: null }];
+    expect(openBlocker(noted("in_progress", [open, note("blocker", 3), progress]), new Map())).toBe(open);
+    // The server closes blockers itself; no status change is compared with the time of the note.
+    expect(openBlocker({ ...noted("in_progress", [open]), timeline: resumed }, new Map())).toBe(open);
+    expect(openBlocker(noted("in_progress", [note("blocker", 3)]), new Map())).toBeNull();
+    expect(openBlocker(noted("in_progress", [progress]), new Map())).toBeNull();
+    expect(openBlocker(noted("done", [open]), new Map())).toBeNull();
+  });
+
   it("ends the blocker a pause recorded once the task is resumed after it", () => {
     // The blocker note is at 0, written with the pause.
     const paused = [

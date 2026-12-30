@@ -27,7 +27,7 @@ import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota
 import type { QuotaPeek } from "./quota-cache.ts";
 import { kindStatusText } from "./owner-post.ts";
 import type { RunnerView, Status, StatusLane } from "./status.ts";
-import { statusPages } from "./status.ts";
+import { statusText } from "./status.ts";
 import { readToken, TOODO_TIMEOUT_MS, type ToodoClientConfig, type ToodoFetch } from "./toodo-client.ts";
 
 /** How often the status panel task runs; each pass decides whether a push is due. */
@@ -52,8 +52,12 @@ export type StatusPanelDeps = {
   readonly quota: UsageLookup;
   /** The same cache read without a lookup (quota-cache.ts sharedQuotaPeek), for a push while no panel is open. */
   readonly cachedQuota: QuotaPeek;
-  /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
-  readonly screen: (key: string) => Promise<SupervisorScreen>;
+  /**
+   * The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads
+   * them. `toolQuestion` is the runner's word that the lane's omo watch waits on a question tool call
+   * (runner/protocol.ts `q.screen`); it decides `questionInForm` and is never sent to the app.
+   */
+  readonly screen: (key: string) => Promise<SupervisorScreen & { readonly toolQuestion?: true }>;
   /** An open lane's workflow runs (lane-ops.ts `dag`), undefined when it has none; without it no lane carries `dag`. */
   readonly dag?: (key: string) => Promise<SupervisorLaneDag | undefined>;
   /**
@@ -63,6 +67,16 @@ export type StatusPanelDeps = {
   readonly machines?: () => readonly string[];
   /** Open lanes with a pending prompt, read without fetching their screens. */
   readonly asking?: () => Promise<readonly string[]>;
+  /**
+   * Open lanes with an open owner decision their own question tool opened, read once per snapshot. The owner answers
+   * that question in its form card, so a question dialog or widget on such a lane's screen is not sent as `question`
+   * (the lane carries `questionInForm` instead): the app would otherwise offer a second, independent answer path.
+   * A screen read with `toolQuestion` does the same for its dialog before the decision opens: the runner's watch has
+   * seen the tool call, and its report becomes the form only a few seconds later.
+   */
+  readonly formQuestions?: () => readonly string[];
+  /** The tasks closed lane `key` was recorded on (session-record-store.ts), read for each lane of `recentClosed`. */
+  readonly recordedTasks?: (key: string) => readonly number[] | undefined;
   /** Live activity also wakes quiet navigation streams, which do not count as panel watchers. */
   readonly activities?: () => Promise<ReadonlyMap<string, NonNullable<SupervisorLane["activity"]>>>;
   readonly fetch?: ToodoFetch;
@@ -81,18 +95,19 @@ const RECENT_CLOSED_BATCH = 50;
  * SUPERVISOR_RECENT_CLOSED_MAX, the latest `closedAt` first (then by key), none of the open keys given. It keeps each
  * archived key's close time, reading only the keys that joined the archive since the last call (and the whole archive
  * again every RECENT_CLOSED_REINDEX_MS), then reads the chosen lanes afresh. A record that is missing, unreadable, open
- * again, or without a valid close time is left out alone; a failed read is logged once, when it is indexed.
+ * again, or without a valid close time is left out alone; a failed read is logged once, when it is indexed. A lane that
+ * only recorded another's session (`records`, session-record.ts) is left out too, before the count is taken.
  */
 export const recentClosedReader = (
   registry: Pick<Registry, "archivedKeys" | "read">,
   now: () => number,
   log: (line: string) => void = (line) => { console.error(line); },
 ): ((open: ReadonlySet<string>) => Promise<Lane[]>) => {
-  // Each archived key's close time in epoch milliseconds, NaN when its record gives none.
+  // Each archived key's close time in epoch milliseconds, NaN when its record gives none or it is a recording lane.
   const closedAt = new Map<string, number>();
   let indexedAt = Number.NEGATIVE_INFINITY;
   const closeTime = (lane: Lane | null): number =>
-    lane && statusOf(lane) === "closed" && lane.closedAt ? Date.parse(lane.closedAt) : Number.NaN;
+    lane && lane.records === undefined && statusOf(lane) === "closed" && lane.closedAt ? Date.parse(lane.closedAt) : Number.NaN;
   const read = async (key: string, quiet: boolean): Promise<Lane | null> => {
     try { return await registry.read(key); } catch (e) {
       if (!quiet) log(`STATUS_PANEL_ARCHIVE_READ_FAILED ${key}: ${message(e)}`);
@@ -166,7 +181,7 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
  */
 const publicReport = (
   lane: Partial<Pick<StatusLane, "report" | "publicStatus">>, language: string | undefined,
-): { report?: { kind: string; text: string; at: number; state?: { stage: string; checks?: string } } } => {
+): { report?: { kind: string; text: string; at: number; state?: { stage: string } } } => {
   const held = lane.publicStatus;
   if (held) return { report: { kind: held.kind, text: held.text, at: held.at, ...(held.state ? { state: held.state } : {}) } };
   const kind = lane.report?.kind;
@@ -178,9 +193,7 @@ const publicReport = (
  * The prompt `screen` shows, as the lane panel's question card answers it: keyed as the runner checks an answer
  * (`questionKey`, over the prompt as read, before redaction), its text redacted as the LANE_ASKING line is.
  */
-const panelQuestion = (screen: string): SupervisorLaneQuestion | undefined => {
-  const q = screenQuestion(screen);
-  if (!q) return undefined;
+const panelQuestion = (q: NonNullable<ReturnType<typeof screenQuestion>>): SupervisorLaneQuestion => {
   return {
     key: questionKey(q), ...(q.header ? { header: redactSecrets(q.header) } : {}), text: redactSecrets(q.question),
     options: q.options.map((option) => redactSecrets(option)), ownAnswer: q.ownAnswer === true, pending: q.pending,
@@ -203,14 +216,27 @@ export const collectPanel = async (
   const peeked = watched ? undefined : deps.cachedQuota();
   const quota = !watched ? Promise.resolve(peeked === undefined ? null : panelQuota(peeked))
     : deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(panelQuota, (e: unknown) => ({ error: message(e) }));
+  const inForm = new Set(deps.formQuestions?.());
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];
   const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => {
-    const [screen, dag] = await Promise.all([
+    const [fetched, dag] = await Promise.all([
       watched && lane.status === "working" ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
       watched && deps.dag ? readDag(deps.dag, lane.key) : null,
     ]);
-    const question = screen !== null && "text" in screen ? panelQuestion(screen.text) : undefined;
-    const asking = screen !== null && "text" in screen ? question !== undefined : lane.asking;
+    // The app's screen is the text and colors alone; the runner's `toolQuestion` stays here.
+    const toolQuestion = fetched !== null && "text" in fetched && fetched.toolQuestion === true;
+    const screen = fetched !== null && "text" in fetched
+      ? { text: fetched.text, ...(fetched.styled !== undefined ? { styled: fetched.styled } : {}) } : fetched;
+    const read = screen !== null && "text" in screen ? screenQuestion(screen.text) : null;
+    const prompt = read ? panelQuestion(read) : undefined;
+    // A selection list (permission or approval) has no form card, so it is still sent. The form answers the tool's
+    // question whether or not the screen read matches its dialog, so while the runner still reports the lane asking,
+    // the lane stays in the form rather than flickering out whenever a read misses the prompt. A dialog the runner
+    // marks as its question tool call's is the form's too, before the form opens and after the owner closes it.
+    const questionInForm = (inForm.has(lane.key) && (read ? read.selected === undefined : lane.asking === true))
+      || (toolQuestion && read !== null && read.selected === undefined);
+    const question = questionInForm ? undefined : prompt;
+    const asking = questionInForm || (screen !== null && "text" in screen ? prompt !== undefined : lane.asking);
     const activity = lane.status === "working" ? activities?.get(lane.key) : undefined;
     return {
       key: lane.key,
@@ -226,25 +252,35 @@ export const collectPanel = async (
       // A repo guessed from a worktree directory is no owner/name, so it makes no link.
       ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
       ...(lane.webManual ? { webManual: true as const } : {}),
+      ...(lane.workspace !== undefined ? { workspace: lane.workspace } : {}),
       ...(lane.takeover ? { takeover: true as const } : {}),
+      ...(lane.modelStop ? { modelStop: lane.modelStop } : {}),
+      ...(lane.closesAt !== undefined ? { closesAt: lane.closesAt } : {}),
+      ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
       screen,
       ...(asking ? { asking: true as const } : {}),
       // The prompt itself, as the runner's ask-user sweep reads it: a question, a permission or approval selection list.
       ...(question ? { question } : {}),
+      ...(questionInForm ? { questionInForm: true as const } : {}),
       ...(deps.dag ? { dag } : {}),
     };
   }));
-  // A closed lane carries no screen, dag, or words of its own: its public report and the time it closed.
+  // A closed lane carries no screen, dag, or words of its own: its public report, the time it closed, and its record.
   const recentClosed = status.recentClosed?.flatMap((lane): SupervisorClosedLane[] => {
     const closedAt = Date.parse(lane.closedAt);
     if (Number.isNaN(closedAt)) return [];
+    const recorded = [...new Set(deps.recordedTasks?.(lane.key))];
     return [{
       key: lane.key, status: "closed", task: lane.task ?? null, machine: lane.machine ?? "local", model: lane.model ?? null,
       ageMin: lane.ageMin, closedAt, progress: null, ...publicReport(lane, deps.language?.()), screen: null,
+      ...(lane.workspace !== undefined ? { workspace: lane.workspace } : {}),
+      ...(recorded.length > 0 ? { recordedTasks: recorded } : {}),
+      ...(lane.omoSession ? { omoSession: lane.omoSession } : {}),
     }];
   });
   return {
-    at, status: statusPages(status), quota: await quota, lanes: await lanes,
+    // Servers require `status`, and the web apps up to 2.1.1 show it.
+    at, status: [statusText(status)], quota: await quota, lanes: await lanes,
     ...(recentClosed ? { recentClosed } : {}),
     machines: (status.runners ?? []).map(panelMachine),
   };

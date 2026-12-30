@@ -288,7 +288,7 @@ test("Refs are kept in order, appended, removed, and searched", () => {
   expect(toolFailure(() => edit({ title: "Renamed", refs: ["a\nb"] })).kind).toBe("invalidInput");
   expect(taskShape(stored(storage, taskId(task.id)))).toEqual(changed);
 
-  const search = () => searchTasks(storage, R.searchTasks({ query: "pr:7" }));
+  const search = () => searchTasks(storage, R.searchTasks({ query: "pr:7" })).tasks;
   expect(search().map((hit) => hit.id)).toEqual([task.id]);
   edit({ remove_refs: ["pr:7"] });
   expect(search()).toEqual([]);
@@ -299,7 +299,7 @@ test("Decision notes are kept apart from progress notes", () => {
   const task = createTaskIn(storage, ws.id)("Schema");
   const note = (fields: object) => {
     const request = R.addProgressNote({ task_id: task.id, ...fields });
-    return addNote(storage, request.kind ?? "progress", request);
+    return addNote(storage, request.kind ?? "progress", request).task;
   };
   note({ note: "Drafted tables" });
   const noted = note({ kind: "decision", note: "Chose SQLite over files" });
@@ -311,7 +311,7 @@ test("Notes are trimmed and a blank note or an unknown task adds none", () => {
   const { storage, ws } = storageWithWorkspace();
   const task = createTaskIn(storage, ws.id)("Schema");
   addNote(storage, "progress", R.addNote({ task_id: task.id, note: "  Chose SQLite \n" }));
-  const noted = addNote(storage, "blocker", R.addNote({ task_id: task.id, note: "No access" }));
+  const noted = addNote(storage, "blocker", R.addNote({ task_id: task.id, note: "No access" })).task;
   expect(noted.notes.map((entry) => [entry.kind, entry.body])).toEqual([
     ["progress", "Chose SQLite"], ["blocker", "No access"],
   ]);

@@ -8,8 +8,9 @@ import type { ChatState } from "../commands/chat.ts";
 import { EVENT_NAMES, type Notifier } from "../commands/events.ts";
 import type { LatestMessage } from "../domain/chat.ts";
 import type { WorkspaceId } from "../domain/model.ts";
-import { agentMessageAlert, awaitingAlert, stickyNoteAskingAlert } from "../push/alerts.ts";
+import { agentMessageAlert, awaitingAlert } from "../push/alerts.ts";
 import type { Push } from "../push/push.ts";
+import { NativeRegistrations } from "../push/registrations.ts";
 import type { PushWorker } from "../push/worker.ts";
 import type { ChatNotice } from "../storage/chat-channels.ts";
 import type { Storage } from "../storage/storage.ts";
@@ -17,10 +18,10 @@ import type { StatusCursor } from "../storage/task-events.ts";
 import type { EventLog } from "./event-log.ts";
 
 /** The largest database file `POST /api/backups/restore` accepts, in bytes. */
-export const RESTORE_LIMIT = 256 * 1024 * 1024;
+const RESTORE_LIMIT = 256 * 1024 * 1024;
 
 /** The largest file a chat attachment upload accepts, in bytes. */
-export const ATTACHMENT_LIMIT = 25 * 1024 * 1024;
+const ATTACHMENT_LIMIT = 25 * 1024 * 1024;
 
 export type ServicesInit = {
   storage: Storage;
@@ -51,6 +52,8 @@ export class Services implements Notifier {
   readonly mcp: B.McpServerInfo;
   readonly push: Push;
   readonly pushWorker: PushWorker | null;
+  /** Registers apps at the push gateway and deletes the handles the server gave up. */
+  readonly nativeRegistrations: NativeRegistrations;
   readonly chat: ChatState;
   readonly attachmentDir: string;
   readonly restoreLimit: number;
@@ -61,8 +64,6 @@ export class Services implements Notifier {
   /** Called on every announcement, such as the MCP listen streams that read their
    * resources again then. */
   readonly #listeners = new Set<() => void>();
-  /** Announces the sticky notes again when the next hold on a posted note ends. */
-  #stickyRelease: ReturnType<typeof setTimeout> | undefined;
 
   constructor(init: ServicesInit) {
     this.storage = init.storage;
@@ -73,12 +74,12 @@ export class Services implements Notifier {
     this.mcp = init.mcp;
     this.push = init.push;
     this.pushWorker = init.pushWorker;
+    this.nativeRegistrations = new NativeRegistrations(init.storage.db, init.push.gateway);
     this.chat = init.chat;
     this.attachmentDir = init.attachmentDir;
     this.restoreLimit = init.restoreLimit ?? RESTORE_LIMIT;
     this.attachmentLimit = init.attachmentLimit ?? ATTACHMENT_LIMIT;
     this.#announced = this.reader.statusCursor();
-    this.scheduleStickyRelease();
   }
 
   emit(name: string, payload: unknown): void {
@@ -136,39 +137,30 @@ export class Services implements Notifier {
     this.pushWorker?.tasksChanged();
   }
 
+  /** Announces tasks a person changed in the app `client` (its `CLIENT_HEADER`), which is no news to their devices:
+   * the notifications' baseline moves without any. */
+  tasksChangedInApp(client: string | null): void {
+    this.emit(EVENT_NAMES.tasksChanged, { workspaceId: null, client } satisfies B.TasksChanged);
+    this.announceStatusChanges();
+    this.pushWorker?.tasksSeen();
+  }
+
   workspacesChanged(): void {
     this.emit(EVENT_NAMES.workspacesChanged, null satisfies B.WorkspacesChanged);
   }
 
-  guidelinesChanged(workspace: WorkspaceId | null): void {
-    this.emit(EVENT_NAMES.guidelinesChanged, { workspaceId: workspace } satisfies B.GuidelinesChanged);
+  /** Announces workspaces a person changed in the app `client` (its `CLIENT_HEADER`). */
+  workspacesChangedInApp(client: string | null): void {
+    this.emit(EVENT_NAMES.workspacesChanged, { client } satisfies B.WorkspacesChanged);
+  }
+
+  reviewSummaryChanged({ workspaceId, from, to }: B.ReviewSummaryChanged): void {
+    this.emit(EVENT_NAMES.reviewSummaryChanged, { workspaceId, from, to } satisfies B.ReviewSummaryChanged);
   }
 
   chatChanged(): void {
     this.emit(EVENT_NAMES.chatChanged, null satisfies B.ChatChanged);
-  }
-
-  /** A sticky note was posted, changed, or closed; the board and the lead's supervisor read
-   * them again. `change` names a question or an answer. */
-  stickyNotesChanged(change?: B.StickyNoteEventChange): void {
-    this.emit(EVENT_NAMES.stickyNotesChanged, (change === undefined ? null : { change }) satisfies B.StickyNotesChanged);
-    this.scheduleStickyRelease();
-  }
-
-  stickyNoteAsked(note: B.StickyNote): void {
-    this.stickyNotesChanged("ask");
-    this.pushWorker?.alert(stickyNoteAskingAlert(this.chat.agent.name, note.id, note.question ?? note.body));
-  }
-
-  /** Announces the sticky notes again once the earliest hold on a posted note ends, so the
-   * lead's supervisor takes it then instead of at its next safety poll. */
-  scheduleStickyRelease(): void {
-    clearTimeout(this.#stickyRelease);
-    this.#stickyRelease = undefined;
-    const at = this.reader.nextStickyNoteRelease();
-    if (at === null) return;
-    this.#stickyRelease = setTimeout(() => this.stickyNotesChanged(), (at - this.reader.now()) * 1000);
-    this.#stickyRelease.unref();
+    this.pushWorker?.decisionsChanged();
   }
 
   /** Tells every open app the App language now set, so its screens switch without a reload. */
@@ -180,7 +172,7 @@ export class Services implements Notifier {
     this.agentTyping(message.threadId !== null ? { thread: message.threadId } : { channel: message.channelId }, false);
     this.chatChanged();
     if (notice !== null) {
-      const important = message.actions.length > 0 || notice.awaiting;
+      const important = message.actions.length > 0 || message.form !== null || notice.awaiting;
       this.pushWorker?.alert(agentMessageAlert(this.chat.agent.name, notice, message.id, message.body, important));
     }
   }
@@ -199,10 +191,5 @@ export class Services implements Notifier {
   leadActivity(activity: B.ChatActivity | null): void {
     this.chat.setActivity(activity, this.storage.now());
     this.emit(EVENT_NAMES.chatActivity, { activity } satisfies B.ChatActivityChanged);
-  }
-
-  actionChosen(chosen: B.ChatActionChosen): void {
-    this.emit(EVENT_NAMES.chatActionChosen, chosen);
-    this.chatChanged();
   }
 }

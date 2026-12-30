@@ -7,7 +7,7 @@ import type { TaskEvent } from "./timeline.ts";
 
 export type WorkspaceId = number & { readonly __brand: "WorkspaceId" };
 export type TaskId = number & { readonly __brand: "TaskId" };
-export type GuidelineId = number & { readonly __brand: "GuidelineId" };
+export type DocumentId = number & { readonly __brand: "DocumentId" };
 
 export function workspaceId(id: number): WorkspaceId {
   return id as WorkspaceId;
@@ -17,8 +17,8 @@ export function taskId(id: number): TaskId {
   return id as TaskId;
 }
 
-export function guidelineId(id: number): GuidelineId {
-  return id as GuidelineId;
+export function documentId(id: number): DocumentId {
+  return id as DocumentId;
 }
 
 export type Workspace = {
@@ -31,41 +31,6 @@ export type Workspace = {
   readonly archivedAt: number | null;
 };
 
-/** What a workspace guideline records: a `rule` the workspace's owner sets, which agents
- * working on its tasks follow, or a `memory`, a durable lesson or fact recorded for the
- * workspace, often by an agent. */
-export type GuidelineKind = "rule" | "memory";
-
-export const GUIDELINE_KINDS: readonly GuidelineKind[] = ["rule", "memory"];
-
-/** How a memory bore on the work it was handed with, as an agent rated it; `unrated` until
- * then, and always for a rule. A memory rated `no_effect` or `harmful` is pruned: no longer
- * handed to agents with their tasks. */
-export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
-
-export const GUIDELINE_EFFECTS: readonly GuidelineEffect[] = ["unrated", "helped", "no_effect", "harmful"];
-
-/** Whether `g` is a memory rated `no_effect` or `harmful`, which agents are no longer handed
- * with their tasks. */
-export function isPrunedGuideline(g: Pick<Guideline, "kind" | "effect">): boolean {
-  return g.kind === "memory" && (g.effect === "no_effect" || g.effect === "harmful");
-}
-
-/** A guideline of a workspace, or a global one that every workspace follows, read before
- * working on a task. */
-export type Guideline = {
-  readonly id: GuidelineId;
-  /** The workspace it belongs to; `null` for a global guideline, which only the owner sets. */
-  readonly workspaceId: WorkspaceId | null;
-  readonly kind: GuidelineKind;
-  readonly effect: GuidelineEffect;
-  /** Non-empty Markdown. */
-  readonly body: string;
-  /** Seconds since the Unix epoch. */
-  readonly createdAt: number;
-  readonly updatedAt: number;
-};
-
 /** Fixed set of task types. `rnd` is research and development: work whose conclusion may
  * be not to adopt it. */
 export type TaskType = "feat" | "fix" | "modify" | "refactor" | "docs" | "test" | "chore" | "rnd";
@@ -74,7 +39,8 @@ export type TaskType = "feat" | "fix" | "modify" | "refactor" | "docs" | "test" 
  * - `merged`: its pull request was merged into the base branch.
  * - `completed`: its completion criteria were met without a pull request or a merge.
  * - `not_adopted`: the work was concluded without merging, e.g. research whose result was
- *   not adopted. Its completion note says why; dependents stay blocked. */
+ *   not adopted, or work found not to be needed. Its completion note says why; it is done, so it no longer holds
+ *   back its dependents. */
 export type TaskResolution = "merged" | "completed" | "not_adopted";
 
 /** What a note left on a task records: `progress` made while working on the task, a
@@ -84,13 +50,47 @@ export type NoteKind = "progress" | "blocker" | "decision";
 
 export const NOTE_KINDS: readonly NoteKind[] = ["progress", "blocker", "decision"];
 
-/** A note an agent left on a task while working on it. */
+export type NoteAuthor = "user" | "agent" | "toodo";
+export type DecidedBy = "owner" | "agent";
+
 export type TaskNote = {
+  readonly id: number;
+  readonly author: NoteAuthor | null;
+  readonly decidedBy: DecidedBy | null;
+  readonly closedAt: number | null;
+  /** The replacement decision's note id; null for a withdrawal or resolution. */
+  readonly closedBy: number | null;
+  readonly closedNote: string | null;
   readonly kind: NoteKind;
   /** Non-empty Markdown. */
   readonly body: string;
   /** Time the note was left, in seconds since the Unix epoch. */
   readonly at: number;
+};
+
+/** A long text a task produced, such as a report, without its body. A task has one document per name and source. */
+export type TaskDocument = {
+  readonly id: DocumentId;
+  readonly taskId: TaskId;
+  readonly name: string;
+  /** Where the document comes from, e.g. `lane:<key>`; empty when it has no source. */
+  readonly source: string;
+  /** 1 for the first body, one more with each body that replaced it. */
+  readonly revision: number;
+  /** Length of the body in characters (Unicode code points). */
+  readonly length: number;
+  /** Seconds since the Unix epoch. */
+  readonly createdAt: number;
+  /** Time the current body was stored, in seconds since the Unix epoch. */
+  readonly updatedAt: number;
+};
+
+/** A part of a document's body. */
+export type TaskDocumentPart = {
+  readonly document: TaskDocument;
+  readonly text: string;
+  /** The offset the rest of the body starts at, `null` when nothing follows `text`. */
+  readonly nextOffset: number | null;
 };
 
 export type Task = {
@@ -103,9 +103,6 @@ export type Task = {
   /** How the task ended; set exactly when it is `done`. */
   readonly resolution: TaskResolution | null;
   readonly dependsOn: ReadonlySet<TaskId>;
-  /** The GitHub issue of the workspace repository this task works on; its pull request
-   * closes it on merge. */
-  readonly issue: LinkedIssue | null;
   /** The expected size of the task, if the user or an agent estimated it. */
   readonly estimate: Estimate | null;
   /** The day the task should be done by, if it has one. */
@@ -129,6 +126,9 @@ export type Task = {
   /** Since when the task is marked for autopilot, in seconds since the Unix epoch: an
    * executor may take it up on its own once it is ready. `null` when it is not marked. */
   readonly autopilotAt: number | null;
+  /** When the owner asked that autopilot run the paused task again, in seconds since the Unix epoch. `null` when nobody
+   * did, or once the task's status moved since. */
+  readonly resumeRequestedAt: number | null;
 };
 
 /** A wait on a task (see `docs/workflow.md`, Waiting): the task is `planned` until `until`,
@@ -140,10 +140,5 @@ export type TaskWait = {
   readonly status: TaskStatus;
 };
 
-/** A GitHub issue linked to a task. */
-export type LinkedIssue = {
-  readonly number: number;
-  readonly url: string;
-};
 
 

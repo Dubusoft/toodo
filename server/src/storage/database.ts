@@ -12,6 +12,9 @@
 // waiting for a write in progress.
 
 import { Database } from "bun:sqlite";
+import { dirname, join } from "node:path";
+
+import { backupBeforeMigration } from "./backup.ts";
 import BASELINE_SCHEMA from "./schema.sql" with { type: "text" };
 
 /** The schema `schema.sql` creates: the last version the Rust server migrated to. */
@@ -401,6 +404,200 @@ export const MIGRATIONS: readonly string[] = [
   // actions: the key of the action it chose (decided_key) and the answer it sent (decided_note).
   `ALTER TABLE chat_messages ADD COLUMN decided_key TEXT;
   ALTER TABLE chat_messages ADD COLUMN decided_note TEXT;`,
+  // 83: the issue a task was linked to in the Rust era becomes an `issue:` reference after the task's others:
+  // `issue:owner/repo#N` for a GitHub issue URL, otherwise `issue:` and the URL as stored. A task that already
+  // names that reference keeps its list as is. The issue columns, which nothing writes anymore, go; issue_url
+  // first, because its CHECK names issue_number.
+  `WITH issue AS (
+        SELECT id, issue_number AS number, issue_url AS url, substr(issue_url, 20) AS path
+        FROM tasks WHERE issue_url IS NOT NULL
+    ), owner_cut AS (
+        SELECT *, instr(path, '/') AS cut FROM issue
+    ), repo_cut AS (
+        SELECT *, substr(path, cut + 1) AS rest, instr(substr(path, cut + 1), '/') AS rest_cut FROM owner_cut
+    ), named AS (
+        SELECT id, CASE
+            WHEN substr(url, 1, 19) = 'https://github.com/' AND cut > 1 AND rest_cut > 1
+                AND substr(rest, rest_cut) = '/issues/' || number
+            THEN 'issue:' || substr(path, 1, cut - 1) || '/' || substr(rest, 1, rest_cut - 1) || '#' || number
+            ELSE 'issue:' || url
+        END AS ref FROM repo_cut
+    )
+  INSERT INTO task_refs (task_id, position, ref)
+    SELECT n.id, (SELECT coalesce(max(r.position) + 1, 0) FROM task_refs r WHERE r.task_id = n.id), n.ref
+    FROM named n
+    WHERE NOT EXISTS (SELECT 1 FROM task_refs r WHERE r.task_id = n.id AND r.ref = n.ref);
+  ALTER TABLE tasks DROP COLUMN issue_url;
+  ALTER TABLE tasks DROP COLUMN issue_number;`,
+  // 84: what the person added to the whole submission of a form, beside its answers; unset when they added nothing,
+  // and always for a form closed without answering.
+  "ALTER TABLE chat_form_answers ADD COLUMN note TEXT",
+  // 85: what the agent tells people on its form while the form takes answers, such as that the agent went on
+  // without them; unset while it says nothing.
+  "ALTER TABLE chat_forms ADD COLUMN notice TEXT",
+  // 86: the push gateway handles given up and not yet deleted at the gateway, queued at queued_at; a row stays
+  // until the gateway confirms the deletion.
+  `CREATE TABLE native_push_removals (
+    handle TEXT PRIMARY KEY,
+    queued_at INTEGER NOT NULL
+  )`,
+  // 87: whether an app handles the signal that clears a notification (clears), which apps from before it never get;
+  // and the notifications raised about decisions, by tag: the message, thread, or sticky note each waits on, and
+  // when its decision was over (settled_at), unset while it waits.
+  `ALTER TABLE native_push_devices ADD COLUMN clears INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE decision_alerts (
+    tag TEXT PRIMARY KEY,
+    waits_on TEXT NOT NULL CHECK (waits_on IN ('message', 'thread', 'sticky_note')),
+    waits_id INTEGER NOT NULL,
+    raised_at INTEGER NOT NULL,
+    settled_at INTEGER
+  );`,
+  // 88: the message a person's message replies to. It refers to no row by constraint, since the reply outlives the
+  // message it names; ids are never used again, so a deleted one stays missing.
+  "ALTER TABLE chat_messages ADD COLUMN reply_to_id INTEGER CHECK (reply_to_id IS NULL OR author = 'user')",
+  // 89: the sticky notes go, open or closed, with the notifications raised about them. The tasks made from them, their
+  // `sticky:` refs, and the chat threads a note was asked about in stay.
+  `DROP TABLE sticky_note_tasks;
+  DROP TABLE sticky_notes;
+  CREATE TABLE decision_alerts_new (
+    tag TEXT PRIMARY KEY,
+    waits_on TEXT NOT NULL CHECK (waits_on IN ('message', 'thread')),
+    waits_id INTEGER NOT NULL,
+    raised_at INTEGER NOT NULL,
+    settled_at INTEGER
+  );
+  INSERT INTO decision_alerts_new (tag, waits_on, waits_id, raised_at, settled_at)
+    SELECT tag, waits_on, waits_id, raised_at, settled_at FROM decision_alerts WHERE waits_on <> 'sticky_note';
+  DROP TABLE decision_alerts;
+  ALTER TABLE decision_alerts_new RENAME TO decision_alerts;`,
+  // 90: the summary of a period an agent wrote, one per workspace (unset for all of them) and days: its lines and
+  // topics as JSON, each with the tasks it rests on, the time of the records it was written from (as_of), and when it
+  // was written. The tasks are no references by constraint, since a summary outlives a task deleted for good.
+  `CREATE TABLE review_summaries (
+    id INTEGER PRIMARY KEY,
+    workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
+    period TEXT NOT NULL CHECK (period IN ('week', 'month', 'quarter', 'year', 'custom')),
+    from_day TEXT NOT NULL,
+    to_day TEXT NOT NULL,
+    lines TEXT NOT NULL,
+    topics TEXT NOT NULL,
+    as_of INTEGER NOT NULL,
+    written_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX review_summaries_period ON review_summaries (coalesce(workspace_id, 0), from_day, to_day);`,
+  // 91: documents, the long texts a task produced, one per name and source (such as `lane:<key>`, empty when it has
+  // none), and an index of their own to search them, kept by triggers. A document's revision counts its bodies.
+  // The index holds the trigrams of a text, so a word of one or two characters is found by the trigrams that start with
+  // it, which the vocabulary table lists. The two line breaks after each text give such a word at its end one too.
+  `CREATE TABLE task_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+    name TEXT NOT NULL CHECK (trim(name) <> ''),
+    source TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL CHECK (trim(body) <> ''),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (task_id, name, source)
+  );
+  CREATE VIRTUAL TABLE task_document_search USING fts5 (name, body, tokenize = 'trigram');
+  CREATE VIRTUAL TABLE task_document_search_vocabulary USING fts5vocab (task_document_search, row);
+  CREATE TRIGGER task_document_search_inserted AFTER INSERT ON task_documents BEGIN
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
+  END;
+  CREATE TRIGGER task_document_search_updated AFTER UPDATE OF name, body ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+    INSERT INTO task_document_search (rowid, name, body)
+      VALUES (NEW.id, NEW.name || char(10, 10), NEW.body || char(10, 10));
+  END;
+  CREATE TRIGGER task_document_search_deleted AFTER DELETE ON task_documents BEGIN
+    DELETE FROM task_document_search WHERE rowid = OLD.id;
+  END;`,
+  // 92: leave old authors unknown. Preserve openBlocker's old verdict, including note order by id,
+  // strict resume times and the latest pause after work started, regardless of its reason.
+  `ALTER TABLE task_notes ADD COLUMN author TEXT CHECK (author IN ('user', 'agent', 'toodo'));
+  ALTER TABLE task_notes ADD COLUMN decided_by TEXT
+    CHECK (decided_by IS NULL OR (kind = 'decision' AND decided_by IN ('owner', 'agent')));
+  ALTER TABLE task_notes ADD COLUMN closed_at INTEGER CHECK (closed_at IS NULL OR kind <> 'progress');
+  ALTER TABLE task_notes ADD COLUMN closed_by INTEGER REFERENCES task_notes (id) ON DELETE SET NULL
+    CHECK (closed_by IS NULL OR (kind = 'decision' AND closed_at IS NOT NULL));
+  ALTER TABLE task_notes ADD COLUMN closed_note TEXT CHECK (closed_note IS NULL OR closed_at IS NOT NULL);
+  ALTER TABLE task_notes ADD COLUMN effect_key TEXT;
+  CREATE UNIQUE INDEX task_notes_effect_key ON task_notes (task_id, effect_key) WHERE effect_key IS NOT NULL;
+
+  UPDATE task_notes AS b SET closed_at = (
+    SELECT max(b.at, min(at)) FROM (
+      SELECT n.at FROM task_notes n WHERE n.task_id = b.task_id AND n.id > b.id
+      UNION ALL
+      SELECT e.at FROM task_events e WHERE e.task_id = b.task_id AND e.at > b.at
+        AND (e.status = 'in_progress' OR (e.status = 'done' AND
+          EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'done')))
+    )
+  ) WHERE kind = 'blocker';
+  UPDATE task_notes AS b SET closed_at = at WHERE kind = 'blocker' AND closed_at IS NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'done');
+  UPDATE task_notes AS b SET closed_at = at WHERE kind = 'blocker' AND closed_at IS NULL
+    AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.task_id AND t.status = 'planned')
+    AND b.at = (SELECT CASE WHEN e.status = 'planned' THEN e.at END FROM task_events e
+      WHERE e.task_id = b.task_id AND e.status <> 'done' ORDER BY e.id DESC LIMIT 1)
+    AND EXISTS (SELECT 1 FROM task_events e WHERE e.task_id = b.task_id AND e.status = 'in_progress')
+    AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_id
+      JOIN workspaces w ON w.id = p.workspace_id WHERE d.task_id = b.task_id AND p.status <> 'done'
+        AND p.archived_at IS NULL AND w.archived_at IS NULL);`,
+  // 93: search keeps a task's conclusion, decisions in force, and criteria in columns of their own, so each can be
+  // searched alone. A withdrawn or replaced decision and the server's own notes are with the other notes.
+  // Short words are found as in the index of documents (91).
+  `DROP TRIGGER task_search_task_inserted;
+  DROP TRIGGER task_search_task_updated;
+  DROP TRIGGER task_search_task_deleted;
+  DROP TRIGGER task_search_note_inserted;
+  DROP TRIGGER task_search_note_deleted;
+  DROP TRIGGER task_search_ref_inserted;
+  DROP TRIGGER task_search_ref_updated;
+  DROP TRIGGER task_search_ref_deleted;
+  DROP VIEW task_search_source;
+  DROP TABLE task_search;
+  CREATE VIRTUAL TABLE task_search USING fts5 (
+    title, conclusion, decisions, description, criteria, notes, refs, tokenize = 'trigram'
+  );
+  CREATE VIRTUAL TABLE task_search_vocabulary USING fts5vocab (task_search, row);
+  CREATE VIEW task_search_source (id, title, conclusion, decisions, description, criteria, notes, refs) AS
+    SELECT t.id, t.title || char(10, 10), coalesce(t.completion_note, '') || char(10, 10),
+      coalesce((SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id
+        AND n.kind = 'decision' AND n.closed_at IS NULL AND n.author IS NOT 'toodo'), '') || char(10, 10),
+      t.description || char(10, 10),
+      coalesce((SELECT group_concat(c.text || coalesce(char(10) || c.evidence, ''), char(10))
+        FROM task_criteria c WHERE c.task_id = t.id), '') || char(10, 10),
+      coalesce((SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id
+        AND NOT (n.kind = 'decision' AND n.closed_at IS NULL AND n.author IS NOT 'toodo')), '') || char(10, 10),
+      coalesce((SELECT group_concat(r.ref, ' ') FROM
+        (SELECT ref FROM task_refs WHERE task_id = t.id ORDER BY position) r), '') || char(10, 10)
+    FROM tasks t;
+  CREATE TRIGGER task_search_task_deleted AFTER DELETE ON tasks BEGIN
+    DELETE FROM task_search WHERE rowid = OLD.id;
+  END;
+  ${([
+    ["task_inserted", "INSERT ON tasks", "NEW.id"],
+    ["task_updated", "UPDATE OF title, description, completion_note ON tasks", "NEW.id"],
+    ["note_inserted", "INSERT ON task_notes", "NEW.task_id"],
+    ["note_updated", "UPDATE OF body, kind, closed_at, author ON task_notes", "NEW.task_id"],
+    ["note_deleted", "DELETE ON task_notes", "OLD.task_id"],
+    ["criterion_inserted", "INSERT ON task_criteria", "NEW.task_id"],
+    ["criterion_updated", "UPDATE OF text, evidence ON task_criteria", "NEW.task_id"],
+    ["criterion_deleted", "DELETE ON task_criteria", "OLD.task_id"],
+    ["ref_inserted", "INSERT ON task_refs", "NEW.task_id"],
+    ["ref_updated", "UPDATE ON task_refs", "OLD.task_id, NEW.task_id"],
+    ["ref_deleted", "DELETE ON task_refs", "OLD.task_id"],
+  ] as const).map(([name, event, tasks]) => `CREATE TRIGGER task_search_${name} AFTER ${event} BEGIN
+    DELETE FROM task_search WHERE rowid IN (${tasks});
+    INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
+      SELECT * FROM task_search_source WHERE id IN (${tasks});
+  END;`).join("\n  ")}
+  INSERT INTO task_search (rowid, title, conclusion, decisions, description, criteria, notes, refs)
+    SELECT * FROM task_search_source;`,
+  // 94: when the owner asked, with Resume, that autopilot run a paused task again; null once its status moves.
+  `ALTER TABLE tasks ADD COLUMN resume_requested_at INTEGER;`,
 ];
 
 /** The schema version this server reads and writes. */
@@ -480,15 +677,20 @@ export function schemaVersion(db: Database): number {
 
 /**
  * Opens the writer connection to the existing database at `path`, migrates it to
- * `SCHEMA_VERSION`, and switches it to write-ahead logging. A database of a version it
+ * `SCHEMA_VERSION`, and switches it to write-ahead logging. An older database is first saved
+ * into `backupDir`; when that fails, it is closed unchanged. A database of a version it
  * cannot migrate is closed unchanged and rejected with `SchemaVersionError`.
  */
-export function openWriter(path: string): Database {
+export function openWriter(path: string, backupDir = join(dirname(path), "backups")): Database {
   const db = new Database(path, { readwrite: true, create: false, strict: true });
   try {
     db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     checkSchemaVersion(db, path, BASELINE_SCHEMA_VERSION);
-    migrate(db);
+    if (schemaVersion(db) < SCHEMA_VERSION) {
+      const saved = backupBeforeMigration(db, backupDir, Math.floor(Date.now() / 1000));
+      console.log(`toodo: saved the database before migrating it as ${saved.path}`);
+      migrate(db);
+    }
     const mode = pragmaValue(db, "journal_mode = WAL");
     if (mode !== "wal") {
       throw new Error(`${path} could not be switched to write-ahead logging (journal mode ${mode})`);
@@ -534,8 +736,9 @@ export interface Connections {
   close(): void;
 }
 
-export function openConnections(path: string): Connections {
-  const writer = openWriter(path);
+/** The writer, which migrates the database after a backup into `backupDir` (see `openWriter`), and a reader. */
+export function openConnections(path: string, backupDir?: string): Connections {
+  const writer = openWriter(path, backupDir);
   let reader: Database;
   try {
     reader = openReader(path);

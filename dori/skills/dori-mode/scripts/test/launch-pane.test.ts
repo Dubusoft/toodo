@@ -1,10 +1,11 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
+import { footer, footerDoneRules, laneCli, ULW_CONTEXT_RULE } from "../src/launch-footer.ts";
 import { LANE_SKILL_PATH } from "../src/lane-skill.ts";
-import { laneBriefPath, LaunchError, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
+import { continuedSession, laneBriefPath, LaunchError, type LaunchInput, launchLane, parseLaneTask, ProfileRefusal, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { defaultWorktreeBase } from "../src/launch-service.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
 import type { Lane } from "../src/registry.ts";
@@ -65,6 +66,19 @@ test("a launch starts the lane through its runner and registers the pane and tab
   expect(r.startup).toBe("STARTUP_OK pane-lane w:p3");
 });
 
+test("a lane its owner ends while it starts stays closed and does not start its task again", async () => {
+  const d = deps();
+  expect((await launchLane(d, input({ cwd: wt }))).notes).toContainEqual(expect.stringContaining("LANE_TASK_LINK"));
+  const start: typeof d.ops.start = async (s) => {
+    const started = await d.ops.start(s);
+    await d.registry.patch(s.key, { status: "closed", closedAt: new Date(T0).toISOString() });
+    return started;
+  };
+  const r = await launchLane({ ...d, ops: { ...d.ops, start } }, input({ key: "ended-lane", cwd: wt }));
+  expect(r.notes).not.toContainEqual(expect.stringContaining("LANE_TASK_LINK"));
+  expect((await d.registry.read("ended-lane"))?.status).toBe("closed");
+});
+
 test("a sandboxed local lane reaches the runner as lane.start with agentProfile sandboxed, and the returned pane is recorded", async () => {
   const base = deps();
   const calls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -97,7 +111,9 @@ const talkDeps = () => {
   const base = deps();
   const probes: string[] = [];
   return { probes, d: { ...base, config: { ...base.config, laneConversation: ["pane-*"] },
-    toodoCapabilities: async () => { probes.push("probe"); return { effectKey: true, statusLine: true, takeIds: true, decided: false, form: false }; } } };
+    toodoCapabilities: async () => { probes.push("probe"); return {
+      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
+    }; } } };
 };
 
 test("a first launch is a conversation lane only when its key, the server and its runner's live feature agree, and records it", async () => {
@@ -120,7 +136,9 @@ test("a first launch is a conversation lane only when its key, the server and it
   };
   await legacy("other-lane", {});
   expect(probes).toHaveLength(1);
-  await legacy("pane-no-take", { toodoCapabilities: async () => ({ effectKey: true, statusLine: true, takeIds: false, decided: false, form: false }) });
+  await legacy("pane-no-take", { toodoCapabilities: async () => ({
+    effectKey: true, statusLine: true, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
+  }) });
   await legacy("pane-probe-fails", { toodoCapabilities: async () => { throw new Error("down"); } });
   world.laneAnswer = false;
   await legacy("pane-old-runner", {});
@@ -157,15 +175,66 @@ test("a conversation lane relaunched onto a runner without the feature keeps its
   expect(probes).toEqual([]);
 });
 
+/** A closed lane `old-lane` on runner `local` that recorded omo session `ses-1`, with `patch` over it. */
+const closedLane = (patch: Partial<Lane> = {}): Lane => ({
+  key: "old-lane", title: "t", thread: "none", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", openedAt: "x", cwd: wt,
+  reportVia: "cli", runner: "local", closedAt: new Date(T0).toISOString(), omoSession: "ses-1", ...patch,
+});
+
+test("--continue-from hands a closed lane's omo session to a launch on its runner, and the start carries it", async () => {
+  const d = deps();
+  world.sessionFork = true;
+  await d.registry.write(closedLane());
+  const continued = await continuedSession(d, input({ cwd: wt }), "old-lane");
+  expect(continued).toEqual({ session: "ses-1", line: "LAUNCH_CONTINUES pane-lane continues lane old-lane's omo session ses-1" });
+  await launchLane(d, input({ cwd: wt, session: continued.session }));
+  expect(starts()[0]?.session).toBe("ses-1");
+  // A remote closed lane continues on its own machine.
+  await d.registry.write(closedLane({ key: "far-lane", runner: "m1", machine: "m1", omoSession: "ses-2" }));
+  expect((await continuedSession(d, input({ machine: "m1" }), "far-lane")).session).toBe("ses-2");
+});
+
+test("--continue-from refuses an unknown, open, web-manual or session-less lane, another machine, and a web-manual launch", async () => {
+  const d = deps();
+  world.sessionFork = true;
+  await d.registry.write(closedLane({ key: "open-lane", closedAt: undefined }));
+  await d.registry.write(closedLane({ key: "manual-lane", webManual: true }));
+  await d.registry.write(closedLane({ key: "bare-lane", omoSession: undefined }));
+  await d.registry.write(closedLane({ key: "far-lane", runner: "m1", machine: "m1" }));
+  await d.registry.write(closedLane());
+  const refused = async (from: string, code: string, launch: LaunchInput = input({ cwd: wt })) => {
+    const attempt = continuedSession(d, launch, from);
+    await expect(attempt).rejects.toBeInstanceOf(LaunchError);
+    await expect(attempt).rejects.toThrow(new RegExp(`^${code} pane-lane: `));
+  };
+  await refused("no-lane", "LAUNCH_CONTINUE_UNKNOWN");
+  await refused("open-lane", "LAUNCH_CONTINUE_OPEN");
+  await refused("manual-lane", "LAUNCH_CONTINUE_MANUAL");
+  await refused("bare-lane", "LAUNCH_CONTINUE_NO_SESSION");
+  await refused("far-lane", "LAUNCH_CONTINUE_MACHINE");
+  await refused("old-lane", "LAUNCH_CONTINUE_MACHINE", input({ machine: "m1" }));
+  const manual = { kind: "manual" as const, key: "pane-lane", title: "t", done: "", task: 9, brief: join(state.dir, "brief.md"), manualRequest: "r1" };
+  await refused("old-lane", "LAUNCH_CONTINUE_MANUAL", manual);
+});
+
+test("--continue-from is refused on a runner without lane-session-fork-v1, and a launch that lost it starts nothing", async () => {
+  const d = deps();
+  await d.registry.write(closedLane());
+  await expect(continuedSession(d, input({ cwd: wt }), "old-lane")).rejects.toThrow(/^LAUNCH_CONTINUE_RUNNER_OUTDATED pane-lane: runner local /);
+  await expectRefused(d, { cwd: wt, session: "ses-1" }, /^LAUNCH_CONTINUE_RUNNER_OUTDATED pane-lane: runner local /);
+});
+
 test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the default is ulw", async () => {
   const d = deps();
   const mass = await launchLane(d, { ...input({ cwd: wt }), mode: "mass-ulw" });
   expect(starts()[0]).toMatchObject({ keywords: "/mass-ulw set goal and work", mode: "mass-ulw" });
+  expect(starts()[0]!.briefText).not.toContain(ULW_CONTEXT_RULE);
   expect(mass.lane.mode).toBe("mass-ulw");
   expect((await d.registry.read("pane-lane"))?.mode).toBe("mass-ulw");
   await d.registry.write({ ...mass.lane, closedAt: new Date(T0).toISOString() });
   const plain = await launchLane(deps(), input({ key: "pane-lane-2", cwd: wt }));
   expect(starts()[1]).toMatchObject({ keywords: "ulw set goal and work", mode: "ulw" });
+  expect(starts()[1]!.briefText).toContain(ULW_CONTEXT_RULE);
   expect(plain.lane.mode).toBe("ulw");
 });
 
@@ -238,9 +307,9 @@ test("a remote lane is sandboxed by default; a machine opted in with runners.<la
   expect(r.lane.sandbox).toBeUndefined();
   expect(r.notes).toContain("SANDBOX_SKIPPED pane-lane-2: machine m2 is opted in with runners.m2.allowUnsandboxed; this lane runs WITHOUT a sandbox");
   // The footer tells each lane which permissions it got: the sandbox's table, or none.
-  expect(starts()[0]!.briefText).toContain("- Sandbox permissions: reads ");
+  expect(starts()[0]!.briefText).toContain("- Sandbox permissions: a safety net ");
   expect(starts()[1]!.briefText).toContain("- Sandbox permissions: none.");
-  expect(starts()[1]!.briefText).not.toContain("- Sandbox permissions: reads ");
+  expect(starts()[1]!.briefText).not.toContain("- Sandbox permissions: a safety net ");
 });
 
 test("a lane on a Windows runner runs without a sandbox and says so; a runner reporting another OS stays sandboxed", async () => {
@@ -257,13 +326,30 @@ test("a lane on a Windows runner runs without a sandbox and says so; a runner re
 test("a runner that refuses the sandboxed start is SANDBOX_UNAVAILABLE with the fix, and the reservation is released", async () => {
   const base = deps();
   // The policy refusals, and the async sandbox check's failure as the runner's lanes.ts reports it.
-  for (const detail of ["lane.start RUNNER_CMD_REJECTED agent-profile sandboxed", "lane.start RUNNER_CMD_REJECTED sandbox-required sandbox:false", "lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable lane-sandbox: bwrap is not installed"]) {
+  for (const detail of ["lane.start RUNNER_CMD_REJECTED sandbox-required sandbox:false", "lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable lane-sandbox: bwrap is not installed"]) {
     const refusing = { ...base.ops, start: async () => { throw new LaneOpsError("LANE_OP_FAILED", "m1", detail); } };
     const attempt = launchLane({ ...base, ops: refusing }, input({ machine: "m1", cwd: "/home/u/app" }));
     await expect(attempt).rejects.toMatchObject({ code: "SANDBOX_UNAVAILABLE" });
     await expect(attempt).rejects.toThrow(`SANDBOX_UNAVAILABLE pane-lane: machine m1 refused the sandboxed start (${detail}); install lane-sandbox on that runner (dori runner install), or opt the machine in with runners.m1.allowUnsandboxed`);
     expect(await base.registry.read("pane-lane")).toBeNull();
   }
+});
+
+test.each([
+  ["m1", { machine: "m1" }, "sandboxed", "dori runner setup --machine m1 --set 'agents={...}'"],
+  ["win", { machine: "win" }, "default", "dori runner setup --machine win --set 'agents={...}'"],
+  ["local", {}, "sandboxed", "dori runner setup --set 'agents={...}'"],
+] as const)("a start refused for a missing agent profile on %s names the profile and its setting, not the sandbox", async (label, where, profile, command) => {
+  const base = { ...deps(), runnerOs: (name: string) => (name === "win" ? "win32" : "linux") };
+  const ops = { ...base.ops, start: async () => { throw new LaneOpsError("LANE_OP_FAILED", label, "lane.start RUNNER_CMD_REJECTED agent-profile"); } };
+  const error = await launchLane({ ...base, ops }, input({ ...where, cwd: wt })).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(ProfileRefusal);
+  expect(error).not.toBeInstanceOf(SandboxRefusal);
+  const { message } = error as ProfileRefusal;
+  expect(message).toStartWith(`AGENT_PROFILE_MISSING pane-lane: runner ${label} has no agent profile "${profile}" (`);
+  expect(message).toContain(`add agents.${profile} to runner-config.json on runner ${label} (${command}`);
+  expect(message).not.toMatch(/lane-sandbox|allowUnsandboxed|runner install|"optional"/);
+  expect(await base.registry.read("pane-lane")).toBeNull();
 });
 
 test("a relaunch keeps the recorded choice: a sandboxed record is checked again, one recorded without a sandbox starts unsandboxed with a note", async () => {
@@ -390,7 +476,7 @@ test("footer puts the shared done rules first and every lane value after '### Th
     // Each shared rule is present, whatever its wording: done claim and re-claim, the dirty-worktree refusal, no quotes or
     // ids or usage numbers in repo text, no decision records in the repo, owner decisions only through a question report.
     expect(rules, name).toMatch(/`Done =` signal/);
-    expect(rules, name).toContain("[LEAD] not done");
+    expect(rules, name).toContain("[system] not done");
     expect(rules, name).toMatch(/uncommitted or unpushed/);
     expect(rules, name).toMatch(/no owner quotes, chat ids, usage or cost numbers/);
     expect(rules, name).toMatch(/decision logs or chat records/);
@@ -434,8 +520,7 @@ test("every lane carries the login order, and its Browser line names the machine
     const rule = footerDoneRules(lane).split("\n").filter((l) => l.startsWith("- Logins (web consoles, dashboards, stores): follow this order."));
     expect(rule).toHaveLength(1);
     expect(rule[0]).toContain(`${laneCli(lane)} report <key> blocked --text`);
-    expect(rule[0]).toContain(`${laneCli(lane)} report <key> request`);
-    expect(rule[0]).toContain("request --secret NAME");
+    expect(rule[0]).not.toContain("--secret");
     const text = footer(lane, undefined, [], undefined, [], { here: true, machines: ["mini"] });
     expect(text.indexOf("- Browser: ")).toBeGreaterThan(text.indexOf("### This lane"));
   }
@@ -453,8 +538,8 @@ test("every lane carries the login order, and its Browser line names the machine
   expect(browserLine(footer(lane))).toContain("(machines with a browser: none reported)");
 });
 
-test("only a lane whose Done names a merged PR is told to claim while its CI is still running", () => {
-  const line = "claim done once the PR is pushed and its CI is running or green";
+test("only a lane whose Done names a merged PR is told to claim without waiting for its CI", () => {
+  const line = "claim done once the PR is pushed and open, without waiting for its CI";
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1; closed acme/app#3" }))).toContain(line);
   expect(footerDoneRules(footerLane())).not.toContain(line);
 });
@@ -472,7 +557,8 @@ test("footer corrects the owner's rules with each deviating repo's facts, and a 
   const noDev = footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false, hasCi: false }]);
   expect(noDev).toContain("- Repo facts for acme/app (read at launch): default branch main; no dev branch; no CI workflows, so its PRs get no checks. These facts override any rule above that names dev or CI: branch from origin/main and open the PR into main unless the brief's execution contract names another base branch; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it).");
   expect(noDev.indexOf("Repo facts")).toBeGreaterThan(noDev.indexOf(rules[0]!));
-  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev unless the brief's execution contract names another base branch; an open PR");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev unless the brief's execution contract names another base branch; do not add CI workflows or tests to create checks. Claim done once the PR is open: with no check to wait for, the supervisor merges a claimed PR into dev");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).not.toContain("the owner merges it");
   expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false }])).toContain("default branch main; no dev branch. These facts override any rule above that names dev: branch from origin/main and open the PR into main unless the brief's execution contract names another base branch.");
   expect(footerDoneRules(lane, undefined, rules, [facts])).toBe(footerDoneRules(lane, undefined, rules));
   expect(footer(lane, undefined, rules, undefined, [{ ...facts, hasCi: false }])).toContain("Repo facts for acme/app");
@@ -502,18 +588,14 @@ test("a lane whose Done names a pr signal opens the PR only for a change to ship
   }
 });
 
-/** A gh that answers the three repo-facts reads: `main` as default, a `dev` branch when `dev`, and an active workflow when `ci`; undefined = gh fails. */
-const ghFor = (opts: { dev: boolean; ci: boolean } | undefined) => async (argv: readonly string[]) => {
-  if (!opts) return { code: 1, out: "", err: "gh: not found" };
-  const url = argv[argv.length - 1]!;
-  const body = url.endsWith("/actions/workflows") ? { workflows: opts.ci ? [{ state: "active" }] : [] }
-    : url.includes("/matching-refs/") ? (opts.dev ? [{ ref: "refs/heads/dev" }] : [])
-      : { default_branch: "main" };
-  return { code: 0, out: JSON.stringify(body), err: "" };
-};
+const factsApi = (opts: { dev: boolean; ci: boolean } | undefined) => !opts ? fakeGitHubApi({}) : fakeGitHubApi({
+  defaultBranch: async () => ({ ok: true, value: "main" }),
+  branchExists: async () => ({ ok: true, value: opts.dev }),
+  hasActiveWorkflow: async () => ({ ok: true, value: opts.ci }),
+});
 
 test("--worktree's default base is origin/<the repo's base>: dev when it has one, else its default branch, else origin/dev", async () => {
-  const base = (facts: Parameters<typeof ghFor>[0], worktree: string) => defaultWorktreeBase({ ...deps(), run: ghFor(facts) }, worktree, "pr acme/app feat/x");
+  const base = (facts: Parameters<typeof factsApi>[0], worktree: string) => defaultWorktreeBase({ ...deps(), github: factsApi(facts) }, worktree, "pr acme/app feat/x");
   expect(await base({ dev: true, ci: true }, "acme/app")).toBe("origin/dev");
   expect(await base({ dev: false, ci: false }, "acme/app")).toBe("origin/main");
   expect(await base({ dev: false, ci: false }, "app")).toBe("origin/main");

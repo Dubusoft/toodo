@@ -80,7 +80,9 @@ test("against a server that takes ids, a pass takes exactly the peeked ids and a
       if (name === "take_deleted_chat") return deleted.splice(0).filter((d) => (args.ids as number[]).includes(d.id));
       throw new Error(`unexpected tool ${name}`);
     }),
-    capabilities: async () => ({ effectKey: true, statusLine: true, takeIds: true, decided: false, form: false }),
+    capabilities: async () => ({
+      effectKey: true, statusLine: true, takeIds: true, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
+    }),
   });
   let now = 0;
   const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id) => { journal.push(id); }, attachmentDir: dir(), now: () => now, pollMs: 1, log: () => {} });
@@ -109,8 +111,15 @@ test("a keyed reply sends effect_key and reports a replay; statusLine writes onl
   expect(calls[0]).toEqual(["reply_in_chat", { body: "answer", thread_id: 9, handles: [4], effect_key: "c-answer:h:9:4:r1" }]);
   await chat.statusLine(9, " reading the brief ", "lane:blog-1", 3);
   expect(calls.at(-1)).toEqual(["update_thread", { id: 9, status_line: "reading the brief", status_source: "lane:blog-1", status_version: 3 }]);
+  await chat.formNotice(11, " The wait timed out. ");
+  await chat.formNotice(11, null);
+  expect(calls.slice(-2)).toEqual([
+    ["set_form_notice", { id: 11, notice: "The wait timed out." }], ["set_form_notice", { id: 11, notice: null }],
+  ]);
   // A connection without the probe reports no capability.
-  expect(await chat.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false, decided: false, form: false });
+  expect(await chat.capabilities()).toEqual({
+    effectKey: false, statusLine: false, takeIds: false, decided: false, form: false, formNotice: false, taskDocuments: false, keyedDecisions: false,
+  });
 });
 
 test("the typing dots are set at the place the reply goes", async () => {
@@ -258,6 +267,26 @@ test("secrets stay masked whether they hold a literal backslash-n or are typed w
 test("an INBOUND line without files flattens the text", () => {
   const m = { id: 7, place: { kind: "thread" as const, id: 3 }, author: "user" as const, body: "two\nlines", attachments: [] };
   expect(toodoInbound(m)).toEqual({ id: "toodo-chat:7", line: "INBOUND toodo:thread/3 7 owner two lines" });
+});
+
+test("a reply's INBOUND line quotes the message it answers, and a reply to a deleted one is journaled all the same", async () => {
+  const journal: string[] = [];
+  const long = `Pick a plan. ${"가".repeat(600)} 1 or 2?`;
+  const reply = (id: number, body: string, original: { author: string; body: string } | null) =>
+    ({ ...message(id, body), replyTo: { messageId: 3, original } });
+  const chat = fakeChat([
+    reply(4, "the second", { author: "agent", body: "Which one?\n\n1. A\n2. B" }),
+    reply(5, "never mind", null),
+    reply(6, "1", { author: "agent", body: long }),
+  ], []);
+  await supervisorToodoChat({ chat: () => chat, enqueue: (_id, line) => { journal.push(line); }, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} }).tick();
+  expect(journal.slice(0, 2)).toEqual([
+    "INBOUND toodo:channel/1 4 owner the second [reply to msg:3 dori: Which one? 1. A 2. B]",
+    "INBOUND toodo:channel/1 5 owner never mind [reply to msg:3, deleted since]",
+  ]);
+  expect(journal[2]).toStartWith("INBOUND toodo:channel/1 6 owner 1 [reply to msg:3 dori: Pick a plan. 가");
+  expect(journal[2]).toEndWith("가 1 or 2?]");
+  expect(Bun.stringWidth(journal[2] ?? "")).toBeLessThan(768);
 });
 
 test("Toodo chat refs name a channel, a thread or the default room", () => {

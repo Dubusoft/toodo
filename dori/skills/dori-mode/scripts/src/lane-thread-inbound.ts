@@ -6,10 +6,15 @@ import { runnerOf } from "./lane-ops.ts";
 import { laneCli } from "./launch-footer.ts";
 import { type ToodoChat, type ToodoChatMessage, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { OwnerQuestions, type OwnerQuestion, ownerQuestionMessageId } from "./owner-questions.ts";
-import { type Lane, ownerDriven, statusOf } from "./registry.ts";
+import { type Lane, type LaneStatus, ownerDriven, statusOf } from "./registry.ts";
 
 type ThreadLane = TargetLane & Pick<Lane, "thread" | "closedAt" | "status" | "pane" | "webManual" | "ownerTakeover" | "conversation" | "fileRun" | "pendingFileRun">;
+/** The lane statuses whose lane takes the owner's thread message itself; on a done claim, the message withdraws it. */
+const TAKES_MESSAGES: ReadonlySet<LaneStatus> = new Set(["working", "done-claimed", "verified-done"]);
+
 export type LaneThreadRouting = Omit<DirectRouting, "lanes"> & {
+  /** Withdraws lane `key`'s done claim, if it stands on one, for files the owner sent (owner-withdrawal.ts). */
+  readonly withdrawForFiles: (key: string) => Promise<void>;
   readonly lanes: () => Promise<readonly ThreadLane[]>;
   readonly questions?: { readonly server: string; readonly ackMs: () => number; readonly runnerSupported: (runner: string) => boolean };
 };
@@ -18,9 +23,11 @@ export type LaneThreadRouting = Omit<DirectRouting, "lanes"> & {
  * Tries an unclaimed plain owner message (decision-toodo-cards.ts routeToodoOwnerMessage). Count all open matches
  * before checking eligibility: a paused or owner-driven lane still makes the thread ambiguous. A stored id preserves
  * the direct route on replay even when its lane has since closed (ci-follow.ts deliverLaneMessages reports that loss).
+ * A message with files goes to the lead, who ships them to the lane (`dori attach`); it withdraws the lane's done claim
+ * at once all the same.
  */
 export const routeLaneThreadMessage = async (routing: LaneThreadRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<InboundSide> => {
-  if (m.author !== "user" || m.place.kind !== "thread" || m.attachments.length || /^@(lead|dori)/i.test(m.body.trimStart())) return "lead";
+  if (m.author !== "user" || m.place.kind !== "thread" || /^@(lead|dori)/i.test(m.body.trimStart())) return "lead";
   const ref = toodoRef(m.place);
   const id = `owner-msg-${m.id}`;
   let message: LaneMessage | undefined;
@@ -43,10 +50,14 @@ export const routeLaneThreadMessage = async (routing: LaneThreadRouting, chat: (
           .map((lane) => [lane.key, lane])).values()];
         if (union.some((lane) => lane.conversation === "c")) {
           const lane = union[0];
-          if (union.length !== 1 || !lane || !c || statusOf(lane) !== "working" || !lane.pane || ownerDriven(lane)
+          if (union.length !== 1 || !lane || !c || !TAKES_MESSAGES.has(statusOf(lane)) || !lane.pane || ownerDriven(lane)
             || !lane.fileRun || lane.pendingFileRun || !c.runnerSupported(runnerOf(lane))) return "lead";
           if (lane.thread && lane.thread !== "none" && lane.thread !== ref) return "lead";
           if (lane.task !== undefined && thread.taskId !== undefined && lane.task !== thread.taskId) return "lead";
+          if (m.attachments.length) {
+            await routing.withdrawForFiles(lane.key);
+            return "lead";
+          }
           const caps = await chat().capabilities();
           if (!caps.effectKey || !caps.takeIds || !caps.statusLine || !c.runnerSupported(runnerOf(lane))) return "lead";
           const dori = laneCli(lane);

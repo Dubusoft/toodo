@@ -11,6 +11,7 @@ import { Registry, type Lane } from "../src/registry.ts";
 import { HC_INITIAL_CREDIT, HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
 import { watchRunnerScreen } from "../src/runner-screen-watch.ts";
 import { clearOwnerTakeovers, WebTerminals } from "../src/web-terminal.ts";
+import { terminalGone } from "./fakes.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
 // the attach reply and multiple frames in the same write.
@@ -145,7 +146,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string, task: number) => Promise<boolean>; log?: (line: string) => void } = {}) => {
+const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string) => Promise<boolean>; log?: (line: string) => void } = {}) => {
   const address = options.address ?? "t7";
   const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
   dirs.push(dir);
@@ -252,11 +253,11 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
 const text = (event: LaneTerminalOutput) => event.type === "data" ? new TextDecoder().decode(event.bytes) : "";
 
 test("confirmed disappearance closes the writer and watcher once and reports one lane end", async () => {
-  const ended: [string, number][] = [];
-  const t = await setup({ laneEnded: async (key, task) => { ended.push([key, task]); return true; } });
+  const ended: string[] = [];
+  const t = await setup({ laneEnded: async (key) => { ended.push(key); return true; } });
   await t.open();
   expect(await t.terminals.handle(watch)).toEqual({ ok: true });
-  t.ops.webTerminal = async () => { throw new Error(`RUNNER_WEB_TERMINAL_GONE ${manual.key}`); };
+  t.ops.webTerminal = async () => { throw terminalGone(manual.key); };
   const writerEnd = t.next((event) => event.type === "end" && event.lease === attach.lease);
   const watchEnd = t.next((event) => event.type === "end" && event.lease === watch.lease);
   await t.input(1, "eof");
@@ -265,7 +266,7 @@ test("confirmed disappearance closes the writer and watcher once and reports one
     { type: "end", lease: watch.lease, reason: "ended" },
   ]);
   expect(t.output.filter((event) => event.type === "end")).toHaveLength(2);
-  expect(ended).toEqual([[manual.key, 42]]);
+  expect(ended).toEqual([manual.key]);
 });
 
 // An autopilot lane: the same hc terminal as the fixture, opened by the supervisor instead of the owner.

@@ -83,7 +83,8 @@ describe("DoriConfigPanel", () => {
     renderPanel();
     await screen.findByRole("listitem", { name: "Default model" });
     expect(screen.queryByRole("combobox", { name: /language/i })).toBeNull();
-    expect(screen.queryByRole("listitem", { name: "Dori's language" })).toBeNull();
+    // Settings > General shows the Agent language, so the panel leaves out its key, which it would list by name.
+    expect(screen.queryByRole("listitem", { name: "ownerLanguage" })).toBeNull();
   });
 
   it("shows each key by its label in headed groups, with its name beside it", async () => {
@@ -116,7 +117,7 @@ describe("DoriConfigPanel", () => {
     openOptions(defaultModel);
     fireEvent.click(await screen.findByRole("option", { name: "x/two" }));
     await waitFor(() => expect(saved).toHaveBeenCalledWith({ key: "defaultModel", value: "x/two" }));
-    expect(await within(models).findByText("Saved. Dori applies it now, without a restart.")).toBeInTheDocument();
+    expect(await within(models).findByText("Saved. The agent applies it now, without a restart.")).toBeInTheDocument();
     expect(optionNames(defaultModel)).toEqual(["x/one", "x/two", "a/b"]);
 
     const leadModel = searchablePicker(models, "Lead model");
@@ -125,11 +126,11 @@ describe("DoriConfigPanel", () => {
     await waitFor(() => expect(saved).toHaveBeenLastCalledWith({ key: "leadModel", value: "" }));
   });
 
-  it("shows an unset default model as Dori's built-in default, with no choice to unset it", async () => {
+  it("shows an unset default model as the built-in default, with no choice to unset it", async () => {
     fetched.mockResolvedValue(view({ defaultModel: "" }));
     renderPanel();
     const defaultModel = searchablePicker(await screen.findByRole("listitem", { name: "Default model" }), "Default model");
-    expect(defaultModel).toHaveTextContent("Dori's built-in default");
+    expect(defaultModel).toHaveTextContent("Built-in default");
     openOptions(defaultModel);
     await screen.findByRole("option", { name: "x/two" });
     expect(optionNames(defaultModel)).toEqual(["x/one", "x/two"]);
@@ -178,7 +179,7 @@ describe("DoriConfigPanel", () => {
     expect(optionNames(effort)).toEqual(["Use the agent command's level", "Off", "Minimal", "Low", "Medium", "High", "Extra high", "Max"]);
     chooseOption(effort, "High");
     await waitFor(() => expect(saved).toHaveBeenCalledWith({ key: "leadThinking", value: "high" }));
-    expect(await screen.findByText("Saved. Dori applies it after its next restart.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved. The agent applies it after its next restart.")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Lead thinking effort" })).toHaveTextContent("High");
   });
 

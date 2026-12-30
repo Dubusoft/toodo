@@ -34,6 +34,9 @@ export type Config = {
   /** Whether the server password is taken over plain HTTP from a client on a private network
    * (`TOODO_PASSWORD_OVER_HTTP`: `private`, the default, or `off`). */
   readonly passwordOverPrivateHttp: boolean;
+  /** Whether text attachments of tasks are copied into documents on start (`TOODO_COPY_ATTACHMENTS`: `on`, the
+   * default, or `off`). */
+  readonly copyAttachments: boolean;
 };
 
 /** A socket address as Rust's `SocketAddr` parses it: `a.b.c.d:port` or `[v6]:port`. */
@@ -107,6 +110,10 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
   if (passwordOverHttp !== "private" && passwordOverHttp !== "off") {
     throw new Error(`TOODO_PASSWORD_OVER_HTTP ${debugString(passwordOverHttp)} is not private or off`);
   }
+  const copyAttachments = variable("TOODO_COPY_ATTACHMENTS") ?? "on";
+  if (copyAttachments !== "on" && copyAttachments !== "off") {
+    throw new Error(`TOODO_COPY_ATTACHMENTS ${debugString(copyAttachments)} is not on or off`);
+  }
   return {
     listen,
     dataDir,
@@ -116,5 +123,6 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
     pushGateway: parseGatewayUrl(variable("TOODO_PUSH_GATEWAY")),
     chatAgent: { name: name === undefined || name === "" ? DEFAULT_AGENT_NAME : name, avatarUrl: avatar ?? null },
     passwordOverPrivateHttp: passwordOverHttp === "private",
+    copyAttachments: copyAttachments === "on",
   };
 }

@@ -18,14 +18,12 @@ export const settings = {
     notifications: "Notifications",
     devices: "Account & devices",
     connections: "External AI connections",
-    dori: "Dori",
+    dori: "Agent",
     machines: "Work computers",
-    guidelines: "AI guidelines",
     backups: "Backup & restore",
     trash: "Trash",
-    advanced: "Advanced",
   },
-  groups: { mine: "My settings", data: "Data", advanced: "Advanced" },
+  groups: { mine: "My settings", ai: "AI", data: "Data" },
   theme: "Theme",
   themes: { light: "Light theme", dark: "Dark theme", system: "System theme" },
   version: "Version",
@@ -62,18 +60,23 @@ export const settings = {
       ios: "Open TestFlight with the account you test Toodo with, then install Toodo's newest build if it offers one.",
     },
   },
-  /** Server version: the update Dori's supervisor runs on the server's computer, its confirm step, and its card, with the Run, Back, state, exit code, and log texts of `machines`. */
+  /** The confirm step of a job that runs a command (a tool's install, the server's update), and a failed one's retry. */
+  jobs: { run: "Run", back: "Back", retry: "Try again" },
+  /** Server version: the update Dori's supervisor runs, its confirm step, and one line on how it goes. */
   serverUpdate: {
     action: "Update server",
     actionTo: (version: string) => `Update server to ${version}`,
-    confirm: "Update the server to the newest release of its channel? It restarts on the way, so the app loses its connection for a moment, and Dori's runners are updated too. The log shows here while it runs.",
-    jobTitle: "Server update",
-    autoJobTitle: "Automatic server update",
+    confirm: "Update the server to the newest release of its channel? It restarts on the way, so the app loses its connection for a moment, and the runners on your work computers are updated too.",
+    updating: "Updating the server…",
     reconnecting: "Reconnecting to the server…",
     succeeded: "The server is updated.",
     upToDate: "The server already runs the newest version; nothing was installed.",
-    /** Exit code 2: the new version is installed, but work after the install failed. */
-    degraded: "The new version is installed, but some work after the install failed. The log says what.",
+    failed: (reason: string) => (reason ? `The server could not be updated: ${reason}` : "The server could not be updated."),
+    /** The new version is installed, but work after the install failed. */
+    degraded: (reason: string) =>
+      reason ? `The new version is installed, but some work after the install failed: ${reason}` : "The new version is installed, but some work after the install failed.",
+    /** The button of a failed update, for screen readers. */
+    retry: "Try the server update again",
     noToken: "No access token for the Toodo server.",
     unreachable: "The server is not answering right now.",
     requestFailed: (status: number, detail: string) => `The server update request failed: HTTP ${status}${detail}`,
@@ -83,18 +86,20 @@ export const settings = {
   copiedCommand: "Copied",
   showHow: "Show how",
   updateCheckFailed: (error: string) => `Update check: ${error}`,
+  /** The heading of the section of Settings > General that holds the App language and the Agent language. */
+  language: "Language",
   appLanguage: "App language",
-  doriLanguage: "Dori's language",
+  agentLanguage: "Agent language",
   languageUnset: "Not set (the language of each message)",
   languageNames: { Korean: "Korean", English: "English" },
   displayTimeZone: "Date display time zone",
   displayTimeZoneDescription:
-    "Dates and times in the app are shown in this time zone. Not set: this device's time zone. Dori also uses it for the times it writes to you.",
+    "Dates and times in the app are shown in this time zone. Not set: this device's time zone. The agent also uses it for the times it writes to you.",
   timeZoneUnset: "Not set (this device's time zone)",
   timeZoneSearch: "Search time zones",
   timeZoneNoMatches: "No matching time zone",
-  savedNow: "Saved. Dori applies it now, without a restart.",
-  savedAfterRestart: "Saved. Dori applies it after its next restart.",
+  savedNow: "Saved. The agent applies it now, without a restart.",
+  savedAfterRestart: "Saved. The agent applies it after its next restart.",
   hintList: "Comma separated, or a JSON array.",
   hintJson: "JSON.",
   hintEnum: (values: string) => `One of ${values}.`,
@@ -109,9 +114,11 @@ export const settings = {
   configFile: "{path} on the server's host. Secrets stay in {env} and are never shown here.",
   configMissing: "The file does not exist yet; run {command} on the host first.",
   doriConfig: {
+    title: "Agent config file",
+    hostOnlyKeys: (count: number) => `Changed only on the host (${count})`,
     groups: { models: "Models", lanes: "Lanes", github: "GitHub & review", advanced: "Advanced (JSON)" },
     notSet: "Not set (built-in default)",
-    builtInDefault: "Dori's built-in default",
+    builtInDefault: "Built-in default",
     sameAsDefaultModel: "Same as default model",
     agentCommandLevel: "Use the agent command's level",
     thinkingLevels: { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" },
@@ -121,7 +128,7 @@ export const settings = {
     modelsIncomplete: (error: string) => `The model list may be incomplete: ${error}`,
     /** Each key of Dori's config in plain words. */
     keys: {
-      stateDir: { label: "State directory", description: "Where Dori keeps its state on the host." },
+      stateDir: { label: "State directory", description: "Where the agent keeps its state on the host." },
       leadCwd: {
         label: "Lead's working directory",
         description: "The directory the lead session works in. Local lanes started without a directory start there too.",
@@ -133,7 +140,7 @@ export const settings = {
       agentCommand: { label: "Agent command", description: "The command that starts each agent session." },
       defaultModel: {
         label: "Default model",
-        description: "The model lanes run on, and the lead too unless Lead model is set. Unset, Dori uses its built-in default.",
+        description: "The model lanes run on, and the lead too unless Lead model is set. Unset, the built-in default is used.",
       },
       leadModel: { label: "Lead model", description: "The model the lead session runs on when it should differ from the default model." },
       leadThinking: {
@@ -142,19 +149,18 @@ export const settings = {
       },
       leadArgs: { label: "Lead's extra arguments", description: "Arguments added to the agent command for the lead session only." },
       githubIssueAuthors: { label: "GitHub issue authors", description: "GitHub accounts whose new or reopened issues wake the lead." },
-      ownerLanguage: { label: "Dori's language", description: "The language Dori and its lanes write to you in." },
       laneRules: { label: "Lane rules", description: "Your rules that every new lane is given, one per item." },
       laneSandbox: { label: "Lane sandbox", description: "The command that wraps the agent command of every new local lane." },
       guardMachines: { label: "Guarded machines", description: "The machines the remote guard watches, each with the ssh target that reaches it." },
-      runners: { label: "Per-runner settings", description: "What Dori keeps for each runner, by machine name." },
+      runners: { label: "Per-runner settings", description: "What the agent keeps for each runner, by machine name." },
       secretCommands: {
         label: "Secret commands",
         description: "The operations dori secret run performs with secrets for lanes: each one's command, secrets, lanes, and repositories.",
       },
       placement: { label: "Placement", description: "Which machine each launch runs on." },
-      hooks: { label: "Hooks", description: "Commands Dori runs for thread replies and voice transcription." },
-      ciMergeBase: { label: "Merge base branch", description: "The only base branch Dori merges lane pull requests into." },
-      ignorePanes: { label: "Ignored panes", description: "Panes Dori's sweeps leave alone." },
+      hooks: { label: "Hooks", description: "Commands the agent runs for thread replies and voice transcription." },
+      ciMergeBase: { label: "Merge base branch", description: "The only base branch the agent merges lane pull requests into." },
+      ignorePanes: { label: "Ignored panes", description: "Panes the agent's sweeps leave alone." },
       autopilot: {
         label: "Autopilot",
         description: "How autopilot runs: its tick interval, quota threshold, merge base, and executor. It is always on; dori autopilot pause stops it.",
@@ -166,11 +172,6 @@ export const settings = {
       memoryLimits: {
         label: "Lead memory limits",
         description: "How large the lead's memory may grow: humanMaxKb (15), systemMaxTokens (30000), and triggerPct (80; past it the lead is woken at once).",
-      },
-      autoReport: { label: "Result reports", description: "Who tells you when a lane finishes." },
-      reportQuietLanes: {
-        label: "Lanes that report themselves",
-        description: "Lane name patterns (* matches anything) whose lanes post their own results: their finished work is recorded as reported, with no post and no report from the lead.",
       },
       laneConversation: {
         label: "Lanes that answer in their threads",
@@ -186,12 +187,12 @@ export const settings = {
       },
       ownerBannedTerms: {
         label: "Banned terms",
-        description: "Terms Dori's messages to you must not contain: a literal term (case-insensitive) or /pattern/flags. Unset uses the built-in list; an empty list turns the check off.",
+        description: "Terms the agent's messages to you must not contain: a literal term (case-insensitive) or /pattern/flags. Unset uses the built-in list; an empty list turns the check off.",
       },
     },
   },
   schedules: {
-    title: "Dori's routines",
+    title: "Routines",
     repeats: "Repeats",
     weekdays: "Days",
     day: "Day of the month",
@@ -213,19 +214,19 @@ export const settings = {
     resume: "Resume",
     pause: "Pause",
     remove: "Remove",
-    intro: "Things Dori does by itself at set times. Changes apply right away.",
-    askIntro: "To add a routine, ask Dori in the chat. Dori sets it up, and it shows here. For example:",
+    intro: "Things the agent does by itself at set times. Changes apply right away.",
+    askIntro: "To add a routine, ask the agent in the chat. It shows here once it is set up.",
     askExamplesLabel: "Example requests",
     askExamples: [
       "Every weekday at 9am, summarize my unread Gmail",
       "Every Monday at 8am, list this week's due tasks",
       "On the 1st of every month, sum up last month's finished tasks",
     ],
-    askDori: "Ask Dori",
-    loading: "Loading Dori's routines...",
-    unavailable: "Dori's routines show once Dori is running.",
-    empty: "No routines yet. Ask Dori below to set one up.",
-    list: "Dori's routines list",
+    askDori: "Ask the agent",
+    loading: "Loading routines...",
+    unavailable: "Routines show once the agent is running.",
+    empty: "No routines yet.",
+    list: "Routines list",
     am: "AM",
     pm: "PM",
     daySeparator: ", ",
@@ -251,29 +252,31 @@ export const settings = {
       second: (count: number) => count === 1 ? "Every second" : `Every ${count} seconds`,
     },
     editJob: (name: string) => `Edit ${name}`,
-    job: (name: string) => `Dori routine ${name}`,
+    job: (name: string) => `Routine ${name}`,
     waiting: (reason: string) => `Waiting for a ${reason}`,
     waitingRunner: (machine: string) => `Waiting for ${machine} to come online`,
     waitingHeavy: "Waiting for a free heavy-task slot",
+    waitingLeftover: "Waiting for the interrupted run to end",
+    rerunInterrupted: "Run again if a restart interrupts it",
+    rerunInterruptedHint: "It runs once more after the restart. When off, the agent only gets a notice. Leave it off if running twice could cause trouble.",
     confirmRemove: (name: string) => `Confirm removing ${name}`,
-    removePrompt: (name: string) => `Remove ${name}? It stops running; ask Dori to set it up again to bring it back.`,
+    removePrompt: (name: string) => `Remove ${name}? It stops running; ask the agent to set it up again to bring it back.`,
+    /** The More menu that holds a routine's actions. */
+    actionsOf: (name: string) => `Actions of ${name}`,
     runJob: (name: string) => `Run ${name} now`,
     resumeJob: (name: string) => `Resume ${name}`,
     pauseJob: (name: string) => `Pause ${name}`,
     removeNamed: (name: string) => `Remove ${name}`,
-    queued: (name: string) => `${name} runs when Dori next checks.`,
-    requestFailed: (status: number, detail: string) => `The request for Dori's routines failed: HTTP ${status}${detail}`,
+    queued: (name: string) => `${name} runs when the agent next checks.`,
+    requestFailed: (status: number, detail: string) => `The routines request failed: HTTP ${status}${detail}`,
     results: {
       ok: "Succeeded",
-      emitted: "Sent to Dori",
+      emitted: "Sent to the agent",
       failed: "Failed",
       unclear: "Result unclear",
       skipped: (count: number) => count === 1 ? "Skipped 1 missed run" : `Skipped ${count} missed runs`,
     },
     resultDetail: (raw: string) => `Details: ${raw}`,
-  },
-  guidelinesPanel: {
-    intro: "Rules and memory for the AI agents you connect: they read these, with a workspace's own guidelines, before working on its tasks. Agents can read them but not change them; you change them here.",
   },
   archivePanel: {
     intro: "Deleted workspaces and tasks wait here with their history and still count in the Review page's records and stats. Restore one to bring it back, or delete it permanently.",
@@ -418,10 +421,31 @@ export const settings = {
     disconnectServer: "Disconnect server",
     disconnectServerTitle: "Disconnect this server?",
     disconnectServerDescription:
-      "Your account has one server, the one this app opens; your other machines are Dori runners that work for it. To use another server, disconnect this one on toodo.dev, in your browser. Signing in then no longer opens it. Once the disconnect is finished, this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
+      "Your account has one server, the one this app opens; your other machines are runners that work for it. To use another server, disconnect this one on toodo.dev, in your browser. Signing in then no longer opens it. Once the disconnect is finished, this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
     disconnectServerAction: "Open toodo.dev",
     disconnectServerPending: "Finish disconnecting the server on toodo.dev. When it is done, return this app to its first screen.",
     disconnectServerFinished: "I disconnected it - go to first screen",
+  },
+  githubPanel: {
+    title: "GitHub",
+    intro: "The Toodo Connector for GitHub app tells the agent about pull request and CI changes. Agents open pull requests with gh on the computer they run on, and they are merged with gh on the Toodo server's machine.",
+    /** {command}: `toodo remote connect`, which links the server to the account. */
+    signedOut: "To connect GitHub, first link this server to your toodo.dev account: run {command} on the server's machine.",
+    notConnected: "Not connected.",
+    installations: "Connected GitHub accounts",
+    allRepositories: "All repositories",
+    noRepositories: "No repositories",
+    repositoriesUnavailable: "Repositories unavailable",
+    /** `names`: the first three by name; `more`: how many of the `count` repositories they leave out. */
+    repositories: (count: number, names: string, more: number) =>
+      `${count === 1 ? "1 repository" : `${count} repositories`}: ${names}${more > 0 ? ` and ${more} more` : ""}`,
+    manage: "Manage on GitHub",
+    manageNamed: (account: string) => `Manage on GitHub: ${account}`,
+    install: "Install on GitHub",
+    installAnother: "Add another GitHub account",
+    unavailable: "Connecting GitHub is unavailable right now.",
+    finishInstalling: "Finish installing on GitHub, choosing the repositories, then come back here.",
+    checkAgain: "Check again",
   },
   devicesPanel: {
     loading: "Loading devices…",
@@ -614,79 +638,82 @@ export const settings = {
   },
   doriPanel: {
     status: "Status",
-    lastReport: (age: string) => `Last report ${age} ago`,
-    checking: "Checking on Dori...",
+    checking: "Checking on the agent...",
     healthy: "Working normally",
-    unresponsive: "Dori isn't responding",
+    unresponsive: "The agent isn't responding",
     retry: "Try again",
-    notRunning: "Dori is not running on this server",
-    off: "Dori is turned off on this server",
+    notRunning: "The agent is not running on this server",
+    off: "The agent is turned off on this server",
     lanes: (count: number) => (count === 1 ? "1 task in progress" : `${count} tasks in progress`),
     noLanes: "No work in progress",
-    viewLanes: "View work in progress",
-    usageIntro: "How much of its AI accounts' limits Dori has used, as it last read them.",
+    /** Opens the Agents page, which lists the work in progress. */
+    openAgents: "Open the Agents page",
     details: "Details",
-    behavior: "How Dori works",
-    autoReportOptions: {
-      off: "Dori writes each report itself",
-      autopilot: "Autopilot results are reported automatically",
-      all: "Every result is reported automatically",
-    },
+    turnOn: "Turn on the agent",
+    /** {off}: TOODO_SUPERVISOR=off. */
+    how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with the agent on. From a checkout of the repository, run {setup} instead; if its toodo.service sets {off} (safe mode), remove that setting and restart the service. On each other computer that should run agents, run {runner}.",
+    /** {doctor}: dori doctor. */
+    setupPrerequisites:
+      "Every computer that runs agents also needs git and gh, both signed in to GitHub; {doctor} checks them. Agents work on GitHub with those sign-ins, and pull requests are merged with the gh sign-in of the Toodo server's machine. The Toodo Connector for GitHub app only sends updates: once this server is linked to your toodo.dev account, install it under GitHub in Settings > Account & devices.",
   },
   machines: {
-    intro: "The computer that runs Toodo and each computer Dori runs coding agents on. Only what needs your attention is shown.",
+    intro: "The computer that runs Toodo and each computer that runs coding agents. Only what needs your attention is shown.",
     addMachine: "Add a computer",
     noToken: "No access token for the Toodo server.",
     requestFailed: (status: number, detail: string) => `The machines request failed: HTTP ${status}${detail}`,
     loading: "Asking the machines...",
-    doriOff: "Dori is not running here, so its computers cannot be shown.",
+    doriOff: "The agent is not running here, so its computers cannot be shown.",
     list: "Work computers",
-    empty: "Dori has not reported any machine yet.",
+    empty: "No work computer has been reported yet.",
     host: "This server",
     here: "this server",
     machine: (label: string) => `Work computer ${label}`,
     states: { connected: "Connected", stale: "Not responding", offline: "Offline", lost: "Lost", revoked: "Revoked" },
     runnerVersion: (version: string) => `runner ${version}`,
-    /** The names a computer's tools are shown by: hc, omo and gh are internal names. */
-    toolNames: { hc: "Dori's work tool", omo: "AI agent tool", git: "git", gh: "GitHub tool" },
+    /** The names a computer's tools are shown by: hc and omo are internal names. */
+    toolNames: { hc: "Work tool", omo: "AI agent tool", git: "git", gh: "GitHub CLI (gh)" },
     notInstalled: (tool: string) => `${tool} not installed`,
     toolsUnknown: (reason: string) => `Could not check this computer's tools: ${reason}`,
     details: "Technical details",
     /** A computer's OS by the platform id Dori reports; an id not named here is shown as is. */
     osNames: { darwin: "macOS", linux: "Linux", win32: "Windows" } as Record<string, string>,
     /**
-     * git and gh on a machine card. A hint names where to run its command ({machine}: "this server" or a runner's label)
-     * and fills in the command ({command}, {xcode}, {brew}: gh auth login, brew install gh, xcode-select --install, ...)
-     * or a download page ({link}).
+     * git and gh on a machine card, which lanes push their work and open pull requests with. A hint names where to run its command ({machine}: "this server" or a runner's label) and fills in
+     * the command ({command}, {xcode}, {brew}: sudo apt install git, xcode-select --install, brew install git; {login},
+     * {setup}: gh auth login, gh auth setup-git) or a download page ({link}).
      */
     github: {
-      why: "Agents commit, push and open pull requests with git and the GitHub tool.",
-      signedIn: "Signed in to GitHub",
-      signedOut: "Not signed in to GitHub",
+      why: "Agents commit and push their work with git.",
       installGit: {
         darwin: "Install git on {machine} with {xcode} or {brew}.",
         linux: "Install git on {machine} with {command}, or with the package manager of its distribution.",
         other: "Install git on {machine} from {link}.",
       },
-      installGh: {
-        darwin: "Install the GitHub tool on {machine} with {command}.",
-        linux: "Install the GitHub tool on {machine} by following {link}.",
-        other: "Install the GitHub tool on {machine} from {link}.",
-      },
-      linuxGuide: "the Linux install guide",
-      login: "Run {command} on {machine} to sign in to GitHub. This screen updates by itself, or the next time it is opened.",
+      signedOut: (tool: string) => `${tool} not signed in to GitHub`,
+      ghWhy: "Agents open pull requests with it, and they are merged with it on the Toodo server's machine.",
+      installGh: "Install it on {machine} from {link}, then run {login} there.",
+      signInGh: "Run {login} on {machine}.",
+      pushWhy: "Agents on this computer cannot push their work to repositories that use an HTTPS address.",
+      signInGit: "Run {login} on {machine}, then {setup}.",
     },
     install: (tool: string) => `Install ${tool}`,
     update: (tool: string) => `Update ${tool}`,
-    confirmInstall: (tool: string, machine: string) => `Install ${tool} on ${machine}? The log shows here while it runs.`,
-    confirmUpdate: (tool: string, machine: string) => `Update ${tool} on ${machine} to its newest release? The log shows here while it runs.`,
+    confirmInstall: (tool: string, machine: string) => `Install ${tool} on ${machine}?`,
+    confirmUpdate: (tool: string, machine: string) => `Update ${tool} on ${machine} to its newest release?`,
+    /** In place of a tool's button: that its install or update runs, or why it failed. */
+    installing: (tool: string) => `Installing ${tool}…`,
+    updating: (tool: string) => `Updating ${tool}…`,
+    installFailed: (tool: string, reason: string) => `${tool} could not be installed${reason ? `: ${reason}` : "."}`,
+    updateFailed: (tool: string, reason: string) => `${tool} could not be updated${reason ? `: ${reason}` : "."}`,
+    /** The button of a failed install or update, for screen readers. */
+    retryTool: (tool: string) => `Try ${tool} again`,
     jobsUnavailable: {
       "runner-outdated": "Installing and updating tools here needs a newer runner. Run toodo update on the Toodo server; it upgrades its runners.",
       "unsupported-os": "On Windows, tools are installed and updated on that computer itself, not from here.",
     },
-    run: "Run",
-    back: "Back",
     accounts: "AI sign-ins",
+    /** Beside the title of a computer's folded AI sign-ins. */
+    accountCount: (count: number) => (count === 1 ? "1 account" : `${count} accounts`),
     accountsOf: (machine: string) => `AI provider sign-ins on ${machine}`,
     noneSignedIn:
       "No AI account is signed in on this computer yet, so agents cannot work here. Sign in with a subscription you already have, such as Claude Pro/Max or ChatGPT Plus/Pro.",
@@ -715,15 +742,59 @@ export const settings = {
     signInNeeded: "Needs sign-in",
     signInRejected: (names: string) =>
       `Agents cannot use ${names}: its sign-in expired and could not be refreshed, or the provider rejected it. Agents on this computer fail until you sign in again.`,
+    /** An account the AI agent tool passes over for now, as at a usage limit. */
+    accountLimited: "Limited for now",
+    accountNeeds: { oauth: "Needs sign-in", api_key: "Needs a new key" },
+    /** Under an account that must sign in again, by how its provider signs in. */
+    accountRejected: {
+      oauth: "Agents cannot use this account until you sign in again: its sign-in expired, or the provider rejected it.",
+      api_key: "Agents cannot use this key until you replace it: the provider rejected it.",
+    },
+    /** Under an account set by an environment variable, in place of its buttons; `name` is the variable when known. */
+    environmentAccount: (name: string | null) =>
+      `${name ? `Set by ${name}` : "Set by an environment variable"} on that computer, so it can be neither signed in again nor removed here. Change it on that computer.`,
+    accountsOfProvider: (provider: string) => `Accounts of ${provider}`,
+    /** The names of an account's buttons for screen readers. */
+    accountActions: {
+      signInAgain: (account: string, provider: string) => `Sign in to ${provider} as ${account} again`,
+      replaceKey: (account: string, provider: string) => `Replace the ${provider} API key of ${account}`,
+      remove: (account: string, provider: string) => `Remove ${account} from ${provider}`,
+    },
+    removeAccount: {
+      action: "Remove",
+      removing: "Removing...",
+      title: (account: string, machine: string) => `Remove ${account} from ${machine}?`,
+      /**
+       * What the removal does to the agents there: another account of the provider is left, only other providers' are,
+       * or none.
+       */
+      effects: {
+        sibling: (account: string, provider: string, machine: string) =>
+          `${machine} forgets the ${provider} account ${account}. Agents working with it switch to another ${provider} account from their next request; a request being answered now may fail.`,
+        lastOfProvider: (account: string, provider: string, machine: string) =>
+          `${machine} forgets the ${provider} account ${account}. No other ${provider} account works there, so agents working with it may stop until you sign in to one.`,
+        last: (account: string, provider: string, machine: string) =>
+          `${machine} forgets the ${provider} account ${account}. No other AI account works there, so running agents stop at their next request and no agent can work there until you sign in again.`,
+      },
+      failed: (reason: string) => `The account could not be removed${reason ? `: ${reason}` : "."}`,
+    },
     signIn: (provider: string) => `Sign in to ${provider}`,
     signInAgain: (provider: string) => `Sign in to ${provider} again`,
     enterKey: (provider: string) => `Enter an API key for ${provider}`,
     replaceKey: (provider: string) => `Replace the API key for ${provider}`,
     continueSignIn: (provider: string) => `Continue the sign-in to ${provider}`,
+    addAccount: (provider: string) => `Add an account to ${provider}`,
+    addKey: (provider: string) => `Add an API key for ${provider}`,
     /**
      * What a provider's button shows: its row names the provider, and the labels above name both for screen readers.
      */
-    actions: { signIn: "Sign in", signInAgain: "Sign in again", enterKey: "Enter key", replaceKey: "Replace key", continueSignIn: "Continue sign-in" },
+    actions: {
+      signIn: "Sign in", signInAgain: "Sign in again", enterKey: "Enter key", replaceKey: "Replace key", continueSignIn: "Continue sign-in",
+      addAccount: "Add account", addKey: "Add key",
+    },
+    /** Over an OAuth sign-in in its dialog while it adds one more account to a provider that holds some already. */
+    addAccountNote:
+      "Your browser may still be signed in to one of the accounts already listed. Sign in with the account you want to add, or open the sign-in page in a private window: signing in with a listed account adds no new one.",
     keyReplacesOAuth: "Each provider keeps one kind of sign-in: a key replaces this provider's sign-in (it is backed up first).",
     blocked: {
       "device-code-hidden":
@@ -733,19 +804,11 @@ export const settings = {
     },
     loginsUnknown:
       "Cannot tell which AI accounts are signed in here: the AI agent tool did not answer, or this runner needs an update (toodo update on the Toodo server upgrades it).",
-    jobs: "Recent jobs",
-    jobTitle: {
-      install: (tool: string) => `Install or update ${tool}`,
-      login: (provider: string) => `${provider} sign-in`,
-      runner: (label: string) => `Add ${label}`,
-    },
-    jobOn: (machine: string) => `on ${machine}`,
-    jobStates: { running: "Running", succeeded: "Done", failed: "Failed", cancelled: "Stopped" },
-    jobLog: (title: string) => `Log of ${title}`,
-    /** The disclosure a job's log, which starts with the command it ran, is folded under unless the job failed. */
-    showLog: "Log",
-    stop: "Stop",
-    exitCode: (code: number) => `exit code ${code}`,
+    signInTitle: (provider: string, account: string | null) => `${provider} sign-in${account === null ? "" : ` (${account})`}`,
+    /** Cancel of a running sign-in, for screen readers, and what it shows until the sign-in has ended. */
+    cancelSignIn: (provider: string) => `Cancel the ${provider} sign-in`,
+    cancellingSignIn: "Canceling...",
+    signInFailed: (reason: string) => (reason ? `The sign-in failed: ${reason}` : "The sign-in failed."),
     nowVersion: (tool: string, version: string) => `${tool} is now ${version}.`,
     signInPreparing: "Preparing the sign-in...",
     signInOpen:
@@ -753,17 +816,10 @@ export const settings = {
     signInApprove: "Open the sign-in page on any device and approve the sign-in there; it finishes here by itself.",
     openSignIn: "Open the sign-in page",
     answerForm: "Finish the sign-in",
-    keyNote: "The key goes to the AI agent tool on that computer only. It is not shown, logged or kept here.",
+    keyNote: "The key goes to the AI agent tool on that computer only. It is not shown or kept here.",
     sendAnswer: "Send",
     signInWaiting: "Waiting for the sign-in...",
     signedInNow: (provider: string) => `${provider} is signed in.`,
-    config: "Runner settings",
-    configWhere: "{path}. The runner applies a saved change itself, without a restart.",
-    configAbsent: "The file does not exist yet; saving a key creates it with that key alone.",
-    configElsewhere: "This runner's settings are changed on that machine, with dori runner setup.",
-    savedApplied: "Saved. The runner applies it now, without a restart.",
-    machineOnly: "Changed only on that machine, with dori runner setup.",
-    machineOnlyKeys: (count: number) => `Changed only on that machine (${count})`,
     /**
      * A work computer's AI models by category: the model and reasoning level the AI agent tool gives each category of
      * work it delegates, as its ~/.omo/omo.jsonc ({path}) sets them.
@@ -783,28 +839,12 @@ export const settings = {
         `The file also lists ${count === 1 ? "a fallback model" : `${count} fallback models`} for this category. Saving here replaces the whole list with the model above.`,
       saved: "Saved.",
     },
-    runnerAdded: (label: string) => `${label} is installed. It shows in the list once this server reaches it.`,
     add: {
       remoteNeeded:
         "Link this server to your toodo.dev account (run toodo remote connect on it) to add a computer: the commands then reach this server through toodo.dev from any network.",
       relayUnavailable: (error: string) => `It connects on the LAN or Tailscale only: it could not connect through toodo.dev (${error}).`,
       methods: { paste: "Paste a command" },
       label: "Name",
-      problems: {
-        "target-invalid": "That is not an ssh target. Write user@host, or a Host from this server's ~/.ssh/config.",
-        "label-invalid": "That name cannot be used. Use letters, digits, dots, dashes and underscores, and not local.",
-        "label-taken": "Another computer already has that name. Pick another one.",
-        unreachable:
-          "This server cannot reach it over ssh. Check that the computer is on, that the address is right, and that this server's ssh key is in its ~/.ssh/authorized_keys.",
-        unsupported: "That system cannot take a runner. Linux, macOS and Windows 10 (1809 or later) can.",
-        "no-bun": "Bun is missing there. Install it from bun.sh so that it is on the PATH, then check again.",
-        "no-hc": "hc could not be installed there. On that computer, run {command}, then try again.",
-        "not-private":
-          "Its address is not on a private network. Dori reaches runners only over the LAN or Tailscale: put both computers on the same network or on Tailscale, and use that address.",
-        "enroll-failed": "The new computer could not enroll with this server. Try again; if it fails again, run dori doctor on this server.",
-        "install-failed": "The install failed. The log says where.",
-      },
-      detail: (detail: string) => `Details: ${detail}`,
       pasteIntro:
         "Paste one of these commands into a terminal on the new computer, on any network. It installs the runner and finishes once this server has connected to it. A command works once, within 10 minutes.",
       pasteLabelHelp: "How Dori and the lanes call this computer. The commands follow a new name by themselves.",
@@ -819,12 +859,12 @@ export const settings = {
   },
   secrets: {
     title: "Work secret keys",
-    intro: "The tokens and keys Dori's lanes use for their work, such as GH_TOKEN. A saved value is never shown again: only a masked form of it is listed.",
+    intro: "The tokens and keys agents use for their work, such as NPM_TOKEN. A saved value is never shown again: only a masked form of it is listed.",
     loading: "Reading the secret keys...",
     empty: "No secret keys yet.",
     list: "Secret keys",
     storeError: (code: string) => `The secrets cannot be read (${code}).`,
-    unavailable: "This server's host cannot list Dori's secret keys yet. Update Toodo on the host.",
+    unavailable: "This server's host cannot list the secret keys yet. Update Toodo on the host.",
     serverOnly: "Can be changed only on the server computer.",
     unreadable: "Cannot be read",
     updated: "Updated {at}",
@@ -841,7 +881,7 @@ export const settings = {
     keep: "Keep",
     add: "Add a secret key",
     name: "Name",
-    nameHint: "Upper case letters, digits and _, starting with a letter, such as GH_TOKEN.",
+    nameHint: "Upper case letters, digits and _, starting with a letter, such as NPM_TOKEN.",
     nameInvalid: "Use only upper case letters, digits and _, starting with a letter, at most 64 characters.",
     nameTaken: "A secret of this name exists: replace it in the list instead.",
     value: "Value",
@@ -853,50 +893,30 @@ export const settings = {
     replaced: (name: string) => `Replaced ${name}.`,
     deleted: (name: string) => `Deleted ${name}.`,
   },
-  advanced: {
-    intro: "Details for whoever runs the Toodo server and Dori. Nothing here is needed for everyday use.",
-    supervisor: "Dori status in full",
-    doriConfig: "Dori config file",
-    turnOnDori: "Turn on Dori",
-    how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
-    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
-    setupPrerequisites:
-      "Every computer that runs agents also needs git and the GitHub CLI (gh), with gh signed in to GitHub: install gh from {site}, then run {login} there. {doctor} checks both.",
-    hostOnlyKeys: (count: number) => `Changed only on the host (${count})`,
-    differentServer: "Use a different server",
-    differentServerIntro: "This app forgets the server it opens and goes back to the first sign-in screen. The server keeps its data.",
-    differentServerTitle: "Use a different server?",
-    differentServerAction: "Forget this server",
+  /** Account & devices, in an app that reaches its server through the relay: the way to a different server. */
+  differentServer: {
+    label: "Use a different server",
+    intro: "This app forgets the server it opens and goes back to the first sign-in screen. The server keeps its data.",
+    title: "Use a different server?",
+    action: "Forget this server",
   },
   supervisorPanel: {
+    usageIntro: "How much of its AI accounts' limits Dori has used, as it last read them.",
     readingQuota: "Reading the quota...",
-    screen: "Recent screen",
     readingScreen: "Reading the screen...",
     waiting: "Waiting for Dori's first report...",
-    advanced: "Details",
     notConnected: "Dori is not connected. This server runs without Dori.",
-    notConnectedAdvanced: "A release install runs Dori with the server (toodo init sets it up); a checkout runs it in toodo.service.",
     off: "Dori is off on this server.",
-    offAdvanced:
-      "A release install turns it on with toodo init; a checkout runs it unless toodo.service sets TOODO_SUPERVISOR=off (safe mode), so remove that setting and restart the service.",
     notResponding: (retryMinutes: number | null) =>
       `Dori isn't responding. It will try again ${retryMinutes === null ? "shortly" : `in ${retryMinutes} min`}.`,
-    notRespondingAdvanced: (state: string) =>
-      `State: ${state}. Check journalctl --user -u toodo.service or run toodo doctor.`,
-    empty: "No work in progress.",
-    status: "Status",
     streamEnded: "The status stream ended.",
     seconds: (amount: number) => `${amount} s`,
     minutes: (amount: number) => `${amount} min`,
     hours: (amount: number) => `${amount} h`,
     quotaFailure: (error: string) => `Quota lookup failed: ${error}`,
-    lane: (key: string) => `Lane ${key}`,
     screenFailure: (error: string) => `The screen could not be read: ${error}`,
     screenOf: (key: string) => `Recent screen of ${key}`,
     stale: (age: string) => `Dori has not reported for ${age}.`,
-    updated: (age: string) => `Updated ${age} ago.`,
-    lanes: (count: number) => `Work in progress (${count})`,
-    page: (page: number) => `Status page ${page}`,
     streamFailed: (status: number) => `The status stream failed: HTTP ${status}`,
     fiveHour: "5-hour limit",
     weekly: "Weekly limit",

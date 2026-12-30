@@ -11,6 +11,7 @@ import { Backups } from "../commands/backup.ts";
 import { ChatState } from "../commands/chat.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
 import { FakeGateway, FakeTransport, testGateway, testPush } from "../push/testing.ts";
+import { PushWorker } from "../push/worker.ts";
 import { openConnections } from "../storage/database.ts";
 import { Storage } from "../storage/storage.ts";
 import { createDatabase } from "../storage/testing.ts";
@@ -21,6 +22,7 @@ import { Services } from "./services.ts";
 import type { MachineBridge, MachineJobFeed } from "./machines.ts";
 import type { RemoteBridge } from "./remote.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
+import type { ReviewSummaryBridge } from "./review-summary-request.ts";
 import type { ScheduleBridge } from "./supervisor-schedules.ts";
 import type { ServerUpdateBridge } from "./server-update.ts";
 
@@ -53,11 +55,13 @@ export type TestServerOptions = {
   clientMetadata?: ClientMetadataFetcher;
   /** The supervisor's scheduled jobs, as the host hands them over. */
   schedules?: ScheduleBridge;
+  /** The orders for review summaries, as the host hands them over. */
+  reviewSummary?: ReviewSummaryBridge;
   /** Manual lanes, their terminals, and their conversations, as the host hands them over. */
   lanes?: LaneBridge;
   doriConfig?: DoriConfigStore;
   doriSecrets?: DoriSecretStore;
-  /** Settings > Dori, as the host hands it over, and the jobs the supervisor sends. */
+  /** Settings > Agent, as the host hands it over, and the jobs the supervisor sends. */
   machines?: MachineBridge;
   machineJobs?: MachineJobFeed;
   /** This server's own addresses for a pasted command. */
@@ -71,6 +75,8 @@ export type TestServerOptions = {
   /** Whether native notifications go through the fake gateway; on unless `false`
    * (`TOODO_PUSH_GATEWAY=off`). */
   nativePush?: boolean;
+  /** Whether announced chat changes notify the devices; not unless `true`. */
+  notify?: boolean;
   /** `Config.passwordOverPrivateHttp`; on unless given. */
   passwordOverPrivateHttp?: boolean;
 };
@@ -109,6 +115,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
   const transport = new FakeTransport();
   const gateway = new FakeGateway();
   let url = "";
+  const push = await testPush(transport, undefined, options.nativePush === false ? null : await testGateway(gateway));
   const services = new Services({
     storage: new Storage(connections.writer),
     reader: new Storage(connections.reader),
@@ -116,8 +123,8 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     backups: Backups.load(dir),
     events: new EventLog("ab12"),
     mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null, lastAgentAt: null },
-    push: await testPush(transport, undefined, options.nativePush === false ? null : await testGateway(gateway)),
-    pushWorker: null,
+    push,
+    pushWorker: options.notify === true ? new PushWorker(connections.writer, push, () => []) : null,
     chat: new ChatState({ name: "Agent", avatarUrl: null }),
     attachmentDir: join(dir, "attachments"),
     restoreLimit: options.restoreLimit,
@@ -130,6 +137,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     webDir: options.webDir ?? null,
     clientMetadata: options.clientMetadata ?? noClientMetadata,
     ...(options.schedules ? { schedules: options.schedules } : {}),
+    ...(options.reviewSummary ? { reviewSummary: options.reviewSummary } : {}),
     ...(options.lanes ? { lanes: options.lanes } : {}),
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
@@ -196,6 +204,8 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     close() {
       server.stop(true);
       remote.stop(true);
+      // Aborts a removal still waiting for the gateway, so it does not use the closed database.
+      void services.nativeRegistrations.close();
       connections.close();
     },
   };

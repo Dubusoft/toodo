@@ -5,6 +5,8 @@ import { Button } from "@/components/button";
 import { When } from "@/components/when";
 import { AstryxI18n, fill, useI18n } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
+import { tonePanel } from "@/lib/status-styles";
+import { cn } from "@/lib/utils";
 import { reachability, retryNow, signInExpired, subscribeReachability, unreachableCause } from "@/web/connection";
 
 /**
@@ -32,16 +34,21 @@ function OfflineBanner({ retrying }: { retrying: boolean }) {
   // Only a reload signs in to the proxy again, so waiting for an answer would never end.
   const signIn = navigator.onLine && signInExpired();
   const loadedAt = useQueryClient().getQueryState(queryKeys.tasks)?.dataUpdatedAt;
-  // From `md` up the sidebar stays beside the main column, so the banner centres over that column, clear of the
-  // account row at the sidebar's foot; on a phone it spans the screen. It keeps clear of the home indicator, and the
-  // page and the drawer keep room to show their ends above it (`App.tsx`).
+  // The toast sits at the top centre of the screen, in the update offer's place (`update-banner.tsx`), which gives way
+  // to it meanwhile: on a phone below the header's menu button and under the drawer's z-30 backdrop; from md up 1rem
+  // below the top edge, over the page header and above the sidebar.
   return (
     <div
       role="alert"
-      className="fixed inset-x-2 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-500 bg-amber-100 p-3 text-sm text-amber-950 shadow-md md:left-[calc(var(--sidebar-width)+0.5rem)] dark:bg-amber-950 dark:text-amber-100"
+      data-connection-toast
+      className={cn(
+        "fixed inset-x-2 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
+        "md:top-[calc(1rem+env(safe-area-inset-top))] md:z-50",
+        tonePanel.attention,
+      )}
     >
       <WifiOff aria-hidden className="size-4 shrink-0" />
-      <div className="break-words-keep min-w-0 flex-1">
+      <div className="break-words-keep min-w-0 flex-1 basis-48">
         <p className="font-medium">
           {signIn ? copy.signIn : copy.unreachable}
         </p>

@@ -14,18 +14,18 @@ import { channelOf } from "../../server/src/commands/updates.ts";
 import { inCompiledBinary, VERSION } from "../../server/src/surface/version.ts";
 import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import { GitHubFeed } from "./github-feed.ts";
-import { GitHubTokenBroker } from "./github-token.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import { DirectListener, type DirectState } from "./relay/direct.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
 import { defaultDataDirs, doriMaxAge, gatewayProbe, healthcheckPaths, healthcheckSwitch, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
+import type { LaneEndedMessage } from "./protocol.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
 import { errorMessage } from "./util.ts";
 
 /** Whether this runs as the binary `bun build --compile` made rather than from a checkout. */
-export const COMPILED = inCompiledBinary(import.meta.url);
+const COMPILED = inCompiledBinary(import.meta.url);
 
 /** A file of the repository by its path from the root. `bun build --compile` puts the bundle at the binary's root
  * and the extra entry points under it by their path from the repository root (scripts/build-binary.sh). */
@@ -36,20 +36,20 @@ const SUPERVISOR_WORKER = "dori/skills/dori-mode/scripts/src/supervise-worker.ts
  * The supervisor Worker's entry. A release loads it from Dori's source in the bundle's dori-src/, with the dependencies
  * `toodo init` installed there (host/src/dori-install.ts); the binary itself does not carry it.
  */
-export const SUPERVISOR_ENTRY = COMPILED
+const SUPERVISOR_ENTRY = COMPILED
   ? pathToFileURL(join(dirname(process.execPath), "..", "dori-src", SUPERVISOR_WORKER))
   : repositoryFile(SUPERVISOR_WORKER);
 /** Dori's config file for the Settings page, loaded by URL like the Worker entry so Dori's code stays out of the host's. */
-export const DORI_CONFIG_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/config-edit.ts");
+const DORI_CONFIG_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/config-edit.ts");
 
 /** The config file Dori reads (`DORI_CONFIG`, else `~/.dori/config.json`), as the core serves it. */
-export const loadDoriConfigStore = async (entry: URL = DORI_CONFIG_EDIT): Promise<DoriConfigStore> => {
+const loadDoriConfigStore = async (entry: URL = DORI_CONFIG_EDIT): Promise<DoriConfigStore> => {
   const module = (await import(entry.href)) as { readonly doriConfigStore: () => DoriConfigStore };
   return module.doriConfigStore();
 };
 
 /** Dori's secret store for the Settings page, loaded by URL like the config file. */
-export const DORI_SECRETS_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/secrets-edit.ts");
+const DORI_SECRETS_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/secrets-edit.ts");
 
 /** The secrets Dori hands to lanes, as the core lists and changes them; the core never sees a value. */
 export const loadDoriSecretStore = async (entry: URL = DORI_SECRETS_EDIT): Promise<DoriSecretStore> => {
@@ -57,7 +57,7 @@ export const loadDoriSecretStore = async (entry: URL = DORI_SECRETS_EDIT): Promi
   return module.doriSecretStore();
 };
 
-export type CoreFetch = (request: Request, server: Server<undefined>) => Response | Promise<Response>;
+type CoreFetch = (request: Request, server: Server<undefined>) => Response | Promise<Response>;
 
 export type HostOptions = {
   readonly listen: { readonly hostname: string; readonly port: number };
@@ -66,7 +66,6 @@ export type HostOptions = {
   /** The supervisor Worker's entry, or `off` for safe mode: the core alone. */
   readonly supervisor: URL | string | "off";
   readonly tunables?: Partial<SupervisorTunables>;
-  readonly githubTokens?: GitHubTokenBroker["tokens"];
   readonly log?: (line: string) => void;
   /** The relay uplink's state, when the host keeps one. */
   readonly relay?: () => RelayState;
@@ -113,7 +112,7 @@ export const startHost = (options: HostOptions): Host => {
   const supervisor = options.supervisor === "off"
     ? undefined
     : new SupervisorHost(workerSpawner(options.supervisor), {
-      tunables: options.tunables, githubTokens: options.githubTokens,
+      tunables: options.tunables,
     });
   supervisor?.on((event) => { log(eventLine(event)); });
   const status = (): HostStatus => ({
@@ -193,10 +192,10 @@ export const parseRelay = (value: string | undefined): string | "off" => {
 };
 
 /** The direct listener's address when `TOODO_DIRECT` is unset: every interface, on the port after the core's. */
-export const DEFAULT_DIRECT = { hostname: "0.0.0.0", port: 47618 } as const;
+const DEFAULT_DIRECT = { hostname: "0.0.0.0", port: 47618 } as const;
 
 /** `TOODO_DIRECT`: the direct listener's `a.b.c.d:port` or `[v6]:port`, {@link DEFAULT_DIRECT} when unset, or `off`. */
-export const parseDirect = (value: string | undefined): { readonly hostname: string; readonly port: number } | "off" => {
+const parseDirect = (value: string | undefined): { readonly hostname: string; readonly port: number } | "off" => {
   if (value === undefined || value === "") return DEFAULT_DIRECT;
   if (value === "off") return "off";
   const match = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[([0-9A-Fa-f:.]+)\]):(\d{1,5})$/.exec(value);
@@ -230,6 +229,8 @@ export const runHost = async (): Promise<void> => {
   let core: Core;
   // The core is served before the host starts the supervisor; its scheduled-jobs requests reach the Worker once it runs.
   let supervisor: SupervisorHost | undefined;
+  // The core listens for ended lanes as it opens, before the supervisor exists.
+  const laneEnds = new Set<(event: LaneEndedMessage) => void>();
   // The core's remote port: a free loopback port, opened for the first request the relay uplink forwards.
   let remotePort: Server<undefined> | null = null;
   const remotePortNumber = async () => {
@@ -249,15 +250,28 @@ export const runHost = async (): Promise<void> => {
       remote,
       ...(mode === "off" ? {} : {
         schedules: (request) => supervisor?.schedules(request) ?? Promise.reject(new Error("the supervisor has not started")),
+        reviewSummary: {
+          connected: () => supervisor?.snapshot().state === "running",
+          request: (order) => supervisor?.reviewSummary(order) ?? Promise.reject(new Error("the supervisor has not started")),
+        },
         machines: (request) => supervisor?.machines(request) ?? Promise.reject(new Error("the supervisor has not started")),
         lanes: {
           stage: (request) => supervisor?.manualStart(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          machines: (request) => supervisor?.laneMachines(request) ?? Promise.reject(new Error("the supervisor has not started")),
           discard: (request) => supervisor?.manualDiscard(request) ?? Promise.reject(new Error("the supervisor has not started")),
-          end: (request) => supervisor?.manualEnd(request) ?? Promise.reject(new Error("the supervisor has not started")),
-          onEnded: (listener) => supervisor?.onManualLaneEnded((event) => listener(event, event.cause)) ?? (() => {}),
+          ofTask: (request) => supervisor?.taskLanes(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          end: (request) => supervisor?.endLane(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          onEnded: (listener) => {
+            const hear = (event: LaneEndedMessage) => { listener(event, event.cause); };
+            laneEnds.add(hear);
+            return () => { laneEnds.delete(hear); };
+          },
           terminal: (request) => supervisor?.terminal(request) ?? Promise.reject(new Error("the supervisor has not started")),
           conversation: (request) => supervisor?.conversation(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          toolOutput: (request) => supervisor?.toolOutput(request) ?? Promise.reject(new Error("the supervisor has not started")),
           dir: (request) => supervisor?.dir(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          commands: (request) => supervisor?.commands(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          file: (request) => supervisor?.file(request) ?? Promise.reject(new Error("the supervisor has not started")),
           send: (request) => supervisor?.send(request) ?? Promise.reject(new Error("the supervisor has not started")),
           answer: (request) => supervisor?.answer(request) ?? Promise.reject(new Error("the supervisor has not started")),
           onOutput: (listener) => supervisor?.onTerminalOutput(listener) ?? (() => {}),
@@ -285,9 +299,7 @@ export const runHost = async (): Promise<void> => {
   const direct = relay === undefined || directListen === "off"
     ? undefined
     : new DirectListener({ listen: directListen, hostId: relay.state.hostId, identity: relay.identity, forward });
-  const broker = mode === "off" ? undefined : new GitHubTokenBroker({ service, remote });
   const host = startHost({
-    githubTokens: broker?.tokens,
     listen: config.listen,
     core: core.fetch,
     supervisor: mode === "off" ? "off" : SUPERVISOR_ENTRY,
@@ -314,7 +326,6 @@ export const runHost = async (): Promise<void> => {
     void health?.stop();
     relay?.stop();
     githubFeed?.stop();
-    broker?.stop();
     direct?.setOn(false);
     void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
@@ -325,6 +336,7 @@ export const runHost = async (): Promise<void> => {
   process.on("SIGINT", stop);
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
+  supervisor?.onLaneEnded((event) => { for (const hear of laneEnds) hear(event); });
   core.listening(Number(host.url.port));
   void remote.resume();
   githubFeed?.start();

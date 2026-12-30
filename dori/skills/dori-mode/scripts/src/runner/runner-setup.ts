@@ -50,7 +50,7 @@ const REMOTE_TIMEOUT_MS = 30_000;
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 
 /** POSIX sh: print the file, or the absent sentinel. */
-export const posixReadScript = (): string => [
+const posixReadScript = (): string => [
   RUNNER_DIR_SH,
   `f="$R/${POLICY_FILE}"`,
   `if [ -f "$f" ]; then cat "$f"; else echo ${REMOTE_ABSENT}; fi`,
@@ -58,7 +58,7 @@ export const posixReadScript = (): string => [
 ].join("\n");
 
 /** POSIX sh: write `text` (base64 in the script, never raw) to `<runner dir>/<name>` through a 0600 tmp file and mv. */
-export const posixWriteScript = (name: string, text: string): string => [
+const posixWriteScript = (name: string, text: string): string => [
   "set -e",
   "umask 077",
   RUNNER_DIR_SH,
@@ -78,7 +78,7 @@ export const posixWriteScript = (name: string, text: string): string => [
 const WIN_DIR = `${RUNNER_DIR_PS1}; $d = $R`;
 
 /** PowerShell: `DORI_RUNNER_CONFIG <base64>` (no console encoding in the way), or the absent sentinel. */
-export const windowsReadScript = (): string => [
+const windowsReadScript = (): string => [
   "$ErrorActionPreference = 'Stop'",
   WIN_DIR,
   `$f = Join-Path $d '${POLICY_FILE}'`,
@@ -86,7 +86,7 @@ export const windowsReadScript = (): string => [
 ].join("\n");
 
 /** PowerShell: write `text` (base64 in the command) to `<runner dir>\<name>` through a tmp file and Move-Item. */
-export const windowsWriteScript = (name: string, text: string): string => [
+const windowsWriteScript = (name: string, text: string): string => [
   "$ErrorActionPreference = 'Stop'",
   WIN_DIR,
   "New-Item -ItemType Directory -Force -Path $d | Out-Null",

@@ -1,5 +1,5 @@
 // The models omo on a machine can run: `omo --list-models`, kept to the providers `omo auth check` says can run.
-// Settings > Dori's model pickers read them for the host (config-edit.ts) and for omo's category models on any machine
+// Settings > Agent's model pickers read them for the host (config-edit.ts) and for omo's category models on any machine
 // (machine-admin.ts, and a runner on its own host through runner/omo-config.ts), so this module stays inside what the
 // runner bundle may hold.
 
@@ -33,7 +33,7 @@ export const omoCommandRunner = (run: Runner): CommandRunner => async (argv) => 
 };
 
 /** The `provider model ...` rows of `omo --list-models`; undefined without its header. */
-export const parseModelTable = (text: string): { readonly provider: string; readonly model: string }[] | undefined => {
+const parseModelTable = (text: string): { readonly provider: string; readonly model: string }[] | undefined => {
   const lines = text.split("\n").map((l) => l.trim().split(/\s+/));
   const header = lines.findIndex(([a, b]) => a === "provider" && b === "model");
   if (header < 0) return undefined;
@@ -44,7 +44,7 @@ export const parseModelTable = (text: string): { readonly provider: string; read
  * Whether `omo auth check --json` output says the provider can run: ready, or holding an account (one only rate limited
  * for now still counts). Undefined when the output is not its JSON answer.
  */
-export const providerUsable = (stdout: string): boolean | undefined => {
+const providerUsable = (stdout: string): boolean | undefined => {
   const line = stdout.split("\n").map((l) => l.trim()).findLast((l) => l.startsWith("{"));
   if (line === undefined) return undefined;
   try {

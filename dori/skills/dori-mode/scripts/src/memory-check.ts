@@ -6,6 +6,7 @@ import { isRecord } from "./guards.ts";
 import { readJsonState, replaceFileDurable } from "./durable-write.ts";
 import type { DoriConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
+import { localGit } from "./runner/clean-git.ts";
 import { Repos } from "./repos.ts";
 import type { Runner } from "./run.ts";
 
@@ -24,13 +25,13 @@ export const MEMORY_CHECK_EVERY_MS = 24 * 60 * 60_000;
 export const MEMORY_CHECK_GROWTH_BYTES = 1024;
 
 /** The system memory omo projects into every prompt, sized the way omo sizes it. */
-export type SystemMemory = { readonly bytes: number; readonly tokens: number; readonly files: number };
+type SystemMemory = { readonly bytes: number; readonly tokens: number; readonly files: number };
 
-export type OpenItem = { readonly index: number; readonly label: string; readonly text: string };
-export type StaleItem = { readonly item: OpenItem; readonly refs: readonly string[] };
+type OpenItem = { readonly index: number; readonly label: string; readonly text: string };
+type StaleItem = { readonly item: OpenItem; readonly refs: readonly string[] };
 /** A memory line telling the lead to pass `flags` to `dori <command>`, which does not take them. */
-export type StaleFlag = { readonly file: string; readonly line: number; readonly command: string; readonly flags: readonly string[] };
-export type MemoryReport = {
+type StaleFlag = { readonly file: string; readonly line: number; readonly command: string; readonly flags: readonly string[] };
+type MemoryReport = {
   readonly file: string;
   readonly bytes: number;
   readonly limitBytes: number;
@@ -139,9 +140,10 @@ const T = { timeoutMs: 20_000 };
 /**
  * omo's own estimate (its memory status check): every committed system/**\/*.md blob at HEAD, UTF-8 bytes summed,
  * divided by 4 and floored. Read from git, not the working tree, so the number is the one omo warns with.
+ * A lane can write this repo's config, and sizing a missing blob would run the planted remote's upload-pack.
  */
-export const systemMemory = async (run: Runner, repo: string): Promise<SystemMemory> => {
-  const r = await run(["git", "-C", repo, "ls-tree", "-r", "-l", "-z", "HEAD", "--", "system"], T);
+const systemMemory = async (run: Runner, repo: string): Promise<SystemMemory> => {
+  const r = await localGit(run)(["git", "-C", repo, "ls-tree", "-r", "-l", "-z", "HEAD", "--", "system"], T);
   if (r.code !== 0) throw new MemoryCheckError(`git ls-tree HEAD in ${repo}: ${(r.err || r.out).trim().split("\n")[0]?.slice(0, 120) || `exit ${r.code}`}`);
   let bytes = 0;
   let files = 0;
@@ -175,15 +177,13 @@ const systemFiles = (repo: string): string[] => {
   catch { return []; }
 };
 
-const prState = async (run: Runner, ref: string): Promise<{ readonly state?: string; readonly error?: string }> => {
+const prState = async (ref: string, github: FlowDeps["github"]): Promise<{ readonly state?: string; readonly error?: string }> => {
   const [repo = "", number = ""] = ref.split("#");
-  const r = await run(["gh", "pr", "view", number, "-R", repo, "--json", "state"], T);
-  if (r.code !== 0) return { error: (r.err || r.out).trim().split("\n")[0]?.slice(0, 120) || `gh exit ${r.code}` };
-  try { return { state: String((JSON.parse(r.out) as { state?: unknown }).state ?? "").toLowerCase() }; }
-  catch { return { error: "gh printed no JSON" }; }
+  const r = await github.pull(repo, Number(number));
+  return r.ok ? { state: r.value.state.toLowerCase() } : { error: r.error };
 };
 
-/** Reads only: the memory files, the memory repo's HEAD, the registry and gh. Throws MemoryCheckError when the memory file is missing. */
+/** Throws MemoryCheckError when the memory file is missing. */
 export const checkMemory = async (deps: FlowDeps, home: string): Promise<MemoryReport> => {
   const { repo, file } = memoryFile(deps, home);
   let text: string;
@@ -197,7 +197,7 @@ export const checkMemory = async (deps: FlowDeps, home: string): Promise<MemoryR
   const unchecked: string[] = [];
   const { system, error } = await systemOrError(deps.run, repo);
   if (error) unchecked.push(`system memory: ${error}`);
-  const prStates = new Map(await Promise.all(prs.map(async (ref) => [ref, await prState(deps.run, ref)] as const)));
+  const prStates = new Map(await Promise.all(prs.map(async (ref) => [ref, await prState(ref, deps.github)] as const)));
   for (const [ref, s] of prStates) if (s.error) unchecked.push(`PR ${ref}: ${s.error}`);
   for (const { item, refs: r } of refs) for (const pr of r.unresolved) unchecked.push(`item ${item.index}: ${pr} (repo unclear; write owner/repo#N)`);
   const stale = refs.flatMap(({ item, refs: r }): StaleItem[] => {
@@ -230,7 +230,7 @@ const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)}KB`;
 const flagMention = (s: StaleFlag): string => `dori ${s.command} ${s.flags.map((f) => `--${f}`).join(" ")}`;
 
 /** One line for the lead's event log; empty when nothing needs doing. */
-export const memoryEvent = (r: MemoryReport): string => {
+const memoryEvent = (r: MemoryReport): string => {
   if (!needsAction(r)) return "";
   const parts = [
     ...(r.bytes > r.limitBytes ? [`human.md is ${kb(r.bytes)}, over the ${kb(r.limitBytes)} limit`] : []),

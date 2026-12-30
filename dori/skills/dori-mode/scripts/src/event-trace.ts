@@ -1,17 +1,16 @@
 import { redactMeta, redactSecrets } from "./redact.ts";
 import type { Database } from "bun:sqlite";
 
-import { DEFAULT_LEAD, readStoreView } from "./store.ts";
-import type { Event, LaneOutcome } from "./supervise-journal.ts";
+import { readStoreView } from "./store.ts";
+import type { Event } from "./supervise-journal.ts";
 
 /**
  * `dori event trace <id>`: one event's path through the supervisor, read from the journal store without its lock.
- * enqueued -> delivered (in lead-events.log) -> taken (a consumed `dori inbox take` receipt, with its session) ->
- * reported (for a finished lane’s report obligation).
+ * enqueued -> delivered (in lead-events.log) -> taken (a consumed `dori inbox take` receipt, with its session).
  */
 
 /** What the store holds about one event id, whichever backend it is. */
-export type TraceSources = {
+type TraceSources = {
   readonly event?: Event;
   /** Pruned by retention: the body is gone, the dedupe tombstone remains. */
   readonly tombstoned?: boolean;
@@ -20,11 +19,10 @@ export type TraceSources = {
   readonly deliveredAt?: number;
   readonly takenAt?: number;
   readonly takenSession?: string;
-  readonly outcome?: LaneOutcome;
 };
 
-export type TraceStep = { readonly step: string; readonly at?: number; readonly detail?: string };
-export type Trace = {
+type TraceStep = { readonly step: string; readonly at?: number; readonly detail?: string };
+type Trace = {
   readonly id: string;
   readonly line?: string;
   readonly meta?: Event["meta"];
@@ -45,11 +43,6 @@ export const buildTrace = (id: string, src: TraceSources): Trace | undefined => 
   else open.push("delivered");
   if (src.takenAt !== undefined) steps.push({ step: "taken", at: src.takenAt, ...(src.takenSession ? { detail: `session ${src.takenSession}` } : {}) });
   else if (src.delivered) open.push("taken");
-  const { outcome } = src;
-  if (outcome) {
-    if (outcome.reportedAt !== undefined) steps.push({ step: "reported", at: outcome.reportedAt, detail: redactSecrets(`lane ${outcome.lane}${outcome.note ? `: ${outcome.note}` : ""}`) });
-    else open.push("reported");
-  }
   return { id, ...(event ? { line: redactSecrets(event.line) } : {}), ...(event?.meta ? { meta: redactMeta(event.meta) } : {}), steps, open };
 };
 
@@ -68,9 +61,6 @@ const num = (value: unknown): number | undefined => (typeof value === "number" ?
 const fromSqlite = (id: string, db: Database): TraceSources => {
   const eventRow = db.query("SELECT * FROM events WHERE id = ?").get(id) as Row | null;
   const delivery = db.query("SELECT * FROM deliveries WHERE event_id = ?").get(id) as Row | null;
-  const state = db.query("SELECT * FROM lead_state WHERE lead = ?").get(DEFAULT_LEAD) as Row | null;
-  const outcomes = typeof state?.outcomes === "string" ? JSON.parse(state.outcomes) as LaneOutcome[] : [];
-  const outcome = outcomes.find((entry) => entry.events?.includes(id));
   const at = num(eventRow?.at);
   const meta = typeof eventRow?.meta === "string" ? JSON.parse(eventRow.meta) as Event["meta"] : undefined;
   return {
@@ -78,7 +68,6 @@ const fromSqlite = (id: string, db: Database): TraceSources => {
     tombstoned: db.query("SELECT 1 AS hit FROM event_tombstones WHERE id = ?").get(id) !== null,
     delivered: delivery !== null,
     ...(delivery ? { deliveredAt: num(delivery.delivered_at), takenAt: num(delivery.taken_at), ...(typeof delivery.taken_session === "string" ? { takenSession: delivery.taken_session } : {}) } : {}),
-    ...(outcome ? { outcome } : {}),
   };
 };
 

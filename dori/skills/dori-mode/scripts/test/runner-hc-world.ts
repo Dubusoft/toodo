@@ -83,8 +83,9 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran | undefined =
 export const sentTo = (calls: readonly (readonly string[])[], pane?: string): string[] =>
   calls.filter((a) => a[0] === "hc" && a[2] === "send" && (pane === undefined || a[3] === addressOf(pane))).map((a) => a[5] ?? "");
 
-/** The launch lines the runner typed (each starts with the lane's `export`), oldest first. */
-export const launchLines = (calls: readonly (readonly string[])[]): string[] => sentTo(calls).filter((text) => /^export |^pwsh |^powershell /.test(text));
+/** The launch lines the runner typed (an `export`, after an `unset ...;` when names are withheld), oldest first. */
+export const launchLines = (calls: readonly (readonly string[])[]): string[] =>
+  sentTo(calls).filter((text) => /^(?:unset [^;]*; )?export |^pwsh |^powershell /.test(text));
 
 /** Whether any call opened (`hc run`) or closed (`hc kill`/`hc rm`) a terminal. */
 export const opens = (calls: readonly (readonly string[])[]): number => calls.filter((a) => a[0] === "hc" && a[2] === "run").length;

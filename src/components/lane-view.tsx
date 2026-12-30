@@ -1,57 +1,33 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
-import { ChevronDown, Keyboard, MessagesSquare, Power, RefreshCw, SquareTerminal } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Keyboard, RefreshCw, SquareTerminal } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
-import { OpenThreadInChat } from "@/components/chat/conversation";
 import { LaneConversation, useLaneSends } from "@/components/lane-conversation";
+import { EndLaneButton, type LaneEnding } from "@/components/lane-end";
+import { laneStatus, LaneStatusBadge } from "@/components/lane-status";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
-import { Progress } from "@/components/progress";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
-import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
-import type { ChatAttachment, ChatAttachmentId, ChatMessageId, ChatThread, TaskId } from "@/lib/bindings";
+import type { LaneTerminalCloseReason } from "@/lib/api";
+import type { ChatThread } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
-import { showLaneScreen } from "@/lib/lane-screen";
 import { useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
-import {
-  queryKeys,
-  startTaskKey,
-  useChatThreads,
-  useTaskAttachments,
-  useTasks,
-  type TaskStart,
-  type TaskStartVariables,
-} from "@/lib/queries";
-import type { Tone } from "@/lib/status-styles";
 import type {
-  SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorLaneStatus, SupervisorStatusSnapshot,
+  SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorStatusSnapshot,
 } from "@/lib/supervisor-status";
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
-import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
 import { SessionClosed } from "@/lib/relay/session";
-import { ApiFailure, apiRequest } from "@/web/session";
-import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
+import { ApiFailure } from "@/web/session";
 
 // xterm.js loads with the first lane terminal shown live or taken control of.
 const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => ({ default: module.LaneWatch })));
@@ -61,31 +37,6 @@ const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ d
 /** The room a live terminal fits itself to: all its window (`ScreenSection`) has left under the title bar. */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
   return <div className={cn("min-h-0 flex-1 basis-0 overflow-hidden px-2 py-1.5", className)}>{children}</div>;
-}
-
-export const laneTones: Record<SupervisorLaneStatus, Tone> = {
-  working: "info",
-  paused: "attention",
-  "done-claimed": "review",
-  "verified-done": "success",
-  "not-done": "danger",
-  closed: "neutral",
-};
-
-/** The status a snapshot gives a lane; one from an older supervisor names working lanes only. */
-export const laneStatus = (lane: SupervisorLane): SupervisorLaneStatus => lane.status ?? "working";
-
-export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; className?: string }) {
-  const t = useMessages().app.machines;
-  const status = laneStatus(lane);
-  // The badge shows a short label and its title the full meaning. Badge's props omit `title` and a
-  // string label becomes the badge's own title, which would cover the wrapper's on hover, so the
-  // label goes in as an element and the wrapper, the flex item, carries the title.
-  return (
-    <span title={t.laneStatusHint[status]} className={className}>
-      <Badge data-lane-status={status} variant={toneBadges[laneTones[status]]} label={<>{t.laneStatus[status]}</>} />
-    </span>
-  );
 }
 
 function LaneLink({ label, url }: { label: string; url: string }) {
@@ -127,13 +78,26 @@ function controlEndedText(ending: TerminalEnding, m: Messages): string {
   return ending.kind === "refused" ? t.controlRefused(reason) : t.controlBroken(reason);
 }
 
-/** Why End lane left a lane open, or could not tell: the server's reply, or the error its request ran into. */
-type EndFailure = Exclude<ManualLaneEndReply, { outcome: "ended" }> | Error;
-
-function endFailedText(failure: EndFailure, m: Messages): string {
+/** Says that End lane ended the lane, or why it left the lane open or could not tell. */
+function EndingNote({ ending }: { ending: LaneEnding }) {
+  const m = useMessages();
   const t = m.details.lane;
-  if (failure instanceof Error) return t.endFailed(failureReason(failure, m));
-  return failure.outcome === "unconfirmed" ? t.endUnconfirmed(failure.detail) : t.endFailed(failure.detail);
+  if (!(ending instanceof Error) && ending.outcome === "ended") {
+    return (
+      <p role="status" className="text-xs break-words-keep text-muted-foreground">
+        {t.laneEnded}
+      </p>
+    );
+  }
+  const text =
+    ending instanceof Error
+      ? t.endFailed(failureReason(ending, m))
+      : (ending.outcome === "unconfirmed" ? t.endUnconfirmed : t.endFailed)(ending.detail);
+  return (
+    <p role="alert" className="text-xs break-words-keep text-destructive">
+      {breakAtHyphens(text)}
+    </p>
+  );
 }
 
 /**
@@ -147,21 +111,19 @@ function endFailedText(failure: EndFailure, m: Messages): string {
  * Release, closing the lane's view, or the server ending control brings the screen back, watching anew, and says why
  * control ended. While the status lists the lane taken over (`takenOver`) and this view neither holds it nor held it
  * since the status last listed it free, another browser does: Owner in control shows in Take over's place.
- * End lane, beside a web-manual lane's buttons, ends the lane of task `task` once the owner confirms it: its agent
- * stops, the task pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says
- * why, and may be tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited
- * (`ended`), the screen says so and offers neither control nor End lane again.
+ * Once the lane ended, by its view's End lane (`laneEnded`), which says so itself, or as the server ended control saying
+ * its agent exited, which the screen says, the screen offers no control again.
  */
 function ManualLaneScreen({
   laneKey,
-  task,
+  laneEnded,
   takeover,
   takenOver,
   takeControl,
   children,
 }: {
   laneKey: string;
-  task: number | null;
+  laneEnded: boolean;
   takeover: boolean;
   takenOver: boolean;
   takeControl: boolean;
@@ -180,45 +142,7 @@ function ManualLaneScreen({
     setEnding(null);
     setControl("connecting");
   };
-  const [confirmingEnd, setConfirmingEnd] = useState(false);
-  const [endPending, setEndPending] = useState(false);
-  const [endFailure, setEndFailure] = useState<EndFailure | null>(null);
-  const ended = ending?.kind === "closed" && ending.reason === "ended";
-  const endLane = async (task: number) => {
-    setEndFailure(null);
-    setEndPending(true);
-    try {
-      const reply = await endManualLane(laneKey, task);
-      if (reply.outcome === "ended") {
-        setEnding({ kind: "closed", reason: "ended" });
-        setControl(null);
-      } else {
-        setEndFailure(reply);
-      }
-    } catch (error) {
-      setEndFailure(error instanceof Error ? error : new Error(String(error)));
-    } finally {
-      setEndPending(false);
-      setConfirmingEnd(false);
-    }
-  };
-  const endButton = !takeover && task !== null && !ended && (
-    <Button
-      size="sm"
-      variant="destructive"
-      className="max-md:min-h-11"
-      label={t.endLane}
-      icon={<Power />}
-      changesData
-      isDisabled={endPending}
-      onClick={() => setConfirmingEnd(true)}
-    />
-  );
-  const endFailed = endFailure !== null && !ended && (
-    <p role="alert" className="text-xs break-words-keep text-destructive">
-      {breakAtHyphens(endFailedText(endFailure, m))}
-    </p>
-  );
+  const ended = laneEnded || (ending?.kind === "closed" && ending.reason === "ended");
   const live = control === "live";
   return (
     <>
@@ -243,10 +167,9 @@ function ManualLaneScreen({
               <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
                 {elsewhere ? t.ownerInControlHint : takeover ? t.takeOverHint : t.takeControlHint}
               </p>
-              {endButton}
             </div>
           )}
-          {ending !== null && (
+          {ending !== null && !laneEnded && (
             <p
               role={ending.kind === "closed" ? "status" : "alert"}
               className={cn("text-xs break-words-keep", ending.kind === "closed" ? "text-muted-foreground" : "text-destructive")}
@@ -254,7 +177,6 @@ function ManualLaneScreen({
               {breakAtHyphens(controlEndedText(ending, m))}
             </p>
           )}
-          {endFailed}
         </div>
       ) : (
         <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -288,24 +210,8 @@ function ManualLaneScreen({
               onClick={() => setControl(null)}
             />
             {takeover && <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">{t.takenOverNote}</p>}
-            {endButton}
           </div>
-          {endFailed}
         </div>
-      )}
-      {/* Mounted only while shown, and beside both screens so that control ending keeps it open: a closed dialog stays
-          in the page as a modal, which pauses the single-key shortcuts. */}
-      {confirmingEnd && task !== null && !ended && (
-        <AlertDialog
-          isOpen
-          onOpenChange={(isOpen) => !isOpen && !endPending && setConfirmingEnd(false)}
-          title={t.endLaneTitle}
-          description={t.endLaneQuestion}
-          actionLabel={endPending ? t.endingLane : t.endLane}
-          cancelLabel={m.common.cancel}
-          isActionLoading={endPending}
-          onAction={() => void endLane(task)}
-        />
       )}
       {confirmingTakeover && (
         <AlertDialog
@@ -614,7 +520,7 @@ function LiveLaneScreen({
 }
 
 /** Whether a lane's workflow, `dag`, has anything to draw: a workflow run, or a subagent its omo spawned outside them. */
-function hasWorkflow(dag: SupervisorLaneDag): boolean {
+export function hasWorkflow(dag: SupervisorLaneDag): boolean {
   return dag.runs.length > 0 || (dag.tasks?.length ?? 0) > 0;
 }
 
@@ -632,7 +538,7 @@ export function laneWorkflow(lane: SupervisorLane): SupervisorLaneDag | null {
  * (`fill`), it takes the height it is given, as a lane's view has it on the right half of a wide window, or on a
  * narrow one while its switch shows the workflow.
  */
-export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
+function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   return (
     <Suspense fallback={null}>
       <LaneDag dag={dag} fill={fill} />
@@ -651,7 +557,8 @@ export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fi
  * conversation shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the
  * conversation is mounted only while it shows here, so it is read just while someone looks at it, and what was typed
  * in its composer and not sent, and the texts sent from it that the lane's copy has not replaced yet (`useLaneSends`),
- * are kept here, so that they outlive a look at the terminal. While a narrow window's view
+ * are kept here, so that they outlive a look at the terminal; `initialDraft` is what was typed before the status listed
+ * the lane. `direct` and `focusComposer` go to the conversation as they are. While a narrow window's view
  * shows the workflow, this panel stays mounted, hidden, the conversation with it. Callers key it by lane.
  */
 function TerminalOrConversation({
@@ -659,8 +566,12 @@ function TerminalOrConversation({
   working,
   asking,
   question,
+  questionInForm,
   takeover,
   thread,
+  direct,
+  focusComposer,
+  initialDraft,
   terminal,
   onTerminalChange,
   children,
@@ -669,13 +580,17 @@ function TerminalOrConversation({
   working: boolean;
   asking: boolean;
   question: SupervisorLaneQuestion | undefined;
+  questionInForm: boolean;
   takeover: boolean;
   thread: ChatThread | undefined;
+  direct: boolean;
+  focusComposer: boolean;
+  initialDraft: string;
   terminal: boolean;
   onTerminalChange: (terminal: boolean) => void;
   children: ReactNode;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
   const sends = useLaneSends(laneKey);
   return (
     <>
@@ -689,10 +604,13 @@ function TerminalOrConversation({
           working={working}
           asking={asking}
           question={question}
+          questionInForm={questionInForm}
           takeover={takeover}
           draft={draft}
           onDraftChange={setDraft}
           sends={sends}
+          direct={direct}
+          focusComposer={focusComposer}
           onShowTerminal={() => onTerminalChange(true)}
         />
       )}
@@ -718,7 +636,8 @@ function TerminalOrConversation({
  * Until the first snapshot comes (`snapshot` is `null`), the view shows the lane's conversation alone, as an open
  * lane's whose status is not known yet (`LaneConversation`'s `opening`), with the error, if any, under it: none of the
  * lane's facts, no terminal, and no switch to it. What was typed in its composer and not sent is kept here, for the
- * lane it was typed for.
+ * lane it was typed for, and stays in the composer once the snapshot shows the lane. A lane the owner just opened to
+ * work in without a task (`justOpened`) shows so until the status lists it, its composer focused and taking files.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -726,6 +645,8 @@ function TerminalOrConversation({
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
+ * End lane, at the end of the row of the lane's facts, ends the lane until it is closed, whatever its status, once the
+ * owner confirms it (`EndLaneButton`); how that went shows under the row, and one that did not end may be tried again.
  * The view fills its container's height and does not scroll: the lane's facts and the switch keep their height, and
  * each panel shown takes the room under them, in its own half when the view splits; the terminal's window takes what
  * its controls leave, and the workflow fills its own (`LaneDag`'s `fill`). On a wide window the switch starts the
@@ -741,12 +662,14 @@ export function LaneView({
   snapshot,
   error,
   takeControl = false,
+  justOpened = false,
   thread,
 }: {
   laneKey: string;
   snapshot: SupervisorStatusSnapshot | null;
   error: string | null;
   takeControl?: boolean;
+  justOpened?: boolean;
   thread?: ChatThread;
 }) {
   const m = useMessages();
@@ -754,6 +677,8 @@ export function LaneView({
   const now = useNow();
   const narrow = useNarrow();
   const [workflowShown, setWorkflowShown] = useState(storedWorkflowShown);
+  // How End lane went, and the lane it was asked for.
+  const [laneEnding, setLaneEnding] = useState<{ laneKey: string; ending: LaneEnding } | null>(null);
   // Whether the terminal's panel shows the terminal rather than the conversation, and the lane that was chosen for.
   const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
   // What was typed in the conversation's composer and not sent while the first snapshot is awaited, and the lane it was
@@ -778,6 +703,8 @@ export function LaneView({
           takeover={false}
           draft={awaitedDraft.laneKey === laneKey ? awaitedDraft.text : ""}
           onDraftChange={(text) => setAwaitedDraft({ laneKey, text })}
+          direct={justOpened}
+          focusComposer={justOpened}
           onShowTerminal={() => setTerminalChoice({ laneKey, terminal: true })}
         />
         {error !== null && (
@@ -812,6 +739,17 @@ export function LaneView({
   }
   const terminal = terminalChoice?.laneKey === lane.key ? terminalChoice.terminal : startOnTerminal;
   const chooseTerminal = (shown: boolean) => setTerminalChoice({ laneKey: lane.key, terminal: shown });
+  const ending = laneEnding?.laneKey === lane.key ? laneEnding.ending : null;
+  const ended = ending !== null && !(ending instanceof Error) && ending.outcome === "ended";
+  const endButton = status !== "closed" && !ended && (
+    <EndLaneButton
+      key={lane.key}
+      lane={lane}
+      lanes={snapshot.lanes}
+      onEnding={(next) => setLaneEnding(next === null ? null : { laneKey: lane.key, ending: next })}
+    />
+  );
+  const endingNote = ending !== null && <EndingNote ending={ending} />;
   const snapshotAge = age(now - snapshot.at, panel);
   const statusLine = (label: string | null) => (
     <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
@@ -880,13 +818,21 @@ export function LaneView({
           that each panel's box begins at the top of the room it leaves. */}
       {narrow ? (
         <>
-          <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="min-w-0 shrink-0" />
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
+            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="flex-1" />
+            {endButton}
+          </div>
+          {endingNote}
           {panelSwitch}
         </>
       ) : (
-        <div className={cn("flex min-w-0 shrink-0 items-center gap-2", split && "col-span-2")}>
-          {panelSwitch}
-          <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="ml-auto" />
+        <div className={cn("flex min-w-0 shrink-0 flex-col gap-2", split && "col-span-2")}>
+          <div className="flex min-w-0 items-center gap-2">
+            {panelSwitch}
+            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="ml-auto" />
+            {endButton}
+          </div>
+          {endingNote}
         </div>
       )}
       {/* The conversation and the terminal, on the left half when the view splits, hidden rather than unmounted while
@@ -902,8 +848,12 @@ export function LaneView({
             working={working}
             asking={lane.asking === true}
             question={lane.question}
+            questionInForm={lane.questionInForm === true}
             takeover={lane.takeover === true}
             thread={thread}
+            direct={lane.workspace !== undefined}
+            focusComposer={justOpened}
+            initialDraft={awaitedDraft.laneKey === lane.key ? awaitedDraft.text : ""}
             terminal={terminal}
             onTerminalChange={chooseTerminal}
           >
@@ -911,7 +861,7 @@ export function LaneView({
               <ManualLaneScreen
                 key={lane.key}
                 laneKey={lane.key}
-                task={lane.task}
+                laneEnded={ended}
                 takeover={lane.webManual !== true}
                 takenOver={lane.takeover === true}
                 takeControl={lane.webManual === true && takeControl}
@@ -979,6 +929,7 @@ function LaneFacts({
                 </Fact>
               )}
               <Fact label={t.key}>{breakAtHyphens(lane.key)}</Fact>
+              {lane.omoSession !== undefined && <Fact label={t.omoSession}>{breakAtHyphens(lane.omoSession)}</Fact>}
               {multipleMachines && (
                 <Fact label={t.machine}>
                   {breakAtHyphens(machineName(lane.machine, machine))}
@@ -1011,13 +962,11 @@ function LaneFacts({
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {lane.progress ?? t.ago(age(lane.ageMin * 60_000, panel))}
           </span>
-          {multipleMachines && machine && (
-            <MachineStateIcon
-              state={machine.state}
-              label={m.app.machines.states[machine.state]}
-              className="shrink-0"
-              tooltip={false}
-            />
+          {multipleMachines && (
+            <span className="flex max-w-36 shrink-0 items-center gap-1 text-xs text-muted-foreground">
+              <span className="min-w-0 truncate">{machineName(lane.machine, machine)}</span>
+              {machine && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} tooltip={false} />}
+            </span>
           )}
           <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         </button>
@@ -1027,119 +976,47 @@ function LaneFacts({
 }
 
 /**
- * A closed lane read only (`ClosedLane`), with no composer, terminal, or control of the lane: the view the Agents
- * page's lane screen shows of a finished lane, its conversation with cards and answers from `thread`, beside the
+ * A closed lane (`ClosedLane`), with no terminal or control of the lane: the view the Agents page's lane screen shows
+ * of a finished lane, its conversation with cards and answers from `thread` and a composer for a new lane, beside the
  * workflow it saved as it closed when `dag` is given. It fills its container's height. Callers key it by lane.
  */
 export function LoneLane({
   laneKey,
   dag = null,
   thread,
+  direct = false,
 }: {
   laneKey: string;
   dag?: SupervisorLaneDag | null;
   thread?: ChatThread;
+  /** The owner opened it in a workspace without a task: no lane continues it, so it has no composer. */
+  direct?: boolean;
 }) {
-  return <ClosedLane laneKey={laneKey} dag={dag} thread={thread} />;
+  return <ClosedLane laneKey={laneKey} dag={dag} thread={thread} direct={direct} />;
 }
 
 /**
- * What a task's details did with one Start of the task (its mutation), however often they remount: whether they handled
- * it once it settled, moving to the lane it opened (`TaskWithLane`).
- */
-type StartSeen = { opened?: true };
-const startsSeen = new WeakMap<object, StartSeen>();
-
-function seenOf(start: object): StartSeen {
-  let seen = startsSeen.get(start);
-  if (seen === undefined) startsSeen.set(start, (seen = {}));
-  return seen;
-}
-
-/**
- * The tasks whose work was asked to show (`showTaskWork`), with the thread message to show, if any: each stays until
- * the details of its task take it, now or once opened.
- */
-const threadRequests = new Map<TaskId, { message: ChatMessageId | null }>();
-const threadRequestListeners = new Set<() => void>();
-
-function subscribeThreadRequests(listener: () => void): () => void {
-  threadRequestListeners.add(listener);
-  return () => threadRequestListeners.delete(listener);
-}
-
-/**
- * Asks to show task `task`'s work: its lane on the Agents page's lane screen when it has one, else its thread in the
- * chat, at `message` when given. The task's details take the request as they show (`TaskWithLane`), so it
- * may come just before they open, as when a notification or a link opens the task.
- */
-export function showTaskWork(task: TaskId, message: ChatMessageId | null = null): void {
-  threadRequests.set(task, { message });
-  for (const listener of threadRequestListeners) listener();
-}
-
-/**
- * Task `task`'s latest Start from this app, whichever row started it (`startTaskKey`), when it opened a manual lane
- * rather than resuming an autopilot lane in place.
- */
-function useManualStart(task: TaskId) {
-  const starts = useMutationState({
-    filters: { mutationKey: startTaskKey(task) },
-    select: (mutation) => ({
-      mutation: mutation as object,
-      state: mutation.state as MutationState<TaskStart, Error, TaskStartVariables>,
-    }),
-  });
-  const latest = starts.at(-1);
-  return latest?.state.variables?.resumeInPlace === false ? latest : undefined;
-}
-
-/**
- * A manual lane on its way for the task: with no key, the note in a task's details says the lane's screen opens;
- * with a key, the lane screen says its terminal opens in place.
- */
-export function LaneStarting({ laneKey }: { laneKey: string | null }) {
-  const m = useMessages();
-  const t = m.details.lane;
-  return (
-    <section role="region" aria-label={laneKey === null ? m.details.sheet.laneTitle : t.label(laneKey)} className="flex flex-col gap-2 text-sm">
-      {laneKey !== null && <h4 className="font-medium wrap-anywhere">{laneKey}</h4>}
-      <Progress>{t.preparing}</Progress>
-      <p className="text-xs text-muted-foreground">{laneKey === null ? t.preparingMoveHint : t.preparingHint}</p>
-    </section>
-  );
-}
-
-/** Why the task's Start opened no lane, as its row says too. */
-function LaneStartFailed({ error }: { error: Error }) {
-  const m = useMessages();
-  return (
-    <p role="alert" className="text-sm break-words-keep text-destructive">
-      {breakAtHyphens(m.details.lane.startFailed(errorMessage(error, m)))}
-    </p>
-  );
-}
-
-/**
- * A closed lane of the task, `laneKey`, read only: its key, a note that it is closed, and its conversation as its
- * runner reads it (`LaneConversation`, `closed`), with no terminal or composer, but with cards and answers from
- * `thread`. When the lane saved its workflow runs and the subagents its omo spawned outside them as it closed, `dag`,
- * which holds at least one of either (`useSavedLaneDag`), the view lays the conversation and the graph out as an
- * open lane's view does (`LaneView`), each at its full height: on a wide window side by side, in two halves of equal
- * width (`splitView`), the conversation on the left and the workflow on the right, with no switch; on a narrow one
- * one at a time, under a switch (`PanelSwitch`) that offers the conversation, then the workflow, and shows the
- * conversation unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`). There the
- * conversation stays mounted, hidden, while the workflow shows, which fills the room and is drawn only while it
- * shows. Without a workflow, the conversation takes the view's room, with no switch. Callers key it by lane.
+ * A closed lane of the task, `laneKey`: its key, a note that it is closed, and its conversation as its runner reads it
+ * (`LaneConversation`, `closed`), with no terminal, but with cards and answers from `thread` and a composer whose
+ * message starts a new lane that continues this one. When the lane saved its workflow runs and the subagents its omo
+ * spawned outside them as it closed, `dag`, which holds at least one of either (`useSavedLaneDag`), the view lays the
+ * conversation and the graph out as an open lane's view does (`LaneView`), each at its full height: on a wide window
+ * side by side, in two halves of equal width (`splitView`), the conversation on the left and the workflow on the right,
+ * with no switch; on a narrow one one at a time, under a switch (`PanelSwitch`) that offers the conversation, then the
+ * workflow, and shows the conversation unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`).
+ * There the conversation stays mounted, hidden, while the workflow shows, which fills the room and is drawn only while
+ * it shows. Without a workflow, the conversation takes the view's room, with no switch. Callers key it by lane.
  */
 function ClosedLane({
   laneKey,
   dag,
   thread,
+  direct,
 }: {
   laneKey: string;
   dag: SupervisorLaneDag | null;
   thread?: ChatThread;
+  direct: boolean;
 }) {
   const t = useMessages().details.lane;
   const narrow = useNarrow();
@@ -1159,7 +1036,7 @@ function ClosedLane({
     >
       <div className={cn("flex shrink-0 flex-col gap-2", split && "col-span-2")}>
         <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
-        <p className="break-words-keep text-muted-foreground">{dag === null ? t.closedConversationNote : t.closedNote}</p>
+        <p className="break-words-keep text-muted-foreground">{direct ? t.closedDirectNote : dag === null ? t.closedConversationNote : t.closedNote}</p>
       </div>
       {dag !== null && narrow && (
         <PanelSwitch
@@ -1175,7 +1052,7 @@ function ClosedLane({
       {/* On the left half when the view splits, and hidden rather than unmounted while a narrow window's workflow
           shows, so that the conversation does not load again. */}
       <div hidden={shown === "workflow"} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <LaneConversation laneKey={laneKey} closed thread={thread} />
+        <LaneConversation laneKey={laneKey} closed thread={thread} direct={direct} />
       </div>
       {/* The workflow: on the right half when the view splits, else drawn only while the switch shows it. */}
       {dag !== null && (split || shown === "workflow") && (
@@ -1184,177 +1061,5 @@ function ClosedLane({
         </div>
       )}
     </section>
-  );
-}
-
-/** The name the supervisor saves a closed lane's last workflow under on the lane's task, `lane-dag-<key>.json`. */
-const SAVED_DAG_NAME = /^lane-dag-(.+)\.json$/;
-
-/** Of a task's files, the newest (the highest id) that saves a closed lane's workflow (`SAVED_DAG_NAME`), with the lane's key. */
-function newestSavedDag(files: readonly ChatAttachment[]): { id: ChatAttachmentId; laneKey: string } | null {
-  let newest: { id: ChatAttachmentId; laneKey: string } | null = null;
-  for (const { id, name } of files) {
-    const laneKey = SAVED_DAG_NAME.exec(name)?.[1];
-    if (laneKey !== undefined && (newest === null || id > newest.id)) newest = { id, laneKey };
-  }
-  return newest;
-}
-
-/**
- * The lane workflow a saved file's `text` holds, or `null` for one that does not read as one: anyone may attach a file
- * of its name, so it is taken only with the `at`, `runs` and (when present) `tasks` the views read.
- */
-function readSavedDag(text: string): SupervisorLaneDag | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (error) {
-    console.warn("toodo: a saved lane workflow is not JSON", error);
-    return null;
-  }
-  const dag = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-  if (typeof dag.at === "number" && Array.isArray(dag.runs) && (dag.tasks === undefined || Array.isArray(dag.tasks))) {
-    return value as SupervisorLaneDag;
-  }
-  console.warn("toodo: a saved lane workflow lacks the time or the runs it is drawn from");
-  return null;
-}
-
-/**
- * The workflow a lane of task `task` last reported, with the lane's key, which the supervisor saves on the task as the
- * lane closes, on this host or a runner alike: the task's newest saved workflow (`newestSavedDag`), read once, as its
- * file never changes. `null` while the task has none or it loads, and for one that does not read as a lane's workflow
- * (`readSavedDag`) or holds neither a run nor a subagent to draw; also for no task (`null`), as a lane on the Agents
- * page may have none, whose files are then not read.
- */
-export function useSavedLaneDag(task: TaskId | null): { laneKey: string; dag: SupervisorLaneDag } | null {
-  const newest = newestSavedDag(useTaskAttachments(task).data ?? []);
-  // Its text is kept as the file's other reads keep it (`useChatAttachmentText`), and read as a workflow from there.
-  const [saved] = useQueries({
-    queries: (newest === null ? [] : [newest.id]).map((id) => ({
-      queryKey: queryKeys.chatAttachmentText(id),
-      queryFn: async () => (await apiRequest(`/api/chat/attachments/${id}`)).text(),
-      staleTime: Infinity,
-      select: readSavedDag,
-    })),
-  });
-  const dag = saved?.data ?? null;
-  if (newest === null || dag === null || !hasWorkflow(dag)) return null;
-  return { laneKey: newest.laneKey, dag };
-}
-
-/**
- * The key of the lane task `task` was last worked in: the last of its `lane:<key>` refs, as a task gains each ref after
- * those it has. `null` while it names none, or its tasks load.
- */
-function useLastLane(task: TaskId): string | null {
-  const refs = useTasks([task]).data?.find((candidate) => candidate.id === task)?.refs ?? [];
-  const ref = refs.filter((candidate) => candidate.startsWith("lane:") && candidate.length > "lane:".length).at(-1);
-  return ref === undefined ? null : ref.slice("lane:".length);
-}
-
-/**
- * A task's details, `children` (the task's row in a task details sheet's list), with the way to the task's work. The
- * details show no lane of their own: the Agents page's lane screen is the one place a lane's work shows, and the
- * details ask the app to move there (`showLaneScreen`).
- *
- * While the task has a lane, an Open work button above the task moves to that lane's screen: an open lane of the task
- * the Dori status lists (a working one, else another open one), else the last of its closed lanes, the one whose
- * workflow runs and subagents were saved on the task last (`useSavedLaneDag`), else, once the status is read, the last
- * lane the task names in its refs (`useLastLane`).
- *
- * A Start that opens a manual lane (`useStartTask`), whichever row started it, says above the task that its lane is
- * starting until the server answers; once the answer names the lane, the app moves to the lane's screen, once per
- * Start, which takes control of its terminal as it starts (the request's `start`). A Start that opened no lane (the
- * server runs no supervisor, so only the status changed) leaves the details alone, and one that failed says why above
- * the task. Only a Start this view drives, one it opened or sees pending, does so: a settled one an earlier view
- * handled, which the mutation cache still keeps, does not move details opened later.
- *
- * A request to show the task's thread (`showTaskWork`), from a notification, a link, or Needs attention, moves to the
- * lane's screen when the task has a lane, whose conversation holds the thread's decision and request cards; whether it
- * has one is known once the task and the Dori status are read. Without a lane, both a request and Open work
- * open the task's thread directly in the chat.
- */
-export function TaskWithLane({ task, children }: { task: TaskId; children: ReactNode }) {
-  const m = useMessages();
-  const t = m.details.lane;
-  const openThread = useContext(OpenThreadInChat);
-  const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
-  // A task has one thread, which Dori opens with the task's first lane.
-  const thread = useChatThreads({ taskId: task }).data?.[0];
-  const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
-  // The details show no lane's screen, so the status is not followed with `watch`.
-  const { snapshot, error } = useSupervisorStatus(true, { watch: false });
-  const saved = useSavedLaneDag(task);
-  const lastLane = useLastLane(task);
-  const latest = useManualStart(task);
-  // The Start this view opens (none handled it yet) or sees pending, followed once settled; a settled one an earlier
-  // view handled, which the mutation cache still keeps, is left alone.
-  const [driven, setDriven] = useState<object | null>(null);
-  if (
-    latest !== undefined &&
-    driven !== latest.mutation &&
-    (latest.state.status === "pending" || seenOf(latest.mutation).opened !== true)
-  ) {
-    setDriven(latest.mutation);
-  }
-  const start = latest?.mutation === driven ? latest : undefined;
-  const seen = start === undefined ? undefined : seenOf(start.mutation);
-  const settled = start !== undefined && start.state.status !== "pending";
-  const startedKey = start?.state.status === "success" ? (start.state.data?.laneKey ?? null) : null;
-  const starting = start?.state.status === "pending";
-  const startError = start?.state.status === "error" ? start.state.error : null;
-  const lanes = snapshot === null ? [] : openLanes(snapshot).filter((lane) => lane.task === task);
-  const openLane = lanes.find((lane) => laneStatus(lane) === "working") ?? lanes[0];
-  // The lane Open work moves to: an open one, else the one whose workflow was saved on the task last, else the last
-  // lane the task names, once the status says that no lane of the task is open.
-  const laneKey = openLane?.key ?? saved?.laneKey ?? (snapshot === null ? null : lastLane);
-  // Whether the task has a lane is known once the task and the Dori status (or why it could not be read) are.
-  const lanesKnown = (snapshot !== null || error !== null) && shownTask !== undefined;
-  useLayoutEffect(() => {
-    if (seen === undefined || !settled || seen.opened === true) return;
-    seen.opened = true;
-    if (startedKey !== null) showLaneScreen({ laneKey: startedKey, task, start: true });
-  }, [seen, settled, startedKey]);
-  useLayoutEffect(() => {
-    if (request === undefined || threadRequests.get(task) !== request) return;
-    if (laneKey !== null) {
-      threadRequests.delete(task);
-      showLaneScreen({ laneKey, task, start: false });
-    } else if (lanesKnown && thread !== undefined) {
-      threadRequests.delete(task);
-      openThread?.(thread, request.message);
-    }
-  }, [task, request, laneKey, lanesKnown, thread, openThread]);
-  const startNote = starting ? (
-    <li className="px-4 pt-2">
-      <LaneStarting laneKey={null} />
-    </li>
-  ) : (
-    startError !== null && (
-      <li className="px-4 pt-2">
-        <LaneStartFailed error={startError} />
-      </li>
-    )
-  );
-  return (
-    <>
-      {startNote}
-      {(laneKey !== null || thread !== undefined) && (
-        <li className="flex justify-end px-4 pt-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<MessagesSquare />}
-            label={t.openWork}
-            onClick={() => {
-              if (laneKey !== null) showLaneScreen({ laneKey, task, start: false });
-              else if (thread !== undefined) openThread?.(thread, null);
-            }}
-          />
-        </li>
-      )}
-      {children}
-    </>
   );
 }

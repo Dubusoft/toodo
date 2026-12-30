@@ -143,7 +143,7 @@ export const installBun = async (d: Deps, home: string, version: string, asset: 
 };
 
 /** Installs `name` with its own installer (`installer`) unless toolPath has `min` or newer; returns the version there. */
-export const installTool = async (d: Deps, home: string, name: string, min: string, installer: readonly string[]): Promise<string> => {
+const installTool = async (d: Deps, home: string, name: string, min: string, installer: readonly string[]): Promise<string> => {
   const installed = async () => reportedVersion((await d.run([toolPath(d, home, name), "--version"])).out, name);
   const found = await installed();
   if (found !== undefined && atLeast(found, min)) {

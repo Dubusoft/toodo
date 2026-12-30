@@ -1,11 +1,11 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { bytes, checkLaneFilesBody, compare, fileSize, hash, invalidFiles, LaneFileError, limit, portableComponent, portablePath, totalSize, treeDigest, validateFileKey, validateLaneTree } from "../lane-file-contract.ts";
 import { LANE_SKILL_FILE, LANE_SKILL_PATH, laneSkillText } from "../lane-skill.ts";
 import { RUNNER_LANE_CLI } from "../launch-footer.ts";
 import { ensureRunnerSubdir, writeRunnerFile } from "./fs-safety.ts";
 import { currentUserSid, evaluateSddl, readSddl } from "./win-acl.ts";
-import type { LaneBriefFiles, LaneFile, LaneFileRun, LaneFileTree, LaneOutputFiles, RunnerEventBodies } from "./protocol.ts";
+import type { LaneBriefFiles, LaneFile, LaneFileRun, LaneFileTree, LaneOutputEntry, LaneOutputFiles, LaneOutputList, RunnerEventBodies } from "./protocol.ts";
 
 /** Where the generated footer starts in a brief (launch-footer.ts). */
 const FOOTER_MARK = "\n## Lane footer (written by dori launch)";
@@ -106,9 +106,10 @@ export const prepareInput = (runnerDir: string, key: string, brief: string, file
 /**
  * Adds a lead's tree to a running lane's input directory under the next free `a<NNNN>` group and returns that group's
  * path. The directory is written in place, never replaced: a Linux lane sandbox binds it by inode at start, so a renamed
- * replacement would stay invisible to the lane. The combined input keeps the launch caps.
+ * replacement would stay invisible to the lane. The combined input keeps the launch caps, except for the files its
+ * owner attaches over the lane's life (`owner`), where each tree keeps them alone.
  */
-export const addInput = (runnerDir: string, key: string, tree: LaneFileTree): string => {
+export const addInput = (runnerDir: string, key: string, tree: LaneFileTree, owner = false): string => {
   validateFileKey(key);
   validateLaneTree(key, tree, false, true);
   const paths = laneFilePaths(runnerDir, key);
@@ -126,7 +127,7 @@ export const addInput = (runnerDir: string, key: string, tree: LaneFileTree): st
       if (s.isDirectory() && !s.isSymbolicLink()) { directories++; count(path); } else { files++; total += s.size; }
     }
   };
-  count(paths.input);
+  if (!owner) count(paths.input);
   limit(key, "files", files + tree.files.length);
   limit(key, "directories", directories + tree.directories.length + 1);
   totalSize(key, tree.files.reduce((n, f) => n + f.bytes, total), false);
@@ -155,10 +156,8 @@ export type FileReaders = {
 };
 const readers: FileReaders = { lstat: lstatSync, readdir: (p) => readdirSync(p), realpath: realpathSync, open: openSync, stat: fstatSync, read: readSync, close: closeSync, acl: readSddl, userSid: currentUserSid };
 const same = (a: Stats, b: Stats): boolean => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.mode === b.mode && a.nlink === b.nlink;
-/** A bounded synchronous snapshot; capture/revision persistence and enqueue share the socket's critical section. */
-export const captureOutput = (runnerDir: string, key: string, run: LaneFileRun, remote = false, injected: Partial<FileReaders> = {}, platform: NodeJS.Platform = process.platform): LaneFileTree => {
-  const io = { ...readers, ...injected };
-  const root = laneFilePaths(runnerDir, key).output;
+/** The checked reads of lane `key`'s output folder `root`: only the lane's own plain files are followed or opened. */
+const outputAccess = (root: string, key: string, io: FileReaders, platform: NodeJS.Platform) => {
   const changed = (): never => { throw new LaneFileError("LANE_REPORT_CHANGED", key, "DORI_LANE_OUT changed while being read; finish writing report files and claim done again"); };
   const unsafe = (path: string, reason: string): never => { throw new LaneFileError("LANE_REPORT_UNSAFE", key, `output ${JSON.stringify(path)} is unsafe (${reason}); replace it with a regular file or directory without links and claim done again`); };
   const inspect = (path: string): Stats => {
@@ -174,6 +173,73 @@ export const captureOutput = (runnerDir: string, key: string, run: LaneFileRun, 
     if (!inside(root, io.realpath(path))) unsafe(path, "outside-root");
     return st;
   };
+  /** The bytes of the regular file `path`, which `inspect` answered `st` for. */
+  const read = (path: string, st: Stats): Buffer => {
+    const fd = io.open(path, constants.O_RDONLY | (platform === "win32" ? 0 : constants.O_NOFOLLOW));
+    try {
+      if (!same(st, io.stat(fd))) changed();
+      const buf = Buffer.alloc(st.size + 1);
+      let n = 0, count: number;
+      while (n < buf.length && (count = io.read(fd, buf, n, buf.length - n, n)) > 0) n += count;
+      if (n !== st.size || !same(st, io.stat(fd)) || !same(st, inspect(path))) changed();
+      return buf.subarray(0, n);
+    } finally { io.close(fd); }
+  };
+  return { changed, unsafe, inspect, read };
+};
+const laneFile = (path: string, data: Buffer): LaneFile => ({ path, bytes: data.length, sha256: hash(data), base64: data.toString("base64") });
+
+/** The most files one listing of an output folder names, and the most entries it looks at. */
+export const OUTPUT_LIST_MAX = 500;
+const OUTPUT_ENTRIES_MAX = 5_000;
+/**
+ * Lists the files of lane `key`'s output folder, those at its top first, without dot files and dot folders. Unlike a
+ * snapshot it needs no record of the lane, so it answers for a closed one, and a file that cannot be taken holds up no
+ * other: it is listed with its size, or as `unsafe` when it is a link or not the lane's own. `more` says that files
+ * were left out of the list. A lane without the folder has no files.
+ */
+export const listOutput = (runnerDir: string, key: string): LaneOutputList => {
+  const root = laneFilePaths(runnerDir, key).output;
+  if (!existsSync(root)) return { files: [], more: false };
+  const { inspect } = outputAccess(root, key, readers, process.platform);
+  inspect(root);
+  const files: LaneOutputEntry[] = [];
+  const folders = [""];
+  let seen = 0;
+  for (const folder of folders) {
+    for (const name of readdirSync(join(root, folder)).filter((n) => !n.startsWith(".")).sort(compare)) {
+      if (files.length >= OUTPUT_LIST_MAX || ++seen > OUTPUT_ENTRIES_MAX) return { files, more: true };
+      const path = folder ? `${folder}/${name}` : name;
+      let st: Stats;
+      try { st = inspect(join(root, path)); } catch (e) {
+        if (!(e instanceof LaneFileError)) throw e;
+        files.push({ path, bytes: 0, unsafe: true });
+        continue;
+      }
+      if (st.isDirectory()) folders.push(path);
+      else files.push({ path, bytes: st.size });
+    }
+  }
+  return { files, more: false };
+};
+/** Reads file `path` of lane `key`'s output folder, as `listOutput` named it. */
+export const readOutput = (runnerDir: string, key: string, path: string): LaneFile => {
+  const root = laneFilePaths(runnerDir, key).output;
+  const { inspect, read, unsafe } = outputAccess(root, key, readers, process.platform);
+  const parts = path.split("/");
+  if (parts.some((part) => part === "" || part.startsWith("."))) unsafe(path, "unsafe-name");
+  // Every folder on the way is checked too, so no link among them leads elsewhere.
+  for (let i = 0; i < parts.length; i++) inspect(join(root, ...parts.slice(0, i)));
+  const file = join(root, ...parts), st = inspect(file);
+  if (!st.isFile()) unsafe(path, "special-file");
+  fileSize(key, path, st.size, true);
+  return laneFile(path, read(file, st));
+};
+/** A bounded synchronous snapshot; capture/revision persistence and enqueue share the socket's critical section. */
+export const captureOutput = (runnerDir: string, key: string, run: LaneFileRun, remote = false, injected: Partial<FileReaders> = {}, platform: NodeJS.Platform = process.platform): LaneFileTree => {
+  const io = { ...readers, ...injected };
+  const root = laneFilePaths(runnerDir, key).output;
+  const { changed, unsafe, inspect, read } = outputAccess(root, key, io, platform);
   const directories: string[] = [];
   const files: LaneFile[] = [];
   const folded = new Set<string>();
@@ -197,18 +263,9 @@ export const captureOutput = (runnerDir: string, key: string, run: LaneFileRun, 
         limit(key, "files", files.length + 1, true);
         fileSize(key, path, st.size, true);
         totalSize(key, total + st.size, true);
-        const fd = io.open(path, constants.O_RDONLY | (platform === "win32" ? 0 : constants.O_NOFOLLOW));
-        let data: Buffer;
-        try {
-          if (!same(st, io.stat(fd))) changed();
-          const buf = Buffer.alloc(st.size + 1);
-          let n = 0, count: number;
-          while (n < buf.length && (count = io.read(fd, buf, n, buf.length - n, n)) > 0) n += count;
-          if (n !== st.size || !same(st, io.stat(fd)) || !same(st, inspect(path))) changed();
-          data = buf.subarray(0, n);
-        } finally { io.close(fd); }
+        const data = read(path, st);
         total += data.length;
-        files.push({ path: target, bytes: data.length, sha256: hash(data), base64: data.toString("base64") });
+        files.push(laneFile(target, data));
       }
     }
     if (!same(before, inspect(dir)) || JSON.stringify(names) !== JSON.stringify(io.readdir(dir).sort(compare))) changed();

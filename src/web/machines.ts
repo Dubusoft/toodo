@@ -1,8 +1,7 @@
 /**
- * Settings > Dori's work computers' calls: `GET /api/machines` lists the machines and the latest
- * jobs, `GET /api/machines/<label>/config` reads a runner's runner-config.json, `GET
- * /api/machines/<label>/omo` a machine's omo category models, `POST
- * /api/machines` changes a key, starts a job, pre-checks a computer to add or makes its enrollment
+ * Settings > Agent's work computers' calls: `GET /api/machines` lists the machines and the latest
+ * jobs, `GET /api/machines/<label>/omo` reads a machine's omo category models, `POST
+ * /api/machines` changes one, starts a job, pre-checks a computer to add or makes its enrollment
  * command, and `GET /api/machines/jobs` streams each job's state while it runs, so its log grows on
  * screen as the supervisor reads it.
  */
@@ -18,7 +17,6 @@ import {
   type MachineRequest,
   type MachineResults,
   type OmoModelsView,
-  type RunnerConfigView,
 } from "@/lib/machines";
 import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
@@ -27,7 +25,6 @@ import { credentials, forgetRejected, rejectedByServer } from "@/web/session";
 
 const MACHINES_PATH = "/api/machines";
 const machinesKey = ["machines"] as const;
-const configKey = (machine: string) => ["machines", machine, "config"] as const;
 const omoModelsKey = (machine: string) => ["machines", machine, "omo"] as const;
 /** Runner states and versions move on their own while the section is open. */
 const REFRESH_MS = 30_000;
@@ -147,28 +144,6 @@ export function useRenameMachine() {
   });
 }
 
-/** A runner's runner-config.json, fetched once it is opened. */
-export function useRunnerConfig(machine: string, enabled: boolean) {
-  const t = useMessages().settings.machines;
-  return useQuery({
-    queryKey: configKey(machine),
-    queryFn: async () => (await call<"config">(t, `${MACHINES_PATH}/${encodeURIComponent(machine)}/config`)).config,
-    enabled,
-    retry: false,
-  });
-}
-
-/** Saves one runner-config key ("" unsets it); the answer replaces the cached file. */
-export function useSaveRunnerConfig(machine: string) {
-  const t = useMessages().settings.machines;
-  const queryClient = useQueryClient();
-  return async (key: string, value: string): Promise<RunnerConfigView> => {
-    const { config } = await call<"config-set">(t, MACHINES_PATH, { op: "config-set", machine, key, value });
-    queryClient.setQueryData(configKey(machine), config);
-    return config;
-  };
-}
-
 /** A machine's ~/.omo/omo.jsonc categories and the models omo there can run, fetched once it is opened. */
 export function useOmoModels(machine: string, enabled: boolean) {
   const t = useMessages().settings.machines;
@@ -195,14 +170,14 @@ export function useSaveOmoModel(machine: string) {
 }
 
 /**
- * Starts an install, a sign-in or a runner install over ssh, answers a sign-in, or cancels a
+ * Starts an install, a sign-in, an account's removal or a runner install over ssh, answers a sign-in, or cancels a
  * job; the answer is the job as it stands.
  */
 export function useMachineJobAction() {
   const t = useMessages().settings.machines;
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (request: MachineRequest & { op: "install" | "login" | "login-answer" | "cancel" | "add-ssh" }) =>
+    mutationFn: async (request: MachineRequest & { op: "install" | "login" | "login-answer" | "account-remove" | "cancel" | "add-ssh" }) =>
       (await call<typeof request.op>(t, MACHINES_PATH, request)).job,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: machinesKey }),
   });

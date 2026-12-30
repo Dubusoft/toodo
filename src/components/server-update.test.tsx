@@ -9,7 +9,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { appInfoKey, updateCheckKey } from "@/lib/queries/keys";
 import { checkForNewBuild } from "@/web/build";
 
-// The server's version, its update check, and its instance, which the Server version row shows.
+// The server's version and its update check, which the Server version row shows.
 vi.mock("@/lib/bindings", async (original) => {
   const actual = await original<typeof import("@/lib/bindings")>();
   return {
@@ -19,9 +19,6 @@ vi.mock("@/lib/bindings", async (original) => {
       getAppLanguage: async () => null,
       appInfo: async () => ({ name: "toodo", version: "2.0.0" }),
       checkUpdate: async () => ({ current: "2.0.0", channel: "latest", latest: "2.1.0", newer: true, error: null }),
-      mcpServerInfo: async () => ({
-        url: "http://127.0.0.1:47615/mcp", token: "secret", error: null, instance: "0123456789ab", lastRejection: null, lastAgentAt: null,
-      }),
     },
   };
 });
@@ -95,7 +92,7 @@ describe("ServerUpdate", () => {
     expect(server.starts).toBe(0);
   });
 
-  it("starts the update on Run, follows its log every second, keeps the last log while the server restarts, and shows how it ended", async () => {
+  it("shows in the button's place that the update runs, that it reconnects while the server restarts, and that it is done", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const server = serve(idle);
     const queryClient = renderShown(<ServerUpdate active check={undefined} />);
@@ -103,25 +100,17 @@ describe("ServerUpdate", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Update server" }));
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "Update server" })).getByRole("button", { name: "Run" }));
-    const job = await screen.findByRole("listitem", { name: "Server update" });
+    expect(await screen.findByText("Updating the server…")).toBeInTheDocument();
     expect(server.starts).toBe(1);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(within(job).getByText("Running")).toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("$ dori update");
-    // The log, which starts with the command, is folded while the update runs.
-    expect(within(job).getByLabelText("Log of Server update").closest("details")).not.toHaveAttribute("open");
-    expect(screen.getByRole("button", { name: "Update server" })).toHaveAttribute("aria-disabled", "true");
-
-    server.update = running("$ dori update\nInstalling 2.1.0\n");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await within(job).findByText(/Installing 2\.1\.0/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/dori update/)).toBeNull();
 
     // The server restarts into the new version, and its supervisor does not answer for a while.
     server.update = "unavailable";
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(await within(job).findByText("Reconnecting to the server…")).toBeInTheDocument();
-    expect(within(job).getByText("Running")).toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("Installing 2.1.0");
+    expect(await screen.findByText("Reconnecting to the server…")).toBeInTheDocument();
+    expect(screen.queryByText("Updating the server…")).toBeNull();
 
     // While it does not answer, it is asked every 3 seconds rather than every second.
     const reads = server.reads;
@@ -129,11 +118,9 @@ describe("ServerUpdate", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(server.reads).toBe(reads);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(await within(job).findByText("Done")).toBeInTheDocument();
-    expect(within(job).getByText("The server is updated.")).toBeInTheDocument();
-    expect(within(job).queryByText("Reconnecting to the server…")).not.toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("Updated to 2.1.0");
-    expect(within(job).getByLabelText("Log of Server update").closest("details")).not.toHaveAttribute("open");
+    expect(await screen.findByText("The server is updated.")).toBeInTheDocument();
+    expect(screen.queryByText("Reconnecting to the server…")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Installing 2\.1\.0/)).toBeNull();
     expect(screen.getByRole("button", { name: "Update server" })).not.toHaveAttribute("aria-disabled", "true");
     // The server now runs another version, so its version and update check are read again.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: appInfoKey });
@@ -144,40 +131,43 @@ describe("ServerUpdate", () => {
     serve(ended(0, "$ dori update\nUP_TO_DATE npm @dubusoft/toodo@2.0.1-dev.747\n"));
     renderShown(<ServerUpdate active check={undefined} />);
 
-    const job = await screen.findByRole("listitem", { name: "Server update" });
-    expect(within(job).getByText("The server already runs the newest version; nothing was installed.")).toBeInTheDocument();
-    expect(within(job).queryByText("The server is updated.")).not.toBeInTheDocument();
+    expect(await screen.findByText("The server already runs the newest version; nothing was installed.")).toBeInTheDocument();
+    expect(screen.queryByText("The server is updated.")).not.toBeInTheDocument();
+  });
+
+  it("says no more that the server is updated once a newer version is out", async () => {
+    serve(ended(0, "Updated to 2.0.0\n"));
+    renderShown(<ServerUpdate active check={check({ latest: "2.1.0", newer: true })} />);
+
+    expect(await screen.findByRole("button", { name: "Update server to v2.1.0" })).toBeInTheDocument();
+    expect(screen.queryByText("The server is updated.")).not.toBeInTheDocument();
   });
 
   it.each([
-    { exitCode: 1, installed: false },
-    { exitCode: 2, installed: true },
-  ])("shows a failed update's exit code $exitCode with its log", async ({ exitCode, installed }) => {
-    serve(ended(exitCode, "npm ERR! network timeout\n"));
+    { case: "stopped", exitCode: 1, log: "$ dori update\nUPDATE_FAILED npm ci: network timeout\nWARN cleanup\n", line: "The server could not be updated: npm ci: network timeout" },
+    { case: "ended without saying where", exitCode: 1, log: "npm ERR! network timeout\n", line: "The server could not be updated: npm ERR! network timeout" },
+    {
+      case: "installed the version but not all after it", exitCode: 2, log: "UPDATED 2.1.0\nUPDATE_SUMMARY changed: server; failed: runner air upgrade\ndone\n",
+      line: "The new version is installed, but some work after the install failed: runner air upgrade",
+    },
+  ])("says in one line why an update that $case failed, and starts it again at once", async ({ exitCode, log, line }) => {
+    const server = serve(ended(exitCode, log));
     renderShown(<ServerUpdate active check={undefined} />);
 
-    const job = await screen.findByRole("listitem", { name: "Server update" });
-    expect(within(job).getByText("Failed")).toBeInTheDocument();
-    expect(within(job).getByText(`exit code ${exitCode}`)).toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("npm ERR! network timeout");
-    // A failed update's log is open, to say why it failed.
-    expect(within(job).getByLabelText("Log of Server update").closest("details")).toHaveAttribute("open");
-    // Exit code 2 installed the new version; only work after the install failed.
-    expect(within(job).queryByText(/The new version is installed/) !== null).toBe(installed);
-    expect(screen.getByRole("button", { name: "Update server" })).not.toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByRole("alert")).toHaveTextContent(line);
+    expect(screen.getByRole("alert").textContent).toBe(line);
+    expect(screen.queryByText(/exit code/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try the server update again" }));
+    expect(await screen.findByText("Updating the server…")).toBeInTheDocument();
+    expect(server.starts).toBe(1);
   });
 
-  it("opens the log of a running update, folded until then, once the update fails", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const server = serve(running("$ dori update\n"));
-    renderShown(<ServerUpdate active check={undefined} />);
+  it("leaves out an old failure once the server is on the newest version", async () => {
+    serve(ended(1, "UPDATE_FAILED npm ci: network timeout\n"));
+    renderShown(<ServerUpdate active check={check({})} />);
 
-    const job = await screen.findByRole("listitem", { name: "Server update" });
-    expect(within(job).getByLabelText("Log of Server update").closest("details")).not.toHaveAttribute("open");
-    server.update = ended(1, "$ dori update\nnpm ERR! network timeout\n");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await within(job).findByText("Failed")).toBeInTheDocument();
-    expect(within(job).getByLabelText("Log of Server update").closest("details")).toHaveAttribute("open");
+    expect(await screen.findByRole("button", { name: "Update server" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it.each([
@@ -229,11 +219,9 @@ describe("VersionSettings", () => {
     const server = screen.getByRole("group", { name: "Server version" });
     expect(await within(server).findByText("v2.0.0")).toBeInTheDocument();
     expect(await within(server).findByText("Toodo v2.1.0 is available (latest channel)")).toBeInTheDocument();
-    expect(await within(server).findByText("0123456789ab")).toBeInTheDocument();
     expect(await within(server).findByRole("button", { name: "Update server to v2.1.0" })).toBeInTheDocument();
-    // Each row keeps to its own version, instance, and update.
+    // Each row keeps to its own version and update.
     expect(within(app).queryByText("v2.0.0")).not.toBeInTheDocument();
-    expect(within(app).queryByText("0123456789ab")).not.toBeInTheDocument();
     expect(within(app).queryByRole("button", { name: /^Update server/ })).not.toBeInTheDocument();
     expect(within(server).queryByText(/^Build /)).not.toBeInTheDocument();
     expect(within(server).queryByRole("button", { name: "Update app" })).not.toBeInTheDocument();

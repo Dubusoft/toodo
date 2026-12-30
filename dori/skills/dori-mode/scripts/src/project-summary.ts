@@ -2,7 +2,6 @@ import type { ToodoTask } from "./autopilot.ts";
 import { oneLine } from "./line-text.ts";
 import { openOwnerDecisions } from "./owner-decisions.ts";
 import { factLanguage, type Language, taskSubject } from "./owner-post.ts";
-import { STATUS_MAX_CHARS } from "./status.ts";
 import type { ToodoClient } from "./toodo-client.ts";
 
 /*
@@ -34,7 +33,7 @@ export type ProjectSummary = {
   readonly ownerTodos: readonly OwnerTodo[];
 };
 
-export type SummaryReader = Pick<ToodoClient, "tasksWhere" | "tasksByIds" | "workspace">;
+type SummaryReader = Pick<ToodoClient, "tasksWhere" | "tasksByIds" | "workspace">;
 
 /** A prerequisite that no longer holds its dependent back: done and adopted. */
 const finished = (t: ToodoTask): boolean => t.status === "done" && t.resolution !== "not_adopted";
@@ -146,12 +145,15 @@ const taskLine = (i: SummaryItem, language: string | undefined): string => {
   return subject === i.title.trim() ? `#${i.task} ${subject}` : subject;
 };
 
-/** `lines` joined, cut from the end to at most STATUS_MAX_CHARS with a line saying how many were left out. */
+/** Longest text of one block, sent as one message. */
+export const BLOCK_MAX_CHARS = 1900;
+
+/** `lines` joined, cut from the end to at most BLOCK_MAX_CHARS with a line saying how many were left out. */
 const capped = (lines: readonly string[], more: (n: number) => string): string => {
   const text = lines.join("\n");
-  if (text.length <= STATUS_MAX_CHARS) return text;
+  if (text.length <= BLOCK_MAX_CHARS) return text;
   const kept = [...lines];
-  while (kept.length > 1 && [...kept, more(lines.length - kept.length)].join("\n").length > STATUS_MAX_CHARS) kept.pop();
+  while (kept.length > 1 && [...kept, more(lines.length - kept.length)].join("\n").length > BLOCK_MAX_CHARS) kept.pop();
   return [...kept, more(lines.length - kept.length)].join("\n");
 };
 

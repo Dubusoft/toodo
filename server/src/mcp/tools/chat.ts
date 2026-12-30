@@ -67,6 +67,7 @@ function effectDigest(place: ChatPlace, post: posts.AgentPost): string {
       ? null
       : [
           post.form.title,
+          // Option descriptions and one_time join the digest only when given, so earlier posts' digests still match.
           post.form.items.map((item) => [
             item.id,
             item.question,
@@ -74,6 +75,8 @@ function effectDigest(place: ChatPlace, post: posts.AgentPost): string {
             item.options,
             item.recommend,
             item.allowText,
+            ...(item.optionDescriptions === undefined ? [] : [item.optionDescriptions]),
+            ...(item.oneTime ? ["one_time"] : []),
           ]),
         ];
   const canonical = [
@@ -190,6 +193,11 @@ export function closeChatActions(storage: Storage, request: ReturnType<typeof R.
   return message(posts.closeChatActions(storage.db, chatMessageId(request.id), now, decided), now);
 }
 
+/** Sets or clears what the form on the agent's message tells people while it takes answers. */
+export function setFormNotice(storage: Storage, request: ReturnType<typeof R.setFormNotice>): B.ChatMessage {
+  return message(posts.setChatFormNotice(storage.db, chatMessageId(request.id), request.notice), storage.now());
+}
+
 /** Where the agent says it is writing: `channel_id` or `thread_id`, else the first channel. */
 export function typingPlace(request: ReturnType<typeof R.setTyping>): B.ChatPlace {
   const place = placeOf(request.channel_id, request.thread_id);
@@ -246,13 +254,11 @@ export function listThreads(storage: Storage, request: ReturnType<typeof R.listT
   return threads.listChatThreads(storage.db, filter).map(thread);
 }
 
-/** Opens the thread of a task in the first channel, or with a null task the one task-less thread of the
- * lead's questions to the owner. The lead asks about a sticky note on the board with `askStickyNote` instead, without a
- * thread. */
-export function createThread(storage: Storage, task: number | null, title: string): B.ChatThread {
+/** Opens the thread of a task in the first channel. */
+export function createThread(storage: Storage, task: number, title: string): B.ChatThread {
   const created = threads.createChatThread(
     storage.db,
-    { channel: FIRST_CHANNEL, title: threadTitle(title), task: task === null ? null : taskId(task) },
+    { channel: FIRST_CHANNEL, title: threadTitle(title), task: taskId(task) },
     storage.now(),
   );
   return thread(created);

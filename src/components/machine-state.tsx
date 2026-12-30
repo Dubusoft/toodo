@@ -30,7 +30,7 @@ export function useMachineName(): (label: string, machine: SupervisorMachine | n
 }
 
 /** An offline runner is not an error by itself: it is grey, and only a lost or revoked one is red. */
-export const machineTones: Record<MachineState, Tone> = {
+const machineTones: Record<MachineState, Tone> = {
   connected: "success",
   stale: "attention",
   offline: "neutral",

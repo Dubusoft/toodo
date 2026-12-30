@@ -23,6 +23,8 @@ const recording = (answers: {
   readonly older?: (label: string) => boolean;
   readonly promptAnswer?: (label: string) => boolean;
   readonly dir?: (label: string) => boolean;
+  readonly commands?: (label: string) => boolean;
+  readonly toolOutput?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
   const seen: Invocation[] = [];
   return {
@@ -44,7 +46,9 @@ const recording = (answers: {
     laneConversationStreamSupported: (label) => answers.stream?.(label) ?? false,
     laneConversationOlderSupported: (label) => answers.older?.(label) ?? false,
     lanePromptAnswerSupported: (label) => answers.promptAnswer?.(label) ?? true,
+    laneToolOutputSupported: (label) => answers.toolOutput?.(label) ?? true,
     laneDirSupported: (label) => answers.dir?.(label) ?? true,
+    laneCommandsSupported: (label) => answers.commands?.(label) ?? true,
   };
 };
 
@@ -59,7 +63,13 @@ const local: LaneRef = { key: "demo", pane: "w1:p1", tab: "w1:t1", cwd: "/repo/d
 const remote: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
 const PANE = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent_status: "working" };
 const INSPECTION = { status: "working", cwd: "/repo/demo", cwdExists: true };
-const OBSERVATION = { os: "linux", sampledAt: 5, sample: { load1: 0.1, memFreePct: 50, diskFreeGb: 10, swapFreeGb: 0, swapTotalGb: 0, panes: 1 }, panes: [PANE] };
+const OBSERVATION = { os: "linux", sampledAt: 5, sample: { load1: 0.1, memFreePct: 50, diskFreeGb: 10, swapFreeGb: 0, swapTotalGb: 0, panes: 1 }, panes: [PANE],
+  accounts: [{
+    id: "anthropic-subscription", name: "Anthropic Subscription", authType: "oauth", configured: true, source: "stored", envName: null, accounts: 1,
+    blocked: null, needsSignIn: ["work"],
+    signedIn: [{ name: "work", displayName: null, email: "ana@example.com", plan: "max", state: "needs-sign-in", environment: false }],
+    canAdd: true,
+  }] };
 const TOOL_JOB = {
   state: "running", log: "$ omo --mode rpc (sign in anthropic-subscription)\n", signIn: { url: "https://claude.com/cai/oauth/authorize", ask: "Paste the code", options: null, secret: false },
   exitCode: null, version: null,
@@ -76,6 +86,7 @@ const DAG = {
   }],
 };
 
+const COMMANDS = [{ name: "goal", description: "Set the goal" }, { name: "todo" }];
 const DIR = { entries: [{ name: "src", dir: true as const }, { name: "README.md" }], more: false };
 const CONVERSATION = {
   entries: [
@@ -124,9 +135,13 @@ const ALL = {
     "q.lane.inspect": () => INSPECTION,
     "q.machine.observe": () => OBSERVATION,
     "q.lane.files": () => ({}),
+    "q.lane.outputs": () => ({ list: { files: [{ path: "plan.md", bytes: 4 }], more: false } }),
     "q.lane.dag": () => ({ dag: DAG }),
     "q.lane.conversation": () => CONVERSATION,
+    "q.lane.sessions": () => ({ sessions: [{ session: "01a2532f", at: 5 }] }),
+    "q.lane.tool-output": () => ({ output: "built" }),
     "q.lane.dir": () => DIR,
+    "q.lane.commands": () => ({ commands: COMMANDS }), "q.lane.command-run": () => ({ run: { outcome: "running" } }),
     "q.tool.job": () => TOOL_JOB,
     "q.omo.config": () => OMO_VIEW,
     "q.lane.web-terminal": () => WEB_TERMINAL,
@@ -158,10 +173,18 @@ describe("laneOps: one runner call per method", () => {
     ["inspect", (o) => o.inspect(local, { git: true, roots: ["/repo"], branches: ["b1"], session: true, sessionsDir: "/s" }),
       { fn: "query", label: LOCAL_RUNNER, type: "q.lane.inspect", body: { key: "demo", cwd: "/repo/demo", git: true, roots: ["/repo"], branches: ["b1"], session: true, sessionsDir: "/s" } }, INSPECTION],
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
+    ["outputs", (o) => o.outputs(remote), { fn: "query", label: "box", type: "q.lane.outputs", body: { key: "far" } }, { files: [{ path: "plan.md", bytes: 4 }], more: false }],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
-    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true, entryTime: true, thinkingTime: true } }, CONVERSATION],
+    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: {
+      key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+    } }, CONVERSATION],
+    ["sessions", (o) => o.sessions(remote), { fn: "query", label: "box", type: "q.lane.sessions", body: { key: "far" } }, [{ session: "01a2532f", at: 5 }]],
+    ["toolOutput", (o) => o.toolOutput(remote, "0123456789abcdef", 7),
+      { fn: "query", label: "box", type: "q.lane.tool-output", body: { key: "far", entry: "0123456789abcdef", line: 7 } }, { output: "built" }],
     ["dir", (o) => o.dir(remote, "src"), { fn: "query", label: "box", type: "q.lane.dir", body: { key: "far", path: "src" } }, DIR],
+    ["commands", (o) => o.commands(remote), { fn: "query", label: "box", type: "q.lane.commands", body: { key: "far" } }, COMMANDS],
+    ["commandRun", (o) => o.commandRun(remote, "op:m1"), { fn: "query", label: "box", type: "q.lane.command-run", body: { key: "far", messageId: "op:m1" } }, { outcome: "running" }],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
     ["answer", (o) => o.answer(remote, { question: "k1", option: 1 }), { fn: "call", label: "box", type: "lane.answer", body: { key: "far", question: "k1", option: 1 } },
@@ -250,7 +273,7 @@ describe("laneOps: one runner call per method", () => {
   });
 
   test("every LaneOps method is covered", () => {
-    const covered = new Set([...cases.map(([n]) => n), "connected", "laneAnswerSupported"]);
+    const covered = new Set([...cases.map(([n]) => n), "output", "connected", "laneAnswerSupported", "sessionForkSupported"]);
     expect(Object.keys(laneOps(recording(), clock())).filter((k) => !covered.has(k as keyof LaneOps))).toEqual([]);
   });
 
@@ -262,11 +285,11 @@ describe("laneOps: one runner call per method", () => {
     expect([...outdated.seen, ...away.seen]).toEqual([]);
   });
 
-  test("connected asks the machine's runner", () => {
+  test("connected asks about the machine's runner; a call that cannot tell answers false", async () => {
     const asked: string[] = [];
-    const ops = laneOps(recording({ connected: (l) => { asked.push(l); return l === "box"; } }), clock());
-    expect([ops.connected("box"), ops.connected()]).toEqual([true, false]);
-    expect(asked).toEqual(["box", LOCAL_RUNNER]);
+    const ops = laneOps(recording({ connected: (l) => { asked.push(l); if (l === "gone") throw new Error("relay down"); return l === "box"; } }), clock());
+    expect([await ops.connected("box"), await ops.connected(), await ops.connected("gone")]).toEqual([true, false, false]);
+    expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
   });
 
   test("laneAnswerSupported asks the machine's runner live; a call without that view or a failing one answers false", async () => {
@@ -276,6 +299,15 @@ describe("laneOps: one runner call per method", () => {
     expect([await ops.laneAnswerSupported("box"), await ops.laneAnswerSupported(), await ops.laneAnswerSupported("gone")]).toEqual([true, false, false]);
     expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
     expect(await laneOps(recording(), clock()).laneAnswerSupported("box")).toBe(false);
+  });
+
+  test("sessionForkSupported asks the machine's runner live; a call without that view or a failing one answers false", async () => {
+    const asked: string[] = [];
+    const live = { ...recording(), laneSessionForkSupported: async (l: string) => { asked.push(l); if (l === "gone") throw new Error("relay down"); return l === "box"; } };
+    const ops = laneOps(live, clock());
+    expect([await ops.sessionForkSupported("box"), await ops.sessionForkSupported(), await ops.sessionForkSupported("gone")]).toEqual([true, false, false]);
+    expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
+    expect(await laneOps(recording(), clock()).sessionForkSupported("box")).toBe(false);
   });
 });
 
@@ -303,6 +335,16 @@ describe("laneOps routing", () => {
     }
   });
 
+  test("output asks for one file of the folder, and rejects another file or bytes that do not match their hash", async () => {
+    const file = { path: "plan.md", bytes: 4, sha256: new Bun.CryptoHasher("sha256").update("plan").digest("hex"), base64: Buffer.from("plan").toString("base64") };
+    const call = recording({ queries: { "q.lane.outputs": () => ({ file }) } });
+    expect(await laneOps(call, clock()).output(remote, "plan.md")).toEqual(file);
+    expect(call.seen).toEqual([{ fn: "query", label: "box", type: "q.lane.outputs", body: { key: "far", path: "plan.md" } }]);
+    await expect(laneOps(call, clock()).output(remote, "other.md")).rejects.toThrow("malformed q.result q.lane.outputs");
+    const altered = recording({ queries: { "q.lane.outputs": () => ({ file: { ...file, base64: Buffer.from("nalp").toString("base64") } }) } });
+    await expect(laneOps(altered, clock()).output(remote, "plan.md")).rejects.toThrow("malformed q.result q.lane.outputs");
+  });
+
   test("dag reads none from a lane without one or a runner too old for the query, and rejects a malformed dag", async () => {
     expect(await laneOps(recording({ queries: { "q.lane.dag": () => ({}) } }), clock()).dag(remote)).toBeUndefined();
     expect(await laneOps(recording({ queries: { "q.lane.dag": down("box", "outdated") } }), clock()).dag(remote)).toBeUndefined();
@@ -324,6 +366,42 @@ describe("laneOps routing", () => {
     for (const value of [{ entries: [{ name: "a", dir: false }], more: false }, { entries: [], more: false, extra: 1 }, { entries: [] }]) {
       const call = recording({ queries: { "q.lane.dir": () => value } });
       await expect(laneOps(call, clock()).dir(remote, "")).rejects.toThrow("malformed q.result q.lane.dir");
+    }
+  });
+
+  test("commands are refused unsupported without the runner's feature, and a malformed list is rejected", async () => {
+    const unsupported = recording({ commands: () => false });
+    await expect(laneOps(unsupported, clock()).commands(remote)).rejects.toThrow(/^RUNNER_COMMANDS_UNSUPPORTED runner=box the runner does not announce/);
+    expect(unsupported.seen).toEqual([]);
+    for (const value of [{ commands: [{ name: "" }] }, { commands: [{ name: "goal", path: "/x" }] }, {}]) {
+      const call = recording({ queries: { "q.lane.commands": () => value } });
+      await expect(laneOps(call, clock()).commands(remote)).rejects.toThrow("malformed q.result q.lane.commands");
+    }
+  });
+
+  test("a tool's output is asked for only of a runner that answers it, and entries without outputs of the same one", async () => {
+    const entry = "0123456789abcdef";
+    const ended = { ...CONVERSATION, todos: [{ name: "Work", tasks: [{ content: "Ship it", status: "in_progress" }] }], entries: [
+      { kind: "tool", id: entry, name: "bash", output: null, result: "text", failed: true, line: 7 },
+    ] };
+    const answering = recording({
+      queries: { "q.lane.tool-output": () => ({ output: "x", truncated: true }), "q.lane.conversation": () => ended }, toolOutput: () => true,
+    });
+    expect(await laneOps(answering, clock()).toolOutput(remote, entry)).toEqual({ output: "x", truncated: true });
+    expect<unknown>(await laneOps(answering, clock()).conversation(remote, undefined, undefined, true)).toEqual(ended);
+    expect(answering.seen.map((s) => s.body)).toEqual([
+      { key: "far", entry }, { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, outputOnDemand: true },
+    ]);
+    const older = recording({ queries: { "q.lane.tool-output": () => ({ output: "x" }) }, toolOutput: () => false });
+    await expect(laneOps(older, clock()).toolOutput(remote, entry)).rejects.toThrow(/^RUNNER_TOOL_OUTPUT_UNSUPPORTED runner=box the runner does not announce/);
+    expect(older.seen).toEqual([]);
+    for (const value of [{}, { output: 1 }, { output: "x", more: 1 }, { output: "x".repeat(LANE_CONVERSATION_OUTPUT_MAX + 1) }]) {
+      const call = recording({ queries: { "q.lane.tool-output": () => value }, toolOutput: () => true });
+      await expect(laneOps(call, clock()).toolOutput(remote, entry)).rejects.toThrow("malformed q.result q.lane.tool-output");
+    }
+    for (const bad of [{ output: "x", result: "text" }, { output: null, result: "none" }, { output: null, line: -1 }]) {
+      const call = recording({ queries: { "q.lane.conversation": () => ({ ...ended, entries: [{ kind: "tool", id: entry, name: "bash", ...bad }] }) } });
+      await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
     }
   });
 
@@ -439,6 +517,28 @@ describe("laneOps routing", () => {
     }
   });
 
+  test("conversation takes what the lane thought, and refuses over-long or non-string thought texts", async () => {
+    const longest = "x".repeat(LANE_CONVERSATION_TEXT_MAX);
+    const thought = { ...CONVERSATION, version: 5, thinking: 40, thinkingText: longest, entries: [
+      { kind: "thinking", id: "t", ms: 20, text: "**Checking files**" },
+      { kind: "thinking", id: "cut", ms: 30, text: longest, truncated: true },
+      { kind: "thinking", id: "none", ms: 10 },
+    ] };
+    const call = recording({ queries: { "q.lane.conversation": () => thought } });
+    expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(thought);
+    for (const bad of [
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: `${longest}x` }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: 7 }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: null }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, text: "Weighing it", truncated: false }] },
+      { ...CONVERSATION, thinkingText: `${longest}x` }, { ...CONVERSATION, thinkingText: 7 },
+    ]) {
+      const refusing = recording({ queries: { "q.lane.conversation": () => bad } });
+      await expect(laneOps(refusing, clock()).conversation(remote))
+        .rejects.toThrow("malformed q.result q.lane.conversation");
+    }
+  });
+
   test("conversation sends after only to a runner that announced the stream, and takes its version and live text", async () => {
     const window = { ...CONVERSATION, version: 9, live: "Writing the tab" };
     const stream = recording({ queries: { "q.lane.conversation": () => window }, stream: () => true });
@@ -450,12 +550,13 @@ describe("laneOps routing", () => {
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
       {
-        key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
-        sessionStatus: true, liveThought: true,
+        key: "far", after: 8, sessionId: true, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true,
+        thinkingTime: true,
+        thinkingText: true, sessionStatus: true, liveThought: true,
       },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true },
     ]);
     for (const value of [
       { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },
@@ -473,12 +574,16 @@ describe("laneOps routing", () => {
     expect<unknown>(await laneOps(paging, clock()).conversation(remote, 8)).toEqual(window);
     expect<unknown>(await laneOps(paging, clock()).conversation(remote, undefined, 4096)).toEqual(window);
     expect(paging.seen.map((s) => s.body)).toEqual([
-      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true },
+      { key: "far", sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true, olderPages: true },
       {
-        key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
-        sessionStatus: true, liveThought: true, olderPages: true,
+        key: "far", after: 8, sessionId: true, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true,
+        thinkingTime: true,
+        thinkingText: true, sessionStatus: true, liveThought: true, olderPages: true,
       },
-      { key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true },
+      {
+        key: "far", before: 4096, sessionId: true, toolTitle: true, entryTime: true, thinkingTime: true, thinkingText: true,
+        olderPages: true,
+      },
     ]);
 
     const older = recording({ queries: { "q.lane.conversation": () => CONVERSATION } });
@@ -548,14 +653,43 @@ describe("laneOps failures", () => {
     ]);
   });
 
-  test("an rpc-only send carries rpcOnly, and a runner too old for it is a failed send that names why", async () => {
+  test("a send with a question answer carries it as labels per question id, the text alone as its comment", async () => {
     const call = recording({ calls: { "lane.send": verified({ delivery: "delivered" }) } });
-    expect(await laneOps(call, clock()).send(local, "n", { rpcOnly: true })).toBe("delivered");
-    expect(call.seen.map((s) => s.body)).toEqual([{ key: "demo", text: "n", verify: true, rpcOnly: true }]);
-    let why = "";
-    const old = laneOps(recording({ calls: { "lane.send": down("local", "outdated") } }), clock());
-    expect(await old.send(local, "n", { rpcOnly: true, onFailed: (detail) => { why = detail; } })).toBe("failed");
-    expect(why).toBe("RUNNER_OUTDATED runner=local outdated: no admitted connection");
+    const answer = { questions: ["Where?", "When?"], answers: { q1: { selected: ["West"] } } };
+    expect(await laneOps(call, clock()).send(local, "n", { answer })).toBe("delivered");
+    expect(call.seen.map((s) => s.body)).toEqual([
+      { key: "demo", text: "n", verify: true, answer: { questions: ["Where?", "When?"], answers: [{ id: "q1", selected: ["West"] }] } },
+    ]);
+  });
+
+  test("send tells the caller when the runner answered the lane's question on screen, and refuses a malformed flag", async () => {
+    let heard = 0;
+    const onAnsweredOnScreen = () => { heard++; };
+    const send = (result: Record<string, unknown>) =>
+      laneOps(recording({ calls: { "lane.send": verified(result) } }), clock()).send(local, "x", { onAnsweredOnScreen });
+    expect(await send({ delivery: "delivered", answeredOnScreen: true })).toBe("delivered");
+    expect(heard).toBe(1);
+    expect(await send({ delivery: "delivered" })).toBe("delivered");
+    expect(heard).toBe(1);
+    expect(await send({ delivery: "delivered", answeredOnScreen: false })).toBe("failed");
+    expect(await send({ delivery: "delivered", answeredOnScreen: "yes" })).toBe("failed");
+    expect(heard).toBe(1);
+  });
+
+  test("send distinguishes a missing verdict from a runner's own uncertainty and an unsent request", async () => {
+    let pending = 0;
+    const send = (answer: () => CallResult<unknown>) =>
+      laneOps(recording({ calls: { "lane.send": answer } }), clock()).send(local, "x", {
+        onPending: () => { pending++; },
+      });
+    expect(await send(down("local", "timeout"))).toBe("unconfirmed");
+    expect(pending).toBe(1);
+    expect(await send(() => { throw new RunnerUnavailable("local", "lost", "relay closed"); })).toBe("unconfirmed");
+    expect(pending).toBe(2);
+    expect(await send(ambiguous("interrupted"))).toBe("unconfirmed");
+    expect(await send(verified({ delivery: "unconfirmed" }))).toBe("unconfirmed");
+    expect(await send(down("local"))).toBe("failed");
+    expect(pending).toBe(2);
   });
 
   test("send: a failed result is failed, an ambiguous one unconfirmed, a refusal failed", async () => {
@@ -665,10 +799,14 @@ describe("fakeLaneOps", () => {
     expect(await ops.panes()).toEqual([]);
   });
 
-  test("inspect runs Done checks through the fake runner", async () => {
+  test("inspect runs Done checks through the fake runner, which has no GitHub App", async () => {
     const w = newWorld();
-    const r = await fakeLaneOps(w).inspect(local, { done: "merged owner/repo#1" });
-    expect(r.done?.checks.map((c) => c.ok)).toEqual([true]);
+    const r = await fakeLaneOps(w).inspect(local, { done: 'command ["git","status"]; merged owner/repo#1' });
+    expect(r.done?.checks.map((c) => [c.ok, c.detail])).toEqual([
+      [true, "exit 0"],
+      [false, "GitHub signals are checked by the supervisor, not the runner"],
+    ]);
+    expect(w.calls).toEqual([["git", "status"]]);
   });
 
   test("runnerDown: effects throw RUNNER_UNAVAILABLE, send fails, status reports an error", async () => {
@@ -679,6 +817,6 @@ describe("fakeLaneOps", () => {
     await expect(ops.panes()).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
     expect(await ops.send(local, "x")).toBe("failed");
     expect((await ops.status({ pane: "w1:p1" })).error).toContain("RUNNER_UNAVAILABLE");
-    expect(ops.connected()).toBe(false);
+    expect(await ops.connected()).toBe(false);
   });
 });

@@ -28,9 +28,9 @@ with no documented result return `{ "ok": true }`.
 | `POST /account/link-code` | Account | `{}`; returns `linkCode` (64 hex characters) and `expiresAt`. The account page puts the code in its install command, `curl -fsSL https://toodo.dev/install.sh \| bash -s -- --link <linkCode>`. A code works once, for an hour; an account gets at most 30 an hour. |
 | `GET /account/open?host=<hostId>` | Account, or a browser that is not signed in | Answers `303` to `https://app.toodo.dev/#host=<hostId>&grant=<grant>` when a machine of the account's active handle has uplinked under that host id, with a new grant for it (one use, two minutes); to `/account/?error=machine` for any other host id, and to `/account/?mode=signin` without a session. With `native=1` (with or without `host`), the desktop or mobile app's request from the system browser, the `303` goes to `toodo://open#host=<hostId>&grant=<grant>` instead, the same hash under the app's deep link, also once the sign-in it redirects to first ends ([`desktop.md`](desktop.md#account-sign-in)). A `host` the account does not hold (one the app kept from before a logout or a re-link, or another account's) opens the account's primary machine instead, as without `host`; the grant is only ever for a host of the signed-in account. When it opens no machine the app is still where it ends: `toodo://open#error=machine`, with `&server=offline` when the account's server is linked but not online, so the app offers to install a server only to an account without one. The app's sign-in screen and the account menu link here. |
 | `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `remote`, `null` until the account holds machine links, else `status`, `enabled`, `machine` (the account's server, the primary machine's name, or `null` while no server is connected), `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `runner`), and `online` (whether a sign-in opens a machine now). The handle stays the account's internal key and is not in the reply. Renews the session. |
-| `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. Signing out the primary machine disconnects the account's server: remote access goes off, no runner takes its place, and its data stays on that machine. A sign-in then opens nothing until a new server connects. |
+| `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. Signing out the primary machine disconnects the account's server: remote access goes off, no runner takes its place, and its data stays on that machine. A sign-in then opens nothing until a new server connects. The machine's relay uplink and its client sessions end before the reply (`relay_unlinks` below). |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. Disconnecting Apple also revokes its stored refresh token at Apple, best effort: the sign-in is gone even when Apple does not confirm. |
-| `DELETE /account` | Account | `{}` or no body; deletes the account and everything toodo.dev keeps for it. A stored Sign in with Apple refresh token (migration 0009) is revoked at Apple first; when Apple does not confirm it the reply is 502 and nothing is deleted, and an Apple sign-in that has not signed in since 0009 has no token to revoke. The rest goes in one batch. Its handle, under the handle's lock, signs every linked machine out (their tokens stop working), denies the machine requests still pending or approved for it, and is released with remote access off and a `release` audit entry (`Account deleted`); it stays quarantined for 30 days, so no other account takes the name at once. The account's sessions, sign-in methods, link codes, grants, and sign-in states go with it. Expires the session cookie. The account page's Delete account section (`/account/#delete`, also `/account/?mode=delete`) calls it after a confirmation; opened signed out, that link asks to sign in first and returns to the section. |
+| `DELETE /account` | Account | `{}` or no body; deletes the account. A stored Sign in with Apple refresh token (migration 0009) is revoked at Apple first; when Apple does not confirm it the reply is 502 and nothing is deleted, and an Apple sign-in that has not signed in since 0009 has no token to revoke. The rest goes in one batch. Its handle, under the handle's lock, signs every linked machine out (their tokens stop working, and their relay uplinks and client sessions end before the reply), denies the machine requests still pending or approved for it, and is released with remote access off and a `release` audit entry (`Account deleted`); the handle and its audit trail stay for 90 days, then are deleted automatically. This covers the 30-day name quarantine and allows late abuse reports to be checked against the audit log. The account's sessions, sign-in methods, link codes, grants, and sign-in states go with it. Expires the session cookie. The account page's Delete account section (`/account/#delete`, also `/account/?mode=delete`) calls it after a confirmation; opened signed out, that link asks to sign in first and returns to the section. |
 | `POST /connect` | Machine, no bearer yet | `machine`, optional `role` (`server` or `runner`; 400 for anything else), and optional `linkCode`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. With a `linkCode` from `POST /account/link-code` the request is approved for that code's account at once, as `POST /connect/approve` would, and the code is used up; 401 for a code that is unknown, used, or expired. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname` (deprecated). |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
@@ -39,21 +39,21 @@ with no documented result return `{ "ok": true }`.
 | `GET /remote` | Machine | `handle`, `hostname` (deprecated), `status`, `enabled` (whether remote access is on). |
 | `POST /remote/enable` | Machine | `{ app }`, the asking machine's app for its channel, `https://app.toodo.dev` or `https://dev.toodo.dev`, which links to it then open; older hosts send `{}`, which stands for `https://app.toodo.dev` (a `port` they may send is ignored), and any other `app` is refused with `400`. From the primary machine, turns remote access on. Returns `handle`, `hostname` (deprecated), `primary` (whether the asking machine is the one a sign-in opens), and `connector: null`, which older hosts read as "reached through the relay alone". |
 | `POST /remote/disable` | Machine | From the primary machine, turns remote access off; keeps the handle and machine bearer. From another machine it changes nothing here. |
-| `POST /remote/forget` | Machine | Revokes this machine's bearer; keeps the handle and the other machines. When it was the primary one, the account is left without a server as with `DELETE /account/machines/:id`. |
-| `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, 403 for a suspended handle. |
+| `POST /remote/forget` | Machine | Revokes this machine's bearer and ends its relay uplink and client sessions; keeps the handle and the other machines. When it was the primary one, the account is left without a server as with `DELETE /account/machines/:id`. |
+| `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, also one whose machine is unlinked during the check, 403 for a suspended handle, also one suspended during the check. |
 | `POST /relay/grant` | Machine | `grant`, which a browser brought from `GET /account/open`; uses it up when it was issued to the account holding this machine's handle for this machine's host id, and returns `handle`. 403 for any other grant, which stays usable where it belongs; 401 for an unknown token. |
 | `POST /relay/link-code` | Machine | `{}`; returns `linkCode` and `expiresAt`, a link code for the account that holds this machine's handle, as `POST /account/link-code` makes one (once, for an hour, at most 30 an hour per account). A Toodo host asks for one when the navigation's Add machine makes a pasted command, so the Dori runner it adds links to the same account and the supervisor reaches it through the relay when no private address does. 403 for a suspended handle. |
 | `GET /relay/machines` | Machine | `handle` and `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `runner`, `self`): how a machine finds the relay host id of another machine of its handle. |
 | `POST /github/webhook` | GitHub (signed) | The GitHub App's webhook. Checks `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, at most 4 MiB, with `GITHUB_WEBHOOK_SECRET`; 401 when missing or wrong, 404 while the secret is unset) and answers `{ ok: true }`. A delivery (`X-GitHub-Delivery`) is stored once, for the account that bound its installation, as a summary only: event, action, repository name, PR or issue number, head SHA, branch, state, merged flag, and sender login, never titles, bodies, comments, or commit messages. Events for no or an unknown installation are answered and dropped; an `installation` `deleted` event removes the binding. Rows expire after 3 days. |
 | `GET /github/setup` | Account (browser) | The App's Setup URL (`code`, `installation_id`, `setup_action`). Exchanges `code` for a GitHub user token and binds the installation to the signed-in account only when that user can see it on GitHub and no other account bound it; answers `303` to `/account/?github=connected`, `?github=error` when it cannot be confirmed or another account holds it, `?github=requested` for `setup_action=request` (an organization still has to approve), and `/account/?mode=signin` without a session. |
 | `GET /account/github` | Account | `installUrl`, the App's install page (`null` while `GITHUB_APP_SLUG` or the App's OAuth client is unset), and `installations` the account bound, oldest first, each `installationId`, `account`, `repositorySelection` (`all` or `selected`), `repositories` (the first 100 full names), `repositoryCount`, `manageUrl` (its settings on GitHub), and `connectedAt`, as GitHub reports them now. An installation GitHub no longer knows is unbound and left out; when GitHub cannot be asked, it is listed with `repositorySelection`, `repositories`, and `repositoryCount` `null`. |
+| `GET /github/installations` | Machine (the account's server) | The same reply as `GET /account/github`, for the account's server, which has no browser session: `installUrl` and the account's `installations`. A runner is refused, as `GET /github/events` refuses it. |
 | `DELETE /account/github/installations/:id` | Account | `{}` or no body; unbinds that installation from the account and drops its queued events. The App stays installed on GitHub (`manageUrl` uninstalls it there). 404 when the account has no such installation. |
 | `GET /github/events` | Machine (the account's server) | `after` (default 0) and `limit` (1 to 100, default 100); returns `events` of the account with an id above `after`, oldest first, and `cursor`, the last id returned (or `after`). 403 for a runner, 403 for a suspended handle. Works while remote access is off. |
 | `POST /github/events/ack` | Machine (the account's server) | `{ cursor }`; deletes the account's events up to that id and answers `{ ok: true }`. 403 for a runner. |
-| `POST /github/installation-token` | Machine (the account's server) | Exactly `{ repo, purpose }`: `repo` is `owner/name`, `purpose` one of `observe`, `pr-create`, `merge`, `issue-close`, `push`. Asks GitHub, as the App, for the repository's installation (`GET /repos/{owner}/{repo}/installation`), which must be one the account bound, then mints an installation token for that one repository with the purpose's permissions only (`observe`: metadata, pull requests, issues, checks, statuses, and actions read; `pr-create`: pull requests write; `merge`: contents and pull requests write; `issue-close`: issues write; `push`: contents write; each with metadata read). The token is handed on only when GitHub returned one with an expiry in the future, no permission beyond the profile, and no other repository. Answers `{ token, expiresAt, installationId, repo, purpose, botLogin }` (`expiresAt` in Unix milliseconds as GitHub reported it; `botLogin` is `<GITHUB_APP_SLUG>[bot]`), always `Cache-Control: no-store`. Failures are `{ error, message }` with a fixed code: 400 `invalid`, 401 `sign-in`, 403 `not-primary` (a runner), `suspended`, or `permissions` (the installation has not granted them), 404 `not-installed` (no installation there, or one another account bound), 429 `throttled` (120 per repository and account per 10 minutes), 502 `upstream`. Nothing is stored. |
 | `GET /admin/handles/:handle` | Admin | `handle`, `hostname` (deprecated), `status` (including `released`), `enabled`, `quarantineUntil`, `reason`. |
-| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and turns remote access off. |
-| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not turn remote access back on. |
+| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable, turns remote access off, and ends the relay uplinks and client sessions of the handle's machines, which stay linked. |
+| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility: the handle's machines uplink again with the tokens they hold. Does not turn remote access back on. |
 
 ### Signing In on Any Device
 
@@ -123,6 +123,8 @@ tokens outside the host's credential store.
   where `<base>` is the owner's email local part and no handle, released ones included,
   holds it, with the hostname and every row that names the handle; machines keep their
   tokens and host ids, and a host learns the new name from its next reply.
+  The Cron trigger deletes a deleted account's handle 90 days after the deletion, unless
+  another account has taken the name since.
 - `machine_links`: the machines of a handle, each with a token digest once the machine
   claims it, its relay host id once it has uplinked, and whether it is the primary one
   (at most one per handle, by a partial unique index). Migration `0003` copied the rows of
@@ -132,9 +134,19 @@ tokens outside the host's credential store.
   that was not the primary then as a runner.
   `connect_requests`: pending and terminal device requests, keyed by device-code hash, with
   the `role` the machine asked to link as (`server`, `runner`, or null from older machines).
+- `relay_unlinks`: the token digest and relay host id of each machine that was unlinked, or whose
+  handle was suspended, and whose uplink the relay has still to end. The batch that deletes the
+  machine or suspends the handle writes the row, and lifting the suspension drops it; the Worker then
+  calls `unlink` on the host's Durable Object through the `HOSTS` binding and deletes the row
+  once that succeeded. A failure is logged and does not fail the request; the Cron trigger
+  tries the row again.
 - `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP`. 20 sign-in starts per
   15 minutes, 30 connect starts per 10 minutes, and ten admin failures per 15 minutes.
-- `audit_log`: handle, action, optional reason, and Unix timestamp.
+- `audit_log`: handle, action, optional reason, and Unix timestamp. The Cron trigger
+  deletes a deleted account's rows 90 days after the deletion; rows written after that
+  deletion belong to the account that took the name next and stay. A `release` row without a
+  reason dates from when an account could give up its handle; it, the rows before it, and
+  the handle stay.
 
 ## Deployment
 
@@ -158,7 +170,8 @@ create or configure anything.
    `GOOGLE_CLIENT_ID`, `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, and
    `APPLE_KEY_ID` as vars. A provider whose settings are incomplete is not offered.
    Both providers redirect only to `https://toodo.dev/api/v1/auth/<provider>/callback`.
-4. Deploy through the Site workflow or `npx --yes wrangler@4 deploy`. With a
+4. Deploy through the Site workflow or `npx --yes wrangler@4 deploy`. The `HOSTS` binding
+   needs the `toodo-relay` Worker with its `HostRelay` class to be deployed. With a
    controlled handle, verify that a sign-in opens `https://app.toodo.dev/#host=<hostId>`
    of its primary machine and goes to `/account/` once remote access is off there.
 
@@ -206,7 +219,9 @@ the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`, 
    ```
 
 3. Suspend blocks new enables and turns remote access off: from then on a sign-in
-   opens no machine, and the relay refuses the handle's uplinks. A `409` means a conflicting
+   opens no machine, and the relay ends the handle's open uplinks and client
+   sessions and refuses new ones. An uplink the relay could not be told to end is
+   ended by the Cron trigger within 15 minutes. A `409` means a conflicting
    operation may be in progress; repeat the call. Check `status: suspended` and
    `enabled: false`.
 4. From `site/`, inspect the audit trail using a verified handle in the SQL
@@ -216,8 +231,10 @@ the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`, 
    npx --yes wrangler@4 d1 execute toodo-remote --remote \
      --command "SELECT datetime(created_at, 'unixepoch') AS utc, action, reason FROM audit_log WHERE handle = 'example' ORDER BY id DESC"
    ```
+   The audit trail of a deleted account is available for 90 days after deletion.
 
-5. Require operator approval to restore access. Unsuspend does not turn
+5. Require operator approval to restore access. After an unsuspend the handle's machines
+   uplink to the relay again on their own, within five minutes. Unsuspend does not turn
    remote access back on; the retained machine must enable it again. Handles released before the
    account page stopped offering release stay quarantined for 30 days. Do not
    shorten quarantine or reuse a reported handle as a remediation step.

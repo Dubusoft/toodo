@@ -45,7 +45,9 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - [bun](https://bun.sh) 1.3 이상, git
 - hc(herdr-core): 리드와 레인이 돌아가는 헤드리스 터미널 런타임 (`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - 스킬을 읽는 코딩 에이전트 ([OmO](https://github.com/code-yeongyu/oh-my-openagent) 기준으로 만들었고, 에이전트 실행 명령은 설정으로 바꿀 수 있습니다)
-- PR 머지와 이슈 종료 확인용 `gh`(GitHub CLI), 배포 버전 확인용 `npm`
+- Toodo 호스트에 로그인된 [gh](https://cli.github.com)(`gh auth login`, `gh auth setup-git`): 슈퍼바이저가 이것으로 풀 리퀘스트를 열고 읽고 병합하며 이슈를 닫으므로, 그 계정으로 표시됩니다
+- 레인을 실행하는 모든 머신의 GitHub용 git·gh 로그인(`gh auth login`, `gh auth setup-git`): 레인은 그 머신의 로그인으로 `git`과 `gh`를 그대로 써서 push, fetch를 하고 풀 리퀘스트를 열며, `dori doctor`가 두 로그인을 모두 확인합니다
+- 저장소에 설치한 toodo.dev GitHub App: 웹훅(PR과 CI 알림)만 전달합니다. 배포 버전 확인용 `npm`
 
 호스트 감시는 macOS에서 전부 동작합니다. 리눅스에서는 부하와 디스크만 보고, 메모리와 스왑은 알 수 없음으로 나옵니다.
 
@@ -57,7 +59,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 2. **hc를 설치**하고 위의 한 줄 설치를 실행합니다.
 3. **설치 확인**: `dori doctor`가 항목마다 OK, WARN, FAIL을 보여 주고, 실패한 항목에는 정확한 해결 방법을 알려 줍니다.
 4. **켜기**: `dori-lead` 패인에서 코딩 에이전트를 열고 "Dori mode"라고 말합니다. Dori가 자기 이름을 묻고, Toodo 채팅으로 인사한 뒤 온보딩을 제안합니다.
-5. **일 맡기기**: Toodo 채팅에 예를 들어 "acme/app README 오타 고치고 PR 올려 줘"라고 씁니다. hc에 레인을 열고, 태스크 스레드에 진행 상황을 올리고, PR이 머지되면 레인을 닫습니다.
+5. **일 맡기기**: Toodo 채팅에 예를 들어 "acme/app README 오타 고치고 PR 올려 줘"라고 씁니다. hc에 레인을 열고, 앱에 진행 상황을 보여 주고, PR이 머지되면 결과를 태스크에 남기고 레인을 닫습니다.
 
 모니터와 자동 시작까지 포함한 전체 설정 안내는 [`references/setup.md`](skills/dori-mode/references/setup.md)에 있습니다.
 
@@ -118,7 +120,7 @@ Dori는 `LANE_DONE_CLAIMED`를 받고, 레인에는 5분 뒤 닫힌다는 메시
 dori object-done fix-login --reason "changelog 항목이 빠졌음"
 ```
 
-적은 이유가 레인에 그대로 전달되고, 레인은 고친 뒤 다시 완료를 알립니다. 아무도 반대하지 않으면 시간이 지난 뒤 `dori watch`가 레인을 닫습니다. 닫기 전에 `Done =` 신호를 모두 실제로 다시 확인하고, worktree에 원격에 올라가지 않은 커밋, 커밋하지 않은 변경, 추적되지 않은 파일이 있으면 닫지 않습니다. 이때 완료 요청은 이유와 함께 not-done으로 돌아갑니다. watcher를 다시 켜도 5분 시계는 처음부터 다시 세지 않습니다.
+적은 이유가 레인에 그대로 전달되고, 레인은 고친 뒤 다시 완료를 알립니다. 아무도 반대하지 않으면 시간이 지난 뒤 `dori watch`가 레인을 닫습니다. 닫기 전에 `Done =` 신호를 모두 실제로 다시 확인하고, worktree에 원격에 올라가지 않은 커밋, 커밋하지 않은 변경, 추적되지 않은 파일이 있으면 닫지 않습니다. 이때 완료 요청은 이유와 함께 not-done으로 돌아갑니다. 레인에 직접 말을 걸어도 완료 요청이 취소되며, 레인이 답하고 다시 완료를 알릴 때까지 병합도 닫기도 하지 않습니다. watcher를 다시 켜도 5분 시계는 처음부터 다시 세지 않습니다.
 
 ### 무엇을 완료로 보나
 
@@ -146,7 +148,7 @@ watcher는 레인을 닫을 때 셸 없이 이 확인을 직접 다시 돌리고
 | `dori watch` | 자동 닫기 watcher. 지속 모니터로 돌립니다 |
 | `dori freshness [--loop MIN]` | 조용해진 레인을 깨우고, 깨운 뒤에도 조용하면 리드에게 올리고, 마지막 보고를 스레드에 올림 |
 | `dori dead-panes [--loop MIN]` | 멈춘 에이전트 pane 보고 |
-| `dori guard [--loop MIN]` | 부하, 메모리, 디스크, pane 수 경고, 러너 머신별로도 (러너 샘플 기준, `dori status`에 표시) |
+| `dori guard [--loop MIN]` | 부하, 메모리, 디스크, pane 수 경고, 러너 머신별로도 (러너 샘플 기준, 경고는 `dori status`에 표시) |
 | `dori heavy <label> -- <cmd>` | 슬롯이 비고 부하가 낮을 때만 빌드, 테스트, 에뮬레이터 실행 (머신당 하나) |
 
 pane에 보내는 글은 항상 인자 하나로 넘기고 셸 문자열을 거치지 않습니다. 전송 결과는 전달됨 또는 미확인으로 보고합니다.

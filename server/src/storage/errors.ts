@@ -9,6 +9,7 @@ export type StorageFailure =
    * one of its tasks: deleting the prerequisite would make the dependent ready. */
   | { readonly kind: "workspace_has_dependents"; readonly workspace: number; readonly task: number; readonly dependsOn: number }
   | { kind: "task_not_found"; task: number }
+  | { readonly kind: "note_rejected"; readonly problem: string }
   /** Only an archived task can be restored or purged. */
   | { readonly kind: "task_not_archived"; readonly task: number }
   /** Only an archived workspace can be restored or purged. */
@@ -40,7 +41,6 @@ export type StorageFailure =
   | { readonly kind: "criteria_of_done_task"; readonly task: number }
   /** Only manual criteria are checked by hand; Toodo checks the others. */
   | { readonly kind: "automatic_criterion"; readonly task: number; readonly criterion: number; readonly checkKind: CheckKind }
-  | { readonly kind: "guideline_not_found"; readonly guideline: number }
   | { readonly kind: "chat_message_not_found"; readonly message: number }
   /** Only a person's own message is deleted, not the agent's or the system's, nor one that
    * records a choice. */
@@ -69,6 +69,8 @@ export type StorageFailure =
   | { readonly kind: "chat_form_not_found"; readonly message: number }
   /** The answers do not fit the form on the message, as `problem` says. */
   | { readonly kind: "chat_form_answers_invalid"; readonly message: number; readonly problem: string }
+  /** The notice the agent sets on its message's form does not fit, as `problem` says. */
+  | { readonly kind: "chat_form_notice_invalid"; readonly message: number; readonly problem: string }
   /** What the agent says it decided on its message, as `problem` says, does not fit the message. */
   | { readonly kind: "chat_decided_invalid"; readonly message: number; readonly problem: string }
   /** The effect key named an earlier message of the agent, posted with other content. */
@@ -84,16 +86,12 @@ export type StorageFailure =
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
   | { readonly kind: "task_attachment_not_found"; readonly task: number; readonly attachment: number }
-  | { readonly kind: "sticky_note_not_found"; readonly note: number }
-  /** The owner edits or removes a note only while it is open, before the lead closed it. */
-  | { readonly kind: "sticky_note_closed"; readonly note: number; readonly status: string }
-  /** The owner answers a note only while the lead asks about it. */
-  | { readonly kind: "sticky_note_not_asking"; readonly note: number; readonly status: string }
-  /** The lead asks about a note only once it took it, and closes it only while it is open. */
-  | { readonly kind: "sticky_note_not_open"; readonly note: number; readonly status: string; readonly change: "ask" | "close" }
-  /** The thread was not opened to ask about a note, as threads were before questions moved
-   * to the board. */
-  | { readonly kind: "chat_thread_without_sticky_note"; readonly thread: number }
+  /** The document does not exist, or its task is archived. */
+  | { readonly kind: "document_not_found"; readonly document: number }
+  /** The document cannot be stored, as `problem` says, with what to change. */
+  | { readonly kind: "document_invalid"; readonly problem: string }
+  /** The task has `limit` documents, the most it keeps; those it has can still be replaced. */
+  | { readonly kind: "documents_full"; readonly task: number; readonly limit: number }
   | { readonly kind: "device_not_found"; readonly device: number }
   /** The device has not subscribed to push notifications. */
   | { readonly kind: "push_subscription_not_found"; readonly device: number }
@@ -128,6 +126,8 @@ function describe(failure: StorageFailure): string {
     }
     case "task_not_found":
       return `task ${failure.task} does not exist`;
+    case "note_rejected":
+      return failure.problem;
     case "task_not_archived":
       return `task ${failure.task} is not archived; delete it first (deleting archives it), then restore or purge it from the archive`;
     case "workspace_not_archived":
@@ -143,9 +143,7 @@ function describe(failure: StorageFailure): string {
       return `a task of the plan links to plan task ${failure.index}, but the plan has ${failure.tasks} tasks (indexes 0 to ${Math.max(0, failure.tasks - 1)})`;
     case "dependencies_not_done": {
       const { task } = failure;
-      const blockers = failure.blockers.map(({ id, resolution, status }) => resolution === "not_adopted"
-        ? `#${id} is done as not_adopted (remove_dependency task_id ${task} depends_on ${id} to unblock, or conclude_task id ${id} with outcome shipped_with and shipped_with set to the completed task id)`
-        : `#${id} is ${status} (wait for it)`);
+      const blockers = failure.blockers.map(({ id, status }) => `#${id} is ${status} (wait for it)`);
       return `task ${task} cannot start yet: ${blockers.join("; ")}; call complete_task for those prerequisite ids first`;
     }
     case "prerequisite_of_done_task":
@@ -164,8 +162,6 @@ function describe(failure: StorageFailure): string {
       return `task ${failure.task} is done; its completion criteria cannot change`;
     case "automatic_criterion":
       return `criterion ${failure.criterion} of task ${failure.task} is a ${failure.checkKind} criterion, which Toodo checks on its own; only manual criteria are checked by hand`;
-    case "guideline_not_found":
-      return `guideline ${failure.guideline} does not exist; call list_effective_guidelines with the workspace id, or without one for the global guidelines, and take the guideline id from its result`;
     case "chat_message_not_found":
       return `chat message ${failure.message} does not exist; take message ids from peek_pending, take_pending or list_chat`;
     case "chat_message_not_deletable":
@@ -202,6 +198,8 @@ function describe(failure: StorageFailure): string {
       return `chat message ${failure.message} asks no form; list_chat shows a message's form`;
     case "chat_form_answers_invalid":
       return `the answers do not fit the form on chat message ${failure.message}: ${failure.problem}`;
+    case "chat_form_notice_invalid":
+      return `the notice does not fit the form on chat message ${failure.message}: ${failure.problem}`;
     case "chat_decided_invalid":
       return `what you decided does not fit chat message ${failure.message}: ${failure.problem}`;
     case "chat_effect_conflict":
@@ -221,21 +219,12 @@ function describe(failure: StorageFailure): string {
       return `chat attachment ${failure.attachment} is attached to a message or a task already or was uploaded by the other side of the chat; upload the file again`;
     case "task_attachment_not_found":
       return `attachment ${failure.attachment} is not attached to task ${failure.task}; get_task lists the task's attachments`;
-    case "sticky_note_not_found":
-      return `sticky note ${failure.note} does not exist`;
-    case "sticky_note_closed":
-      return `sticky note ${failure.note} is ${failure.status}; only an open note, which the lead has not closed yet, can be edited or removed`;
-    case "sticky_note_not_open":
-      if (failure.status === "posted") {
-        return `sticky note ${failure.note} is posted; take it with take_sticky_notes first`;
-      }
-      return failure.change === "ask"
-        ? `sticky note ${failure.note} is ${failure.status}; ask_sticky_note asks only about a taken note, and an asking note waits on the owner's answer on the board (get_sticky_note ${failure.note} shows the question)`
-        : `sticky note ${failure.note} is ${failure.status} already; get_sticky_note ${failure.note} shows its tasks and close note`;
-    case "sticky_note_not_asking":
-      return `sticky note ${failure.note} is ${failure.status}; only a note the lead asks about can be answered`;
-    case "chat_thread_without_sticky_note":
-      return `chat thread ${failure.thread} was not opened about a sticky note; list_threads shows each thread's stickyNoteId`;
+    case "document_not_found":
+      return `document ${failure.document} does not exist or its task is archived; take document ids from the task's list of documents, and restore an archived task first`;
+    case "document_invalid":
+      return `the document was not stored: ${failure.problem}`;
+    case "documents_full":
+      return `task ${failure.task} has ${failure.limit} documents already, the most a task keeps; replace one of them by sending its exact name and source, as the task's list of documents shows them`;
     case "device_not_found":
       return `device ${failure.device} does not exist`;
     case "push_subscription_not_found":

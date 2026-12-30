@@ -1,16 +1,18 @@
 // Commands for reviewing the work done in a period, such as a week or a year; saved reviews
-// are in `snapshots.ts`.
+// are in `snapshots.ts`, summaries of periods in `review-summaries.ts`.
 
 import type * as B from "../../../src/lib/api.ts";
 import type { Task } from "../domain/model.ts";
-import { EmptyPeriod, Period, review, type TaskReview } from "../domain/review.ts";
+import { changesSince, EmptyPeriod, Period, review, type TaskReview } from "../domain/review.ts";
 import { debugString, trim } from "../domain/rust.ts";
 import { StorageError } from "../storage/errors.ts";
+import { reviewSummariesTouching, type StoredSummary } from "../storage/review-summaries.ts";
 import * as reviews from "../storage/reviews.ts";
 import type { Storage } from "../storage/storage.ts";
 import { command, internal, invalidInput } from "./errors.ts";
 import { parseDay, systemZone, zoned, zoneName } from "./report/calendar.ts";
 import type { Day, TimeZone } from "./report/calendar.ts";
+import { brief } from "./report/brief.ts";
 import { csv } from "./report/csv.ts";
 import { ReportPeriod } from "./report/period.ts";
 import { Report } from "./report/report.ts";
@@ -103,15 +105,34 @@ export type Reviewed = {
 export function rendered(period: ReportPeriod, format: B.ReportFormat, contents: string): B.ReviewReport {
   return {
     fileName: period.fileName(format),
-    mediaType: format === "markdown" ? "text/markdown" : "text/csv",
+    mediaType: format === "csv" ? "text/csv" : "text/markdown",
     from: period.from.toString(),
     to: period.to.toString(),
     contents,
   };
 }
 
-export function render({ report }: Reviewed, format: B.ReportFormat): B.ReviewReport {
-  return rendered(report.period, format, format === "markdown" ? report.markdown() : csv(report));
+/** `stored` with what `report`, the review of its period now, adds to it. */
+export function withChanges(storage: Storage, stored: StoredSummary, { period, entries }: Report): B.ReviewSummary {
+  const { workspaceId, asOf } = stored;
+  const tasks = storage.reviewTasks().filter((task) => workspaceId === null || task.workspaceId === workspaceId);
+  const { completed, reopened } = changesSince(Period.of(period.start, period.end), tasks, asOf);
+  const inTopics = new Set(stored.topics.flatMap((topic) => topic.taskIds));
+  return {
+    ...stored,
+    otherTaskIds: entries
+      .filter(({ outcome, task }) => outcome === "completed" && !inTopics.has(task.id))
+      .map(({ task }) => task.id),
+    completedSince: completed,
+    reopenedSince: reopened,
+  };
+}
+
+/** The written summaries that stand for tasks of the review: those of its workspace, or of all, for days of its
+ * period. None with a label, whose tasks no summary sets apart, or in a time zone other than the review's. */
+function writtenFor(storage: Storage, { report: { period }, timeZoneName, label }: Reviewed, workspaceId: number | null): StoredSummary[] {
+  if (label !== null || timeZoneName !== effectiveTimeZone(storage)[1]) return [];
+  return reviewSummariesTouching(storage.db, { workspaceId, from: period.from.toString(), to: period.to.toString() });
 }
 
 /** The period `request` names, in its time zone or else the review time zone, and the
@@ -156,10 +177,18 @@ export const reviewPeriod: Command<"reviewPeriod"> = command((storage, from, to)
   };
 });
 
-/** The review of a period rendered as Markdown or CSV, as the web app, the MCP tool
- * `review_report`, and `toodo review` show it. */
-export const reviewReport: Command<"reviewReport"> = command((storage, request) =>
-  render(reviewed(storage, request), request.format));
+/** The review of a period rendered as Markdown, in full or brief, or CSV, as the web app, the MCP tool
+ * `review_report`, and `toodo review` show it. The full Markdown starts with the summary written of the period. */
+export const reviewReport: Command<"reviewReport"> = command((storage, request) => {
+  const review = reviewed(storage, request);
+  const { report } = review;
+  const { period } = report;
+  if (request.format === "csv") return rendered(period, "csv", csv(report));
+  const written = writtenFor(storage, review, request.workspaceId ?? null);
+  if (request.format === "brief") return rendered(period, "brief", brief(report, written));
+  const own = written.find(({ from, to }) => from === period.from.toString() && to === period.to.toString());
+  return rendered(period, "markdown", report.markdown(own === undefined ? null : withChanges(storage, own, report)));
+});
 
 /** The time zone reviewed periods are judged in. */
 export const getReviewTimeZone: Command<"getReviewTimeZone"> = command((storage) => reviewTimeZone(storage));

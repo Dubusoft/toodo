@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
+import type { ReviewSummaryOrder } from "../../../../../src/lib/review-summary-request.ts";
 import { DEFAULT_EVENT_POLICY, type EventPolicy, eventKind } from "./event-policy.ts";
 import { isRecord } from "./guards.ts";
 import { redactSecrets } from "./redact.ts";
@@ -30,33 +31,36 @@ export { SOURCE_TYPES, type SourceEnqueue, SourceError, type SourceStatus, type 
  * and the others keep running. The per-source last event and error are written to sources-status.json for dori status.
  */
 
-export const BUILTIN_SOURCES = ["github", "sweeps", "waits", "emit", "toodo"] as const;
-export type BuiltinSource = (typeof BUILTIN_SOURCES)[number];
+const BUILTIN_SOURCES = ["github", "sweeps", "waits", "emit", "toodo"] as const;
+type BuiltinSource = (typeof BUILTIN_SOURCES)[number];
 
-export type PollSpec = {
+type PollSpec = {
   readonly name: string; readonly type: "poll"; readonly kind: string;
   readonly command: readonly string[]; readonly everySec: number; readonly match: string; readonly cwd?: string;
   /** The runner that runs the command (`job.run`, in `cwd` on that machine); absent: the supervisor host. */
   readonly machine?: string;
 };
-export type WebhookSpec = { readonly name: string; readonly type: "webhook"; readonly kind: string; readonly port: number; readonly secret: string };
-export type FileSpec = { readonly name: string; readonly type: "file"; readonly kind: string; readonly path: string; readonly match: string };
-export type SourceSpec = PollSpec | WebhookSpec | FileSpec | ScheduleSpec;
+type WebhookSpec = { readonly name: string; readonly type: "webhook"; readonly kind: string; readonly port: number; readonly secret: string };
+type FileSpec = { readonly name: string; readonly type: "file"; readonly kind: string; readonly path: string; readonly match: string };
+type SourceSpec = PollSpec | WebhookSpec | FileSpec | ScheduleSpec;
 
-export const SOURCES_FILE = "sources.json";
+const SOURCES_FILE = "sources.json";
 export const SOURCE_STATUS_FILE = "sources-status.json";
 export const EMIT_DIR = "emit";
-export const POLL_MIN_SEC = 5;
+const POLL_MIN_SEC = 5;
 /** A poll command running longer than this is killed and counts as a failure of that source only. */
-export const POLL_TIMEOUT_MS = 30_000;
-export const WEBHOOK_MAX_BYTES = 64 * 1024;
-export const WEBHOOK_SECRET_MIN = 16;
+const POLL_TIMEOUT_MS = 30_000;
+const WEBHOOK_MAX_BYTES = 64 * 1024;
+const WEBHOOK_SECRET_MIN = 16;
 /** At most this much of a tailed file is read per pass; the rest follows on the next one. */
-export const FILE_MAX_READ = 1 << 20;
+const FILE_MAX_READ = 1 << 20;
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,40}$/;
 const KIND = /^[A-Z][A-Z0-9_]{1,40}$/;
 const EMIT_ID = /^[\w.:@/-]{1,120}$/;
+/** The one reserved kind the supervisor's own code spools: the web app's order for a period's summary. */
+const REVIEW_SUMMARY_KIND = "REVIEW_SUMMARY_REQUESTED";
+const REVIEW_SUMMARY_ID = "review-summary:";
 
 /**
  * Kinds the built-in code emits that change what the lead or the engine does (owner messages, lane claims, waits, ...):
@@ -67,7 +71,7 @@ const RESERVED_KINDS: ReadonlySet<string> = new Set([
   "SOURCE_FAILED", SCHEDULE_FAILED, "OWNER_QUARANTINED", "SWEEP_WARN", "LANE_WATCH_WARN", "GH_ISSUE_UNTRUSTED",
 ]);
 
-export const validKind = (kind: string): string => {
+const validKind = (kind: string): string => {
   if (!KIND.test(kind)) throw new SourceError(`kind "${kind}" must be 2-41 uppercase letters, digits or underscores, starting with a letter`);
   if (RESERVED_KINDS.has(kind)) throw new SourceError(`kind ${kind} is a built-in event kind; a source may not use it`);
   return kind;
@@ -202,13 +206,27 @@ export const queueEmit = (stateDir: string, kind: string, text: string, now: num
   const line = sourceText(text);
   if (!line) throw new SourceError("--text must not be empty");
   if (id !== undefined && !EMIT_ID.test(id)) throw new SourceError("--id must be 1-120 letters, digits or . _ : @ / -");
-  const eventId = `emit:${id ?? randomUUID()}`;
-  const dir = join(stateDir, EMIT_DIR);
-  writeAtomic(dir, join(dir, `${now}-${randomUUID()}.json`), JSON.stringify({ id: eventId, kind, text: line, at: now }));
-  return eventId;
+  return spool(stateDir, `emit:${id ?? randomUUID()}`, kind, line, now);
 };
 
-export type SourceStatusFile = { readonly at: number; readonly sources: Readonly<Record<string, SourceStatus>> };
+const spool = (stateDir: string, id: string, kind: string, text: string, now: number): string => {
+  const dir = join(stateDir, EMIT_DIR);
+  writeAtomic(dir, join(dir, `${now}-${randomUUID()}.json`), JSON.stringify({ id, kind, text, at: now }));
+  return id;
+};
+
+/** Spools the lead's order for a period's summary; the same order twice is one event. Returns the event id. */
+export const queueReviewSummary = (stateDir: string, order: ReviewSummaryOrder, now: number): string => {
+  const { period, from, to, requestedAt } = order;
+  const workspace = order.workspaceId ?? "all";
+  return spool(
+    stateDir, `${REVIEW_SUMMARY_ID}${workspace}:${from}:${to}:${requestedAt}`, REVIEW_SUMMARY_KIND,
+    `${period} ${from}..${to} workspace=${workspace} requested=${requestedAt}: write the recap summary (references/lead-operations.md, Recap summaries)`,
+    now,
+  );
+};
+
+type SourceStatusFile = { readonly at: number; readonly sources: Readonly<Record<string, SourceStatus>> };
 
 export const readSourceStatus = (stateDir: string): SourceStatusFile | undefined => {
   try {
@@ -239,7 +257,7 @@ export const sourceViews = (stateDir: string): { readonly sources: readonly Sour
   };
 };
 
-export type EventSourcesDeps = {
+type EventSourcesDeps = {
   readonly stateDir: string;
   /** Supervisor.enqueue: durable, deduped by id, classified by the policy table. */
   readonly enqueue: SourceEnqueue;
@@ -258,7 +276,7 @@ const message = (e: unknown): string => oneLine(redactSecrets(errText(e)), 200);
 const sameSecret = (a: string, b: string): boolean => timingSafeEqual(Buffer.from(sha(a), "hex"), Buffer.from(sha(b), "hex"));
 
 /** The webhook secret as `X-Dori-Secret: <secret>`, or as GitHub's `X-Hub-Signature-256: sha256=<hmac of the body>`. */
-export const webhookAuthorized = (secret: string, headers: Headers, body: Uint8Array): boolean => {
+const webhookAuthorized = (secret: string, headers: Headers, body: Uint8Array): boolean => {
   const plain = headers.get("x-dori-secret");
   if (plain !== null) return sameSecret(plain, secret);
   const signed = headers.get("x-hub-signature-256");
@@ -411,8 +429,10 @@ export class EventSources {
       let item: { id?: unknown; kind?: unknown; text?: unknown };
       try {
         item = JSON.parse(readFileSync(path, "utf8"));
-        if (typeof item.id !== "string" || !item.id.startsWith("emit:") || typeof item.kind !== "string" || typeof item.text !== "string") throw new SourceError("not an emit record");
-        validKind(item.kind);
+        if (typeof item.id !== "string" || typeof item.kind !== "string" || typeof item.text !== "string") throw new SourceError("not an emit record");
+        const order = item.kind === REVIEW_SUMMARY_KIND;
+        if (!item.id.startsWith(order ? REVIEW_SUMMARY_ID : "emit:")) throw new SourceError("not an emit record");
+        if (!order) validKind(item.kind);
       } catch (e) {
         renameSync(path, `${path}.bad`);
         bad.push(`${file}: ${message(e)}`);

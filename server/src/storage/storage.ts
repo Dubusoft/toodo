@@ -1,10 +1,9 @@
 import type { Database } from "bun:sqlite";
 import * as criteria from "./criteria.ts";
-import * as guidelines from "./guidelines.ts";
 import * as search from "./search.ts";
-import * as stickyNotes from "./sticky-notes.ts";
 import * as archive from "./task-archive.ts";
 import * as dependencies from "./task-dependencies.ts";
+import * as documents from "./task-documents.ts";
 import * as events from "./task-events.ts";
 import * as query from "./task-query.ts";
 import * as status from "./task-status.ts";
@@ -45,34 +44,13 @@ export class Storage {
   readonly restoreWorkspace = workspaces.restoreWorkspace.bind(null, this);
   readonly purgeWorkspace = workspaces.purgeWorkspace.bind(null, this);
 
-  readonly addGuideline = guidelines.addGuideline.bind(null, this);
-  readonly getGuideline = guidelines.getGuideline.bind(null, this);
-  readonly listGuidelines = guidelines.listGuidelines.bind(null, this);
-  readonly listGlobalGuidelines = guidelines.listGlobalGuidelines.bind(null, this);
-  readonly listEffectiveGuidelines = guidelines.listEffectiveGuidelines.bind(null, this);
-  readonly updateGuideline = guidelines.updateGuideline.bind(null, this);
-  readonly deleteGuideline = guidelines.deleteGuideline.bind(null, this);
-
-  readonly listStickyNotes = stickyNotes.listStickyNotes.bind(null, this);
-  readonly getStickyNote = stickyNotes.getStickyNote.bind(null, this);
-  readonly createStickyNote = stickyNotes.createStickyNote.bind(null, this);
-  readonly updateStickyNote = stickyNotes.updateStickyNote.bind(null, this);
-  readonly removeStickyNote = stickyNotes.removeStickyNote.bind(null, this);
-  readonly holdStickyNote = stickyNotes.holdStickyNote.bind(null, this);
-  readonly nextStickyNoteRelease = stickyNotes.nextStickyNoteRelease.bind(null, this);
-  readonly pendingStickyNotes = stickyNotes.pendingStickyNotes.bind(null, this);
-  readonly stickyNoteOfThread = stickyNotes.stickyNoteOfThread.bind(null, this);
-  readonly askStickyNote = stickyNotes.askStickyNote.bind(null, this);
-  readonly answerStickyNote = stickyNotes.answerStickyNote.bind(null, this);
-  readonly closeStickyNote = stickyNotes.closeStickyNote.bind(null, this);
-
   readonly criterionTask = criteria.criterionTask.bind(null, this);
   readonly setCriteria = criteria.setCriteria.bind(null, this);
   readonly checkCriterion = criteria.checkCriterion.bind(null, this);
   readonly recordCriterionChecks = criteria.recordCriterionChecks.bind(null, this);
   readonly recordCriterionRechecks = criteria.recordCriterionRechecks.bind(null, this);
 
-  readonly searchTasks = search.searchTasks.bind(null, this);
+  readonly searchTaskHits = search.searchTaskHits.bind(null, this);
   readonly addRelated = search.addRelated.bind(null, this);
   readonly removeRelated = search.removeRelated.bind(null, this);
   readonly listRelations = search.listRelations.bind(null, this);
@@ -91,7 +69,12 @@ export class Storage {
   readonly setTaskLabels = tasks.setTaskLabels.bind(null, this);
   readonly setTaskRefs = tasks.setTaskRefs.bind(null, this);
   readonly addTaskNote = tasks.addTaskNote.bind(null, this);
-  readonly setTaskIssue = tasks.setTaskIssue.bind(null, this);
+  readonly writeTaskNote = tasks.writeTaskNote.bind(null, this);
+  readonly closeTaskNote = tasks.closeTaskNote.bind(null, this);
+
+  readonly putDocument = documents.putDocument.bind(null, this);
+  readonly readDocument = documents.readDocument.bind(null, this);
+  readonly listDocuments = documents.listDocuments.bind(null, this);
 
   readonly archiveTask = archive.archiveTask.bind(null, this);
   readonly moveTask = archive.moveTask.bind(null, this);
@@ -108,10 +91,10 @@ export class Storage {
   readonly addDependenciesWith = dependencies.addDependenciesWith.bind(null, this);
   readonly removeDependency = dependencies.removeDependency.bind(null, this);
 
-  readonly setLatestEventReason = events.setLatestEventReason.bind(null, this);
   readonly statusCursor = events.statusCursor.bind(null, this);
   readonly statusChangesAfter = events.statusChangesAfter.bind(null, this);
   readonly startTask = status.startTask.bind(null, this);
+  readonly requestResume = status.requestResume.bind(null, this);
   readonly completeTask = status.completeTask.bind(null, this);
   readonly concludeTask = status.concludeTask.bind(null, this);
   readonly reopenTask = status.reopenTask.bind(null, this);

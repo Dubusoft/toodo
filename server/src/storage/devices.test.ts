@@ -11,6 +11,7 @@ import {
   revokeDevice,
 } from "./devices.ts";
 import { StorageError } from "./errors.ts";
+import { queuedNativeRemovals, saveNativePushDevice } from "./push.ts";
 import { openMemoryDatabase } from "./testing.ts";
 
 const PHONE = "0000000000000000000000000000000000000000000000000000000000000001";
@@ -303,6 +304,23 @@ test("revoking a superseded device drops its push subscription", () => {
   );
   retireSupersededDevices(db, SUPERSEDED_AT);
   expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM push_subscriptions").get()?.n).toBe(0);
+});
+
+test("revoking, superseding and signing in again queue the app's handle for removal", () => {
+  const register = (device: Device, handle: string) =>
+    saveNativePushDevice(db, device.id, { platform: "apns", handle, publicKey: new Uint8Array(32), clears: false }, 1_000);
+  register(signIn("old", TOKENS[0]!, 1_000), "superseded".padEnd(22, "0"));
+  const fresh = signIn("new", TOKENS[1]!, 2_000);
+  retireSupersededDevices(db, SUPERSEDED_AT);
+  expect(queuedNativeRemovals(db)).toEqual(["superseded".padEnd(22, "0")]);
+
+  register(fresh, "signed-in-again".padEnd(22, "0"));
+  signIn("new", TOKENS[2]!, SUPERSEDED_AT + 1);
+  register(fresh, "revoked".padEnd(22, "0"));
+  revokeDevice(db, fresh.id, SUPERSEDED_AT + 2);
+  expect(queuedNativeRemovals(db)).toEqual(
+    ["superseded", "signed-in-again", "revoked"].map((name) => name.padEnd(22, "0")),
+  );
 });
 
 test("every superseded device is revoked and its id returned", () => {

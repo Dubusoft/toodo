@@ -1,7 +1,7 @@
 import type { Messages } from "@/locales/en";
 
 /** A keyboard shortcut as listed in the shortcuts help: key names to press, and what they do. */
-export type Shortcut = { keys: string[]; description: string };
+type Shortcut = { keys: string[]; description: string };
 
 /** The web app's keyboard shortcuts, shown by `?` and listed in the README. */
 export function shortcuts(m: Messages): Shortcut[] {
@@ -17,7 +17,7 @@ export function shortcuts(m: Messages): Shortcut[] {
 }
 
 /** Whether `target` takes typed text, so letters typed there must stay text. */
-export function isTypingTarget(target: EventTarget | null): boolean {
+function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']") !== null)

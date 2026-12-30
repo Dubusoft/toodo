@@ -3,7 +3,6 @@ import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, st
 import { join } from "node:path";
 
 import { firstMentionAt, toodoReadSince } from "./lead-wakes.ts";
-import { outcomeLane } from "./lane-outcomes.ts";
 import { toodoChatEventId } from "./messenger/toodo-chat.ts";
 import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
 import { type Lane, statusOf } from "./registry.ts";
@@ -18,7 +17,7 @@ import { type Lane, statusOf } from "./registry.ts";
  */
 
 export const EVENT_LOG = "lead-events.log";
-export const CURSOR_FILE = "inbox-cursor.json";
+const CURSOR_FILE = "inbox-cursor.json";
 
 const TAKES_DIR = "takes";
 export const takesDir = (stateDir: string): string => join(stateDir, TAKES_DIR);
@@ -26,7 +25,7 @@ const cursorPath = (stateDir: string): string => join(stateDir, CURSOR_FILE);
 
 export class InboxError extends Error {}
 
-export type TakeReceipt = { readonly path: string; readonly offset: number; readonly at: number };
+type TakeReceipt = { readonly path: string; readonly offset: number; readonly at: number };
 
 const offsetOk = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
@@ -64,7 +63,7 @@ export const takeCursor = (stateDir: string): number | undefined => {
   return Math.max(cursor, ...pendingTakes(stateDir).map((receipt) => receipt.offset));
 };
 
-export type LogLine = { readonly text: string; readonly end: number };
+type LogLine = { readonly text: string; readonly end: number };
 
 /** The complete lines (ending in a newline) of `path` from byte `from`; a partial last line is left out. */
 export const completeLines = (path: string, from: number): LogLine[] => {
@@ -127,7 +126,7 @@ export type Take = {
 };
 
 /** Takes printed but not confirmed yet: `<stateDir>/take-pending/<token>.json`, the receipt payload as written. */
-export const TAKE_PENDING_DIR = "take-pending";
+const TAKE_PENDING_DIR = "take-pending";
 export const TAKE_TOKEN = /^take-[0-9a-f]{8}$/;
 const PENDING_MAX_AGE_MS = 24 * 60 * 60_000;
 const pendingDir = (stateDir: string): string => join(stateDir, TAKE_PENDING_DIR);
@@ -143,7 +142,10 @@ const prunePending = (stateDir: string, now: number): void => {
   }
 };
 
-const pendTake = (stateDir: string, payload: { readonly offset: number; readonly ids: readonly string[]; readonly at: number; readonly session: string }): string => {
+/** What a take printed, as its pending record and then its receipt hold it; `places` as pendPlacesShown added them. */
+type TakePayload = { readonly offset: number; readonly ids: readonly string[]; readonly at: number; readonly session: string; readonly places?: readonly string[] };
+
+const pendTake = (stateDir: string, payload: TakePayload): string => {
   prunePending(stateDir, payload.at);
   mkdirSync(pendingDir(stateDir), { recursive: true });
   const token = `take-${randomBytes(4).toString("hex")}`;
@@ -155,17 +157,43 @@ export const TAKE_UNKNOWN_NEXT = "run dori inbox take again; it reprints every e
 
 /**
  * `dori confirm take-<hex>`: publishes the pending take as its take receipt (the payload unchanged, so the supervisor
- * consumes it as before) and removes the pending file. Returns the receipt path; an unknown or used token throws.
+ * consumes it as before), records its chat places as shown to its session, and removes the pending file. Returns the
+ * receipt path; an unknown or used token throws.
  */
 export const confirmTake = (stateDir: string, token: string): string => {
   const path = pendingPath(stateDir, token);
-  let payload: { at?: unknown };
-  try { payload = JSON.parse(readFileSync(path, "utf8")) as { at?: unknown }; } catch {
+  let payload: Partial<TakePayload>;
+  try { payload = JSON.parse(readFileSync(path, "utf8")) as Partial<TakePayload>; } catch {
     throw new InboxError(`CONFIRM_TAKE_UNKNOWN ${token}: no pending take has this token (already confirmed, expired, or never printed); ${TAKE_UNKNOWN_NEXT}`);
   }
+  recordPlacesShown(stateDir, payload.session, payload.places ?? []);
   const receipt = publishReceipt(stateDir, TAKES_DIR, typeof payload.at === "number" ? payload.at : Date.now(), payload);
   dropFile(path);
   return receipt;
+};
+
+/**
+ * The chat places whose earlier conversation the current lead session was shown (chat-history.ts), as `{session, places}`.
+ * Only the newest session is kept: another session starts with none. It is recorded when the take is confirmed, so a take
+ * that was cut off prints the conversation again.
+ */
+const HISTORY_SHOWN_FILE = "history-shown.json";
+export const placesShown = (stateDir: string, session: string | undefined): ReadonlySet<string> => {
+  if (!session) return new Set();
+  try {
+    const shown = JSON.parse(readFileSync(join(stateDir, HISTORY_SHOWN_FILE), "utf8")) as { session?: unknown; places?: unknown } | null;
+    return new Set(shown?.session === session && Array.isArray(shown.places) ? shown.places.filter((ref): ref is string => typeof ref === "string") : []);
+  } catch { return new Set(); }
+};
+/** Adds the chat `places` whose earlier conversation the take of `token` prints to its pending record. */
+export const pendPlacesShown = (stateDir: string, token: string, places: readonly string[]): void => {
+  const path = pendingPath(stateDir, token);
+  writeDurable(path, JSON.stringify({ ...(JSON.parse(readFileSync(path, "utf8")) as TakePayload), places }));
+};
+const recordPlacesShown = (stateDir: string, session: string | undefined, places: readonly string[]): void => {
+  const shown = placesShown(stateDir, session);
+  if (!session || places.every((ref) => shown.has(ref))) return;
+  writeDurable(join(stateDir, HISTORY_SHOWN_FILE), JSON.stringify({ session, places: [...new Set([...shown, ...places])] }));
 };
 
 /**
@@ -193,7 +221,7 @@ export const take = (stateDir: string, options: { readonly maxBytes: number; rea
 };
 
 /** Event ids the lead has seen without taking them (acked, or printed by SEND_STALE); the newest SEEN_MAX are kept. */
-export const SEEN_FILE = "seen-owner.json";
+const SEEN_FILE = "seen-owner.json";
 const SEEN_MAX = 500;
 const readSeen = (stateDir: string): string[] => {
   try {
@@ -208,7 +236,7 @@ export const recordSeen = (stateDir: string, ids: readonly string[]): void => {
 };
 
 /** When `dori ack` acked each owner message (event id -> ms), the time it reached the lead; the newest SEEN_MAX are kept. */
-export const ACKED_FILE = "acked-owner.json";
+const ACKED_FILE = "acked-owner.json";
 const readAcked = (stateDir: string): Map<string, number> => {
   try {
     const acked: unknown = JSON.parse(readFileSync(join(stateDir, ACKED_FILE), "utf8"));
@@ -225,36 +253,44 @@ export const recordAcked = (stateDir: string, ids: readonly string[], at: number
 };
 
 /**
- * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at}), the newest SEEN_MAX kept.
- * `dori launch` and `dori decision open` refuse while any is here; `dori send` and `dori handled` clear them.
+ * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at, session}), the newest SEEN_MAX
+ * kept. `dori launch` refuses while any is here, and the supervisor keeps the typing dots on at the refs of the lead
+ * session's own (lead-activity.ts); `dori send` and `dori handled` clear them.
  */
-export const AWAITING_REPLY_FILE = "awaiting-reply.json";
-export type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };
+const AWAITING_REPLY_FILE = "awaiting-reply.json";
+export type AwaitingReply = {
+  readonly id: string; readonly ref: string; readonly at: number;
+  /** The lead session that acked it last, when known. */
+  readonly session?: string;
+};
 export const readAwaitingReply = (stateDir: string): AwaitingReply[] => {
   try {
     const entries: unknown = JSON.parse(readFileSync(join(stateDir, AWAITING_REPLY_FILE), "utf8"));
     if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return [];
     return Object.entries(entries).flatMap(([id, value]) => {
-      const { ref, at } = (value ?? {}) as { ref?: unknown; at?: unknown };
-      return typeof ref === "string" && typeof at === "number" && Number.isFinite(at) ? [{ id, ref, at }] : [];
+      const { ref, at, session } = (value ?? {}) as { ref?: unknown; at?: unknown; session?: unknown };
+      return typeof ref === "string" && typeof at === "number" && Number.isFinite(at)
+        ? [{ id, ref, at, ...(typeof session === "string" ? { session } : {}) }] : [];
     });
   } catch { return []; }
 };
 const writeAwaitingReply = (stateDir: string, entries: readonly AwaitingReply[]): void => {
-  writeDurable(join(stateDir, AWAITING_REPLY_FILE), JSON.stringify(Object.fromEntries(entries.slice(-SEEN_MAX).map((e) => [e.id, { ref: e.ref, at: e.at }]))));
+  writeDurable(join(stateDir, AWAITING_REPLY_FILE), JSON.stringify(Object.fromEntries(entries.slice(-SEEN_MAX).map(({ id, ...entry }) => [id, entry]))));
 };
-/** Records acked owner messages (canonical chat ref, message id) as awaiting a reply; one acked again keeps its first time. */
-export const recordAwaitingReply = (stateDir: string, pairs: readonly { readonly ref: string; readonly id: number }[], at: number): void => {
+/**
+ * Records owner messages (canonical chat ref, message id) lead session `session` acked as awaiting a reply; one acked
+ * again keeps its first time and place in the list.
+ */
+export const recordAwaitingReply = (
+  stateDir: string, pairs: readonly { readonly ref: string; readonly id: number }[], at: number, session?: string,
+): void => {
   if (!pairs.length) return;
-  const entries = readAwaitingReply(stateDir);
-  const known = new Set(entries.map((e) => e.id));
+  const entries = new Map(readAwaitingReply(stateDir).map((e) => [e.id, e]));
   for (const { ref, id } of pairs) {
     const eventId = toodoChatEventId(id);
-    if (known.has(eventId)) continue;
-    known.add(eventId);
-    entries.push({ id: eventId, ref, at });
+    entries.set(eventId, { ...(entries.get(eventId) ?? { id: eventId, ref, at }), ...(session ? { session } : {}) });
   }
-  writeAwaitingReply(stateDir, entries);
+  writeAwaitingReply(stateDir, [...entries.values()]);
 };
 /** A reply posted at `ref` answers every acked message there; `ids` (message ids) are cleared wherever they were. */
 export const clearAwaitingReply = (stateDir: string, ref: string | undefined, ids: readonly number[] = []): void => {
@@ -269,7 +305,7 @@ export const unansweredOwnerMessages = (stateDir: string): string | undefined =>
   const message = (e: AwaitingReply): string => e.id.slice(e.id.indexOf(":") + 1);
   const [first] = entries;
   if (!first) return undefined;
-  return `owner message(s) ${entries.map((e) => `${e.ref} ${message(e)}`).join(", ")} acked but not answered; reply first with dori send --to ${first.ref} --text TEXT --handles ${message(first)}, or mark it handled with dori handled ${first.ref} ${message(first)} --reply ID|--task N`;
+  return `owner message(s) ${entries.map((e) => `${e.ref} ${message(e)}`).join(", ")} acked but not answered; answer it, or say which task the work goes to, with dori send --to ${first.ref} --text TEXT --handles ${message(first)}, or mark it handled with dori handled ${first.ref} ${message(first)} --reply ID|--task N`;
 };
 
 /**
@@ -296,18 +332,22 @@ export const sendToodoUnread = (stateDir: string, ref: string, handled: readonly
 };
 
 /** How many unseen owner messages SEND_STALE prints, and how much of each it shows. */
-export const STALE_PREVIEW_MAX = 5;
+const STALE_PREVIEW_MAX = 5;
 const STALE_PREVIEW_CHARS = 160;
 const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
 
-/** The owner chat messages among `events` (INBOUND owner lines) not acked yet, in order: what `dori inbox take` acks. */
-export const unackedOwnerMessages = (stateDir: string, events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] => {
-  const acked = readAcked(stateDir);
-  return events.flatMap((event) => {
+/** The owner chat messages among `events` (INBOUND owner lines), in order. */
+export const ownerMessages = (events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] =>
+  events.flatMap((event) => {
     const m = OWNER_INBOUND.exec(event.line);
-    if (!m || event.id !== toodoChatEventId(Number(m[2])) || acked.has(event.id)) return [];
+    if (!m || event.id !== toodoChatEventId(Number(m[2]))) return [];
     return [{ ref: m[1] ?? "", id: Number(m[2]) }];
   });
+
+/** The owner chat messages among `events` not acked yet, in order: what `dori inbox take` acks. */
+export const unackedOwnerMessages = (stateDir: string, events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] => {
+  const acked = readAcked(stateDir);
+  return ownerMessages(events).filter((m) => !acked.has(toodoChatEventId(m.id)));
 };
 
 /**
@@ -342,8 +382,8 @@ export const staleOwnerMessages = (
 };
 
 /** Held launches carried across a cold start, printed until the launch queue clears. */
-export const CARRIED_FILE = "carried.json";
-export type Carried = { readonly kind: "held"; readonly id: string; readonly line: string };
+const CARRIED_FILE = "carried.json";
+type Carried = { readonly kind: "held"; readonly id: string; readonly line: string };
 
 export const readCarried = (stateDir: string): Carried[] => {
   let list: unknown;
@@ -364,8 +404,6 @@ export const takeCarriedReminders = (stateDir: string): string[] =>
 
 /** Owner chat lines. */
 const OWNER_LINE = /^INBOUND\b/;
-/** The owner's sticky notes: listed right after the owner chat, under `## memo`, and never counted as chat to answer. */
-const MEMO_LINE = /^STICKY_NOTE\b/;
 
 const metaHeader = (meta: TakenEvent["meta"]): string =>
   `## ${[meta?.lane ? `lane ${meta.lane}` : "", meta?.thread ? `thread ${meta.thread}` : "", meta?.cwd ? `cwd ${meta.cwd}` : ""].filter(Boolean).join("  ")}`;
@@ -376,7 +414,7 @@ const metaHeader = (meta: TakenEvent["meta"]): string =>
  * was nothing.
  * When any event carries meta, the events are grouped under `## lane <lane>  thread <thread>  cwd <cwd>` headers in
  * first-seen order (absent parts omitted), and the events without meta follow under `## other`. Owner chat leads under
- * `## owner` and the owner's sticky notes follow under `## memo`, ahead of the lane groups. An event `resolves`
+ * `## owner`, ahead of the lane groups. An event `resolves`
  * accepts (one that opens a decision obligation) reads `id<TAB>[resolve] line`.
  */
 export const takeOutput = (result: Take, resolves: (line: string) => boolean = () => false): string[] => {
@@ -384,15 +422,13 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
   const text = (event: TakenEvent): string => `${event.id}\t${resolves(event.line) ? "[resolve] " : ""}${event.line}`;
   // Owner chat leads, whatever lane groups follow: it never hides behind lane output (log order kept within each part).
   const ownerEvents: TakenEvent[] = [];
-  const memoEvents: TakenEvent[] = [];
   const rest: TakenEvent[] = [];
-  for (const event of result.events) (OWNER_LINE.test(event.line) ? ownerEvents : MEMO_LINE.test(event.line) ? memoEvents : rest).push(event);
-  const events = [...ownerEvents, ...memoEvents, ...rest];
+  for (const event of result.events) (OWNER_LINE.test(event.line) ? ownerEvents : rest).push(event);
+  const events = [...ownerEvents, ...rest];
   let body: string[];
   if (events.some((event) => event.meta)) {
     const groups = new Map<string, string[]>();
     const owner = ownerEvents.map(text);
-    const memo = memoEvents.map(text);
     const other: string[] = [];
     for (const event of rest) {
       if (!event.meta) { other.push(text(event)); continue; }
@@ -401,7 +437,7 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
       if (lines) lines.push(text(event));
       else groups.set(header, [text(event)]);
     }
-    body = [...(owner.length ? ["## owner", ...owner] : []), ...(memo.length ? ["## memo", ...memo] : []), ...[...groups].flatMap(([header, lines]) => [header, ...lines]), ...(other.length ? ["## other", ...other] : [])];
+    body = [...(owner.length ? ["## owner", ...owner] : []), ...[...groups].flatMap(([header, lines]) => [header, ...lines]), ...(other.length ? ["## other", ...other] : [])];
   } else body = events.map(text);
   return [
     ...body,
@@ -428,29 +464,4 @@ export const pausedLaneNotices = (events: readonly { readonly line: string }[], 
     }
   }
   return notices;
-};
-
-/**
- * The one-line checklist for a taken batch that mixes owner chat (INBOUND) with lane outcome obligations (an
- * outcome event, a REPORT_OPEN listing, or an UNREPORTED warning): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
- * id<TAB>line shape as the other lines. `lines` are id<TAB>line texts (events plus reminders). Undefined unless both
- * kinds are present.
- */
-export const checklistLine = (lines: readonly string[]): string | undefined => {
-  const owners = new Set<string>();
-  const lanes: string[] = [];
-  let firstId: string | undefined;
-  for (const text of lines) {
-    const tab = text.indexOf("\t");
-    if (tab < 0) continue;
-    const id = text.slice(0, tab);
-    const line = text.slice(tab + 1);
-    firstId ??= id;
-    if (OWNER_LINE.test(line)) owners.add(id);
-    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") || line.startsWith("REPORT_OPEN ") ? line.split(" ")[1] : undefined);
-    if (lane && !lanes.includes(lane)) lanes.push(lane);
-  }
-  const owner = owners.size;
-  if (!owner || !lanes.length || firstId === undefined) return undefined;
-  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text SUBJECT --owner ... --next ...)`;
 };

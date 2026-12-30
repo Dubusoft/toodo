@@ -2,27 +2,31 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
-import { pullRequestRef } from "./lane-toodo.ts";
-import type { Lane } from "./registry.ts";
+import { postsInConversation } from "./conversation-posts.ts";
+import { laneRunId, pullRequestRef, type ReportPlace } from "./lane-toodo.ts";
+import { installedResult, type LaneResult, type ResultBrief } from "./lane-result.ts";
+import { type Lane, type Registry, statusOf } from "./registry.ts";
 import type { ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
 import { errLine, oneLine } from "./line-text.ts";
 import {
-  checkNote, fixedNext, type FollowUp, leakProblems, type OwnerPost, renderOwnerPost, type TaskState,
-  taskSubject,
+  checkNote, type FollowUp, leakProblems, type OwnerPost, renderOwnerPost, type Stage, taskSubject,
 } from "./owner-post.ts";
-import { mergeAnchor as shaAnchor } from "./owner-post-store.ts";
 
 export { factLanguage } from "./owner-post.ts";
 
 /**
+ * A result brief binds the task writes to the claimed result.json and the original criteria. Only older briefs
+ * infer evidence from merges or report citations and use the rendered outcome (owner-post.ts) as the note, as described
+ * below.
+ *
  * The follow-up of a lane that closed after its PR merged, done by the supervisor instead of the lead: the lane's Toodo
  * task (`dori launch --task`) gets every pending manual criterion checked with the merge as evidence and is completed
- * with a note naming the PR and its merge SHA (ToodoWriter reads every write back), then the lane's last report gets
- * the merge appended as one fixed fact line (mergeFactLine). The close line then carries `toodo=done` and, after a claim
- * the lead already took, is digest (event-policy.ts). A merged lane with no task gets the same line with no Toodo part
- * (`MERGE_FACT <key> ...`, digest); its close stays `toodo=no-task`. So does a lane whose task toodo refused or did not
- * confirm: the merge is appended without the Toodo part and the task is left to the lead (`toodo=failed`). With no merge
- * read back nothing is appended and the task is left to the lead.
+ * with a note naming the PR (ToodoWriter reads every write back). The close line then carries `toodo=done` and, after a
+ * claim the lead already took, is digest (event-policy.ts). A merged lane with no task gets a `MERGE_FACT <key> ...`
+ * line (digest) and its close stays `toodo=no-task`; one that continues a closed lane also gets its result as a post in
+ * its conversation. A lane whose task toodo refused or did not confirm gets the `MERGE_FACT` line too, and the task is
+ * left to the lead (`toodo=failed`), as it is with no merge read back. Nothing is posted in a task's thread: the task's
+ * note, documents and attachments are its result.
  *
  * An autopilot lane's close is told the same way: its AUTOPILOT_LANE_DONE is rewritten `toodo=done` (digest) once the
  * supervisor completed the task (finishedOutcome). A repo-less autopilot lane has no PR, nor has a repo lane that closed
@@ -45,29 +49,35 @@ export { factLanguage } from "./owner-post.ts";
 export type LaneMerge = { readonly repo: string; readonly number: number; readonly url: string; readonly base: string; readonly sha: string };
 
 /**
- * What a close says about its task, as `toodo=<tag>` on the close line: `done` (completed and read back; the report was
- * appended, or there was nothing it could be appended to without a new post; or the task already reads done and
- * completed, with or without a merge read back), `append-failed` (completed, the append failed), `failed` (not completed),
- * `unmerged` (no merge read back and the task not read done, so not completed), `no-task`, `not-adopted` (concluded
- * not adopted and read back, or it already read done).
+ * What a close says about its task, as `toodo=<tag>` on the close line: `done` (completed and read back, or the task
+ * already reads done and completed, with or without a merge read back), `failed` (not completed), `unmerged` (no merge
+ * read back and the task not read done, so not completed), `no-task`, `not-adopted` (concluded not adopted and read
+ * back, or it already read done), `handed-over` (told already while the lane was still open: LANE_FINISHED).
  */
-export type TaskFinishTag = "done" | "append-failed" | "failed" | "unmerged" | "no-task" | "not-adopted";
-export type TaskFinish = { readonly tag: TaskFinishTag; readonly lines: readonly string[] };
-
-/** How an append ended: `appended`, or `skipped` with why (a closed thread, no report message, too long). Throws on a failed edit. */
-export type AppendOutcome = { readonly appended: true; readonly message: string } | { readonly appended: false; readonly why: string };
+export type TaskFinishTag = "done" | "failed" | "unmerged" | "no-task" | "not-adopted" | "handed-over";
+export type TaskFinish = { readonly tag: TaskFinishTag; readonly lines: readonly string[]; readonly held?: boolean };
 
 export type TaskFinisherDeps = {
-  readonly writer: Pick<ToodoWriter, "read" | "checkCriterion" | "completeTask" | "concludeNotAdopted">;
-  /** Posts `post`, the follow-up of `lane`'s outcome, into its task thread as the fact `anchor` names (lane-toodo.ts publishOwnerPost). */
-  readonly append: (lane: Lane, post: OwnerPost, anchor: string) => Promise<AppendOutcome>;
-  /** Attaches the lane's report to its task and says whether the task now has it (lane-toodo.ts attachLaneOutput). */
-  readonly attachReport?: (lane: Lane) => Promise<boolean>;
+  readonly registry?: Pick<Registry, "read">;
+  readonly writer: Pick<ToodoWriter, "read" | "checkCriterion" | "completeTask" | "concludeNotAdopted" | "addDecision">;
+  /**
+   * Posts `post` in the conversation of `lane`, which continues a closed one, as the fact `anchor` names (lane-toodo.ts
+   * postInConversation). Throws when it is refused.
+   */
+  readonly postInConversation: (lane: Lane, post: OwnerPost, anchor: string) => void;
+  /** Shows how task lane `lane` ended as its public status (lane-toodo.ts setOutcomeStatus). Never throws. */
+  readonly showOutcome: (lane: Lane, stage: Stage) => Promise<void>;
+  /**
+   * Puts the lane's outputs on its task (its report and not-adopted.md as documents, its review media as attachments)
+   * and says how the task now keeps report.md (lane-toodo.ts attachLaneOutput). Called on the close of every
+   * lane with a task, however it ended; a file the task has already is not added again.
+   */
+  readonly attachReport?: (lane: Lane) => Promise<ReportPlace | undefined>;
   /** The owner's language (config ownerLanguage), read at each finish so a config reload applies. */
   readonly language?: () => string | undefined;
-  /** The summary lines lane `lane` wrote for the owner (lane-toodo.ts laneSummary), shown in each follow-up and its note. */
+  /** The summary lines lane `lane` wrote for the owner (lane-toodo.ts laneSummary), shown in its outcome. */
   readonly summary?: (lane: Lane) => OwnerPost["summary"];
-  /** The follow-up work lane `lane` suggested (lane-toodo.ts laneFollowUps), shown in each follow-up for the owner to approve. */
+  /** The follow-up work lane `lane` suggested (lane-toodo.ts laneFollowUps), shown in its outcome. */
   readonly followUps?: (lane: Lane) => readonly FollowUp[];
 };
 
@@ -81,59 +91,61 @@ export type LaneMergeRead =
   | { readonly merges: readonly LaneMerge[] } | { readonly report: string } | { readonly notAdopted: string }
   | { readonly why: string };
 
-/** `task` is undefined for a lane with no Toodo task: only the merge fact line is appended. */
-export type TaskFinisher = (lane: Lane, task: number | undefined, read: LaneMergeRead) => Promise<TaskFinish>;
+/** `task` is undefined for a lane with no Toodo task: only its merge is told. */
+export type TaskFinisher = (lane: Lane, task: number | undefined, read: LaneMergeRead,
+  registry?: Pick<Registry, "read">, stateDir?: string) => Promise<TaskFinish>;
 
-
-type FinishPost = Pick<OwnerPost, "state" | "links" | "next">;
 
 /**
- * A follow-up post of lane `lane` in the owner's language: its task as the subject, the lane's summary lines when it
- * wrote ones that pass, its follow-up suggestions when it made any, nothing for the owner to do.
+ * The outcome of lane `lane` in the owner's language: its task as the subject, then the summary lines and follow-up
+ * suggestions the lane wrote that pass.
  */
-const finishPost = (deps: TaskFinisherDeps, lane: Lane, post: FinishPost): OwnerPost => {
+const outcomePost = (deps: TaskFinisherDeps, lane: Lane, stage: Stage, links: readonly string[] = []): OwnerPost => {
   const summary = deps.summary?.(lane);
   const followUps = deps.followUps?.(lane) ?? [];
   return {
-    subject: taskSubject(lane, deps.language?.()), form: "title", owner: null, ...post, ...(summary ? { summary } : {}),
+    subject: taskSubject(lane, deps.language?.()), stage, links, ...(summary ? { summary } : {}),
     ...(followUps.length ? { followUps } : {}),
   };
 };
 
-/** The end of a fact line whose follow-up `post` carries suggestions: ` follow-ups=<n>`, so the lead opens one card each. */
-const followUpsTag = (post: OwnerPost): string => (post.followUps?.length ? ` follow-ups=${post.followUps.length}` : "");
+/** The outcome of a merge: the PRs as links. */
+const mergePost = (deps: TaskFinisherDeps, lane: Lane, merges: readonly LaneMerge[]): OwnerPost =>
+  outcomePost(deps, lane, "merged", merges.map((m) => m.url));
+
+/** The fact a merge is: the merge commits of its PRs, in any order. */
+const mergeAnchor = (merges: readonly LaneMerge[]): string =>
+  `merge-${new Bun.CryptoHasher("sha256").update(merges.map((m) => m.sha).sort().join(",")).digest("hex").slice(0, 16)}`;
+
+const mergesText = (merges: readonly LaneMerge[]): string => merges.map((m) => `${m.url} merge=${m.sha}`).join(" ");
 
 /**
- * The follow-up of a merge, with no judgment in it: the PRs as links, merged, and the task done when the supervisor
- * completed it (or read it done). A task whose completion could not be confirmed is unknown, and checking it is the lead's.
+ * The merge of a lane with no task, or one whose task the supervisor did not complete, as the `MERGE_FACT <key> ...`
+ * line (digest).
  */
-export const mergePost = (deps: TaskFinisherDeps, lane: Lane, merges: readonly LaneMerge[], task: TaskState): OwnerPost =>
-  finishPost(deps, lane, {
-    state: { stage: "merged", task }, links: merges.map((m) => m.url),
-    next: task === "unknown" ? { by: "lead", what: fixedNext("checkTask", deps.language?.()) } : null,
-  });
+const mergeFact = (lane: Lane, merges: readonly LaneMerge[]): string => `MERGE_FACT ${lane.key} ${mergesText(merges)}`;
 
-/** The fact a merge follow-up is: the merge commits of its PRs. */
-const mergeAnchor = (merges: readonly LaneMerge[]): string => shaAnchor(merges.map((m) => m.sha));
-
-const appendedText = (appended: AppendOutcome): string => appended.appended ? `appended (${appended.message})` : `not appended: ${appended.why}`;
-
-/** The lead's fallback for a follow-up the supervisor could not post: `dori reported` posts it from the lane's records. */
-const appendYourself = (lane: Lane): string => `dori reported ${lane.key} --text SUBJECT --owner none --next none`;
+/** The journal id of resultNotPostedLine: the lead hears it once per lane, from the close or a later sweep. */
+export const resultNotPostedId = (lane: Lane, line: string): string | undefined =>
+  line.startsWith("LANE_RESULT_NOT_POSTED ") ? `result-not-posted:${lane.key}` : undefined;
 
 /**
- * Appends the merge fact line with no Toodo part (a lane with no task, or one whose task the supervisor did not complete)
- * and says how it ended as a `MERGE_FACT <key> ...` line (digest). Never throws.
+ * The line that hands the lead the result of a lane that continues a closed one, when its conversation did not get it.
  */
-const appendMergeFact = async (deps: TaskFinisherDeps, lane: Lane, merges: readonly LaneMerge[], task: TaskState = "open"): Promise<string> => {
-  const head = `MERGE_FACT ${lane.key} ${merges.map((m) => `${m.url} merge=${m.sha}`).join(" ")}`;
-  if (lane.task === undefined) return `${head}; report not appended: the lane has no Toodo task`;
-  const post = mergePost(deps, lane, merges, task);
-  try {
-    return `${head}; report ${appendedText(await deps.append(lane, post, mergeAnchor(merges)))}${followUpsTag(post)}`;
-  } catch (e) {
-    return `${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(post)}`;
+export const resultNotPostedLine = (lane: Lane, why: string): string =>
+  `LANE_RESULT_NOT_POSTED ${lane.key} ${oneLine(why, 200)}: its conversation does not show the result; tell the owner with dori send`;
+
+/**
+ * The close of a lane with no task: a merge is told, and posted in the conversation of a lane that continues a closed
+ * one.
+ */
+const noTaskFinish = (deps: TaskFinisherDeps, lane: Lane, read: LaneMergeRead): TaskFinish => {
+  if (!("merges" in read)) return { tag: "no-task", lines: [] };
+  const lines = [mergeFact(lane, read.merges)];
+  if (postsInConversation(lane)) {
+    try { deps.postInConversation(lane, mergePost(deps, lane, read.merges), mergeAnchor(read.merges)); } catch (e) { lines.push(resultNotPostedLine(lane, errLine(e))); }
   }
+  return { tag: "no-task", lines };
 };
 
 /**
@@ -172,14 +184,16 @@ export const taskBlocker = (writer: Pick<ToodoWriter, "reportBlocker" | "pause">
 };
 
 /** Tags whose task the supervisor finished (completed, or concluded not adopted) and read back. */
-export const taskCompleted = (finish: TaskFinish | undefined): boolean => finish?.tag === "done" || finish?.tag === "append-failed" || finish?.tag === "not-adopted";
+export const taskCompleted = (finish: TaskFinish | undefined): boolean => finish?.tag === "done" || finish?.tag === "not-adopted";
 
 /**
  * An autopilot outcome line after its lane's task follow-up: AUTOPILOT_LANE_DONE asks the lead to complete the task only
  * while the supervisor has not (`toodo=done` otherwise, which is digest). Any other line is returned as is.
  */
 export const finishedOutcome = (line: string, finish: TaskFinish | undefined): string => {
-  if (!line.startsWith(`${LANE_DONE_EVENT} `) || !taskCompleted(finish)) return line;
+  if (!line.startsWith(`${LANE_DONE_EVENT} `)) return line;
+  if (finish?.held) return line.replace(/: complete toodo task (#\d+)$/, ": toodo task $1 not completed (moved back after the claim)");
+  if (!taskCompleted(finish)) return line;
   return finish?.tag === "not-adopted"
     ? line.replace(/: complete toodo task (#\d+)$/, " toodo=not-adopted: toodo task $1 concluded not adopted and read back by the supervisor")
     : line.replace(/: complete toodo task (#\d+)$/, " toodo=done: toodo task $1 completed and read back by the supervisor");
@@ -190,17 +204,31 @@ export const blockedOutcome = (line: string, said: string): string =>
   line.startsWith(`${LANE_FAILED_EVENT} `) ? line.replace(/: tell the owner; /, ` toodo=blocked: ${said}; tell the owner; `) : line;
 
 export const notCompletedLine = (lane: Lane, task: number, why: string): string =>
-  `TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${oneLine(why, 200)}; finish it yourself (complete_task with the PR and its merge SHA, then ${appendYourself(lane)})`;
+  `TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${oneLine(why, 200)}; finish it yourself ` +
+  (lane.resultBrief ? "(review result.json and verify the current criteria first)"
+    : "(complete_task with the PR and its merge SHA)");
+
+/** A withdrawal can leave the task in progress again. Neither the task nor the close snapshot alone is enough. */
+const readForFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number): Promise<ToodoTaskRecord | TaskFinish> => {
+  const record = await deps.writer.read(task);
+  if (record.status === "done") return record;
+  const current = (await deps.registry?.read(lane.key)) ?? lane;
+  const why = statusOf(current) === "not-done"
+    ? "lane is not done; left for the lane to claim again"
+    : record.status === "planned" ? "task was moved back to planned after the claim; not completed" : undefined;
+  return why ? { tag: "failed", held: true, lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${why}`] } : record;
+};
 
 /**
  * A close with no merge read back (no PR of the lane, or one not read merged) completes nothing. Its task is read first:
  * one the lead already finished (done, completed) needs no follow-up, so the close says `toodo=done` with no line;
  * otherwise, or when the read fails, the lead is told to finish it.
  */
-const unmergedFinish = async (writer: Pick<ToodoWriter, "read">, lane: Lane, task: number, why: string): Promise<TaskFinish> => {
+const unmergedFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, why: string): Promise<TaskFinish> => {
   let unread = "";
   try {
-    const record = await writer.read(task);
+    const record = await readForFinish(deps, lane, task);
+    if ("tag" in record) return record;
     if (record.status === "done" && record.resolution === "completed") return { tag: "done", lines: [] };
   } catch (e) {
     unread = `; the task could not be read: ${errLine(e)}`;
@@ -285,13 +313,8 @@ export const criterionEvidence = (reportText: string, criterionText: string): st
  */
 type NoPrCompletion = {
   readonly evidence: (criterion: string) => string | undefined;
-  /** Reads what the evidence needs for these pending criteria, before any is checked. */
-  readonly prepare?: (criteria: readonly string[]) => Promise<void>;
   readonly uncited: string;
   readonly note: string;
-  /** The follow-up the task's completion posts. */
-  readonly post: OwnerPost;
-  readonly anchor: string;
   readonly head: string;
   readonly yourself: string;
 };
@@ -303,17 +326,18 @@ const criteriaList = (criteria: readonly Criterion[]): string => oneLine(criteri
 
 /**
  * A lane closed with no PR (on its installed report, or the close of the lane its task was opened for): each pending
- * manual criterion its evidence cites is checked with that evidence. When every one was cited the task is completed,
- * then its report gets the task-done fact line (no merge part); otherwise it is not completed and the lead checks the
- * rest.
+ * manual criterion its evidence cites is checked with that evidence. When every one was cited the task is completed;
+ * otherwise it is not, and the lead checks the rest.
  */
 const noPrFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, done: NoPrCompletion): Promise<TaskFinish> => {
   const uncited: Criterion[] = [];
   let checked = 0;
   try {
-    const record = await deps.writer.read(task);
-    await done.prepare?.(record.criteria.filter((c) => c.kind === "manual" && c.state !== "met").map((c) => c.text));
+    const record = await readForFinish(deps, lane, task);
+    if ("tag" in record) return record;
+    let current = record;
     for (const criterion of record.criteria) {
+      if (current.status === "done" && current.resolution === "completed") break;
       if (criterion.kind !== "manual" || criterion.state === "met") continue;
       const evidence = done.evidence(criterion.text);
       if (evidence === undefined) {
@@ -321,9 +345,14 @@ const noPrFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, done
       } else {
         await deps.writer.checkCriterion(task, criterion.id, evidence);
         checked += 1;
+        const next = await readForFinish(deps, lane, task);
+        if ("tag" in next) return next;
+        current = next;
       }
     }
-    if (!uncited.length) await deps.writer.completeTask(task, { note: done.note });
+    if (!uncited.length && !(current.status === "done" && current.resolution === "completed")) {
+      await deps.writer.completeTask(task, { note: done.note });
+    }
   } catch (e) {
     return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} toodo: ${errLine(e)}; finish it yourself (${done.yourself})`] };
   }
@@ -331,16 +360,11 @@ const noPrFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, done
     const rest = checked ? "; the cited ones were checked; the lead checks the rest" : "; the lead checks them";
     return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${done.uncited} for manual criteria ${criteriaList(uncited)}${rest} with check_criterion and evidence, then completes the task`] };
   }
-  const head = done.head;
-  try {
-    return { tag: "done", lines: [`${head}; report ${appendedText(await deps.append(lane, done.post, done.anchor))}${followUpsTag(done.post)}`] };
-  } catch (e) {
-    return { tag: "append-failed", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(done.post)}`] };
-  }
+  return { tag: "done", lines: [done.head] };
 };
 
 /** The first installed file beside `report` (report.md included) whose first non-empty line declares a `VERDICT:` other than PASS. Unreadable files are skipped. */
-export const failedVerdict = (report: string): { readonly file: string; readonly verdict: string } | undefined => {
+const failedVerdict = (report: string): { readonly file: string; readonly verdict: string } | undefined => {
   const dir = dirname(report);
   let names: string[];
   try {
@@ -369,43 +393,50 @@ export const failedVerdict = (report: string): { readonly file: string; readonly
  * checked and the task is left to the lead. Otherwise each pending manual criterion the report cites (criterionEvidence)
  * is checked with that block as evidence, and the task is completed only when the report cites every one.
  */
-const reportFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => {
+const reportFinish = (
+  deps: TaskFinisherDeps, lane: Lane, task: number, report: string, place: ReportPlace | undefined, result?: LaneResult,
+): Promise<TaskFinish> => {
   const failed = failedVerdict(report);
   if (failed) {
     const why = `${failed.file} says VERDICT: ${failed.verdict}; criteria not checked`;
     return Promise.resolve({ tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${oneLine(why, 200)}; the lead decides: re-review the task, or conclude it (conclude_task)`] });
   }
-  return reportCompletion(deps, lane, task, report);
+  return reportCompletion(deps, lane, task, report, place, result);
 };
 
-/** The evidence a criterion gets when the block its report cites carries execution details: the report itself, attached to the task. */
-const REPORT_EVIDENCE = "Evidence is in the lane's report (report.md) attached to this task.";
+/**
+ * The evidence a criterion gets when the block its report cites carries execution details: the report itself, where the
+ * task keeps it.
+ */
+const REPORT_EVIDENCE: Record<ReportPlace, string> = {
+  document: "Evidence is in the lane's report (report.md), a document of this task.",
+  attachment: "Evidence is in the lane's report (report.md) attached to this task.",
+};
 
-const reportCompletion = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => {
+const reportCompletion = async (
+  deps: TaskFinisherDeps, lane: Lane, task: number, report: string, place: ReportPlace | undefined, result?: LaneResult,
+): Promise<TaskFinish> => {
+  const head = `TOODO_TASK_COMPLETED ${lane.key} #${task} report=${report}`;
+  if (result && lane.resultBrief) {
+    const stopped = await writeResult(deps, lane, task, lane.resultBrief, result, []);
+    return stopped ?? { tag: "done", lines: [head] };
+  }
   let text = "";
   try {
     text = readFileSync(report, "utf8");
   } catch {
     // An unreadable report cites nothing: no criterion is checked and the task is left to the lead.
   }
-  const post = finishPost(deps, lane, { state: { stage: "report", task: "done" }, links: [], next: null });
-  // A cited block the task shows as is must pass the public checks; otherwise the attached report is the evidence.
-  const attached = deps.attachReport ? deps.attachReport(lane).catch(() => false) : Promise.resolve(false);
-  const cited = new Map<string, string | undefined>();
+  // A cited block the task shows as is must pass the public checks; otherwise the report on the task is the evidence.
   return noPrFinish(deps, lane, task, {
-    evidence: (criterion) => cited.get(criterion),
-    prepare: async (criteria) => {
-      const has = await attached;
-      for (const criterion of criteria) {
-        const block = criterionEvidence(text, criterion);
-        cited.set(criterion, block === undefined ? undefined : !checkNote(block, { laneKeys: [lane.key] }).length ? block : has ? REPORT_EVIDENCE : undefined);
-      }
+    evidence: (criterion) => {
+      const block = criterionEvidence(text, criterion);
+      if (block === undefined || !checkNote(block, { laneKeys: [lane.key] }).length) return block;
+      return place && REPORT_EVIDENCE[place];
     },
     uncited: `report ${report} gives no evidence the task can show`,
-    note: renderOwnerPost(post, deps.language?.()),
-    post,
-    anchor: "report",
-    head: `TOODO_TASK_COMPLETED ${lane.key} #${task} report=${report}`,
+    note: renderOwnerPost(outcomePost(deps, lane, "report"), deps.language?.()),
+    head,
     yourself: `complete_task with the report ${report}`,
   });
 };
@@ -413,32 +444,35 @@ const reportCompletion = (deps: TaskFinisherDeps, lane: Lane, task: number, repo
 /** The conclusion text kept in the task's note, capped so a long file still fits one toodo note. */
 const CONCLUSION_MAX = 4000;
 
-/**
- * An autopilot lane closed not adopted: its task is concluded `not_adopted` with the lane's conclusion as the note, then
- * its report gets the not-adopted fact line. A task already done (the lead finished it first) is left as it is.
- */
-const notAdoptedPost = (deps: TaskFinisherDeps, lane: Lane): OwnerPost =>
-  finishPost(deps, lane, { state: { stage: "not-adopted", task: "done" }, links: [], next: null });
+const resultNote = (result: LaneResult): string => [result.conclusion, result.why, result.limits].filter(Boolean).join("\n\n");
 
-const notAdoptedFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, file: string): Promise<TaskFinish> => {
+/**
+ * An autopilot lane closed not adopted: its task is concluded `not_adopted` with the lane's conclusion as the note. A
+ * task already done (the lead finished it first) is left as it is.
+ */
+const notAdoptedFinish = async (
+  deps: TaskFinisherDeps, lane: Lane, task: number, file: string, result?: LaneResult,
+): Promise<TaskFinish> => {
   const head = `TOODO_TASK_NOT_ADOPTED ${lane.key} #${task} conclusion=${file}`;
-  const post = notAdoptedPost(deps, lane);
   try {
-    const record = await deps.writer.read(task);
+    const record = await readForFinish(deps, lane, task);
+    if ("tag" in record) return record;
     if (record.status === "done") return { tag: record.resolution === "not_adopted" ? "not-adopted" : "done", lines: [] };
     const text = readFileSync(file, "utf8").trim();
-    const conclusion = text.length > CONCLUSION_MAX ? `${text.slice(0, CONCLUSION_MAX - 1)}…` : text;
-    // The lane's conclusion is the note when the task can show it; the rendered outcome always follows it.
-    const shown = conclusion && !checkNote(conclusion, { laneKeys: [lane.key] }).length ? conclusion : "";
-    await deps.writer.concludeNotAdopted(task, [shown, renderOwnerPost(post, deps.language?.())].filter(Boolean).join("\n\n"));
+    if (result) {
+      await writeDecisions(deps, lane, task, result);
+      await deps.writer.concludeNotAdopted(task, resultNote(result));
+    } else {
+      const conclusion = text.length > CONCLUSION_MAX ? `${text.slice(0, CONCLUSION_MAX - 1)}…` : text;
+      // The lane's conclusion is the note when the task can show it; the rendered outcome always follows it.
+      const shown = conclusion && !checkNote(conclusion, { laneKeys: [lane.key] }).length ? conclusion : "";
+      await deps.writer.concludeNotAdopted(task, [shown, renderOwnerPost(outcomePost(deps, lane, "not-adopted"), deps.language?.())].filter(Boolean).join("\n\n"));
+    }
   } catch (e) {
+    if (result) return { tag: "failed", lines: [notCompletedLine(lane, task, `toodo: ${errLine(e)}`)] };
     return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} toodo: ${errLine(e)}; finish it yourself (conclude_task not_adopted with the conclusion ${file})`] };
   }
-  try {
-    return { tag: "not-adopted", lines: [`${head}; report ${appendedText(await deps.append(lane, post, "not-adopted"))}${followUpsTag(post)}`] };
-  } catch (e) {
-    return { tag: "not-adopted", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(post)}`] };
-  }
+  return { tag: "not-adopted", lines: [head] };
 };
 
 /**
@@ -449,18 +483,111 @@ const REAL_DEVICE = /실\s*기기|실\s*단말|실\s*화면|실제\s*(?:기기|�
 
 export const needsRealDevice = (text: string): boolean => REAL_DEVICE.test(text);
 
-export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lane, task, read) => {
-  if (task === undefined) return "merges" in read ? { tag: "no-task", lines: [await appendMergeFact(deps, lane, read.merges)] } : { tag: "no-task", lines: [] };
-  if ("report" in read) return reportFinish(deps, lane, task, read.report);
-  if ("notAdopted" in read) return notAdoptedFinish(deps, lane, task, read.notAdopted);
-  if ("why" in read) return unmergedFinish(deps.writer, lane, task, read.why);
-  const { merges } = read;
-  const post = mergePost(deps, lane, merges, "done");
+/** A closed lane's result no longer changes, so its run and a decision's place in it name that decision. */
+const writeDecisions = async (deps: TaskFinisherDeps, lane: Lane, task: number, result: LaneResult): Promise<void> => {
+  for (const [index, { what, why, decidedBy }] of result.decisions.entries()) {
+    const text = `${what}\n\nWhy: ${why}`;
+    await deps.writer.addDecision(task, { text, decidedBy, signed: `${text}\n\nDecided by: ${decidedBy}` }, `${laneRunId(lane)}:${index}`);
+  }
+};
+
+/** Compare again on the writer's last get_task, not just on the read that started the close. */
+const writeResult = async (
+  deps: TaskFinisherDeps, lane: Lane, task: number, brief: ResultBrief, result: LaneResult, merges: readonly LaneMerge[],
+): Promise<TaskFinish | undefined> => {
+  const expected = new Map(brief.criteria.map((c) => [c.id, c]));
+  const problems = new Set<string>();
+  const matches = (record: ToodoTaskRecord, id: number): boolean => {
+    const before = expected.get(id);
+    const now = record.criteria.find((c) => c.id === id);
+    if (before && now && before.text === now.text && before.kind === now.kind && before.target === (now.target ?? null)) return true;
+    problems.add(`#${id} ${!before ? "new" : !now ? "removed" : "changed"}`);
+    return false;
+  };
+  const ready = (record: ToodoTaskRecord): boolean => {
+    for (const id of expected.keys()) matches(record, id);
+    for (const c of record.criteria) if (!expected.has(c.id)) matches(record, c.id);
+    for (const finding of result.criteria) {
+      if (!("unverified" in finding) || expected.get(finding.id)?.kind !== "manual") continue;
+      const current = record.criteria.find((c) => c.id === finding.id);
+      if (current && current.state !== "met") problems.add(`#${finding.id} unverified`);
+    }
+    return !problems.size && record.status !== "planned" && record.status !== "done";
+  };
   try {
-    const record = await deps.writer.read(task);
+    const initial = await readForFinish(deps, lane, task);
+    if ("tag" in initial) return initial;
+    if (initial.status === "done") return { tag: "done", lines: merges.length ? [mergeFact(lane, merges)] : [] };
+    await writeDecisions(deps, lane, task, result);
+    for (const finding of result.criteria) {
+      const { id } = finding;
+      if ("unverified" in finding || expected.get(id)?.kind !== "manual") continue;
+      await deps.writer.checkCriterion(task, id, finding.evidence, true, (r) =>
+        matches(r, id) && r.status !== "planned" && r.status !== "done" && !r.criteria.some((c) => c.id === id && c.state === "met"));
+    }
+    const current = await readForFinish(deps, lane, task);
+    if ("tag" in current) return current;
+    if (ready(current)) {
+      const completed = await deps.writer.completeTask(task, {
+        note: resultNote(result),
+        refs: merges.map((m) => pullRequestRef(m.repo, m.number)), allow: ready,
+      });
+      if (completed.task.status === "done" && completed.task.resolution === "completed") return;
+    }
+    const reason = [...problems].join(", ") || "task status changed";
+    return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${reason}; the lead must review the current criteria and verify outstanding work before completing`] };
+  } catch (e) {
+    return { tag: "failed", lines: [notCompletedLine(lane, task, `toodo: ${errLine(e)}`)] };
+  }
+};
+
+/** How a lane whose close read `read` ended, when `finish` or its records show it. */
+const outcomeStage = (read: LaneMergeRead, finish: TaskFinish): Stage | undefined => {
+  if ("merges" in read) return "merged";
+  if ("notAdopted" in read) return finish.tag === "not-adopted" ? "not-adopted" : undefined;
+  if (!("report" in read)) return undefined;
+  return finish.tag === "done" ? "report" : failedVerdict(read.report) ? "review-failed" : undefined;
+};
+
+export const taskFinisher = (base: TaskFinisherDeps): TaskFinisher => async (lane, task, read, registry, stateDir) => {
+  const deps = registry ? { ...base, registry } : base;
+  if (task === undefined) return noTaskFinish(deps, lane, read);
+  const place = await deps.attachReport?.(lane).catch(() => undefined);
+  const finish = await finishTask(deps, lane, task, read, place, stateDir);
+  const stage = finish.held ? undefined : outcomeStage(read, finish);
+  if (stage) await deps.showOutcome(lane, stage);
+  return finish;
+};
+
+const finishTask = async (
+  deps: TaskFinisherDeps, lane: Lane, task: number, read: LaneMergeRead, place: ReportPlace | undefined, stateDir: string | undefined,
+): Promise<TaskFinish> => {
+  if ("why" in read) return unmergedFinish(deps, lane, task, read.why);
+  let result: LaneResult | undefined;
+  if (lane.resultBrief) {
+    const checked = stateDir && lane.claim?.resultSha ? installedResult(stateDir, lane, lane.resultBrief, "notAdopted" in read) : undefined;
+    if (!checked?.result || !checked.sha || checked.sha !== lane.claim?.resultSha) {
+      const lines = [notCompletedLine(lane, task, `result.json: ${checked?.problems.join(" ") || "missing or changed since admission"}`)];
+      if ("merges" in read) lines.push(mergeFact(lane, read.merges));
+      return { tag: "failed", lines };
+    }
+    result = checked.result;
+  }
+  if ("report" in read) return reportFinish(deps, lane, task, read.report, place, result);
+  if ("notAdopted" in read) return notAdoptedFinish(deps, lane, task, read.notAdopted, result);
+  const { merges } = read;
+  if (result && lane.resultBrief) {
+    const stopped = await writeResult(deps, lane, task, lane.resultBrief, result, merges);
+    if (stopped?.tag === "failed" && !stopped.held) {
+      return { ...stopped, lines: [...stopped.lines, mergeFact(lane, merges)] };
+    }
+    if (stopped) return stopped;
+  } else try {
+    const record = await readForFinish(deps, lane, task);
+    if ("tag" in record) return record;
     // The lead already completed it (with its own refs): toodo refuses to complete a done task, and nothing is left to do
-    // but append the merge, without the Toodo part since the supervisor did not complete it.
-    if (record.status === "done" && record.resolution === "completed") return { tag: "done", lines: [await appendMergeFact(deps, lane, merges, "done")] };
+    // but tell the merge.
+    if (record.status === "done" && record.resolution === "completed") return { tag: "done", lines: [mergeFact(lane, merges)] };
     // The task shows its evidence and note: the PRs read back merged, no commit or lane key (those stay in the refs).
     const evidence = `Merged: ${merges.map((m) => m.url).join(", ")} (read back merged when the lane closed)`;
     const unshown: Criterion[] = [];
@@ -468,24 +595,25 @@ export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lan
       // A URL criterion is checked by toodo itself when the task completes.
       if (criterion.kind !== "manual" || criterion.state === "met") continue;
       if (needsRealDevice(criterion.text)) unshown.push(criterion);
-      else await deps.writer.checkCriterion(task, criterion.id, evidence);
+      else {
+        await deps.writer.checkCriterion(task, criterion.id, evidence);
+        const current = await readForFinish(deps, lane, task);
+        if ("tag" in current) return current;
+        if (current.status === "done" && current.resolution === "completed") {
+          return { tag: "done", lines: [mergeFact(lane, merges)] };
+        }
+      }
     }
     if (unshown.length) {
       // The merge does not show a real-device check: the task stays open for the lead (its PR refs are not recorded, as no
       // writer method adds refs without completing).
-      return { tag: "failed", lines: [notCompletedLine(lane, task, `the merge does not show the real-device criteria ${criteriaList(unshown)}; check them with check_criterion and real-device evidence, then complete the task`), await appendMergeFact(deps, lane, merges, "unknown")] };
+      return { tag: "failed", lines: [notCompletedLine(lane, task, `the merge does not show the real-device criteria ${criteriaList(unshown)}; check them with check_criterion and real-device evidence, then complete the task`), mergeFact(lane, merges)] };
     }
-    await deps.writer.completeTask(task, { note: renderOwnerPost(post, deps.language?.()), refs: merges.map((m) => pullRequestRef(m.repo, m.number)) });
+    await deps.writer.completeTask(task, { note: renderOwnerPost(mergePost(deps, lane, merges), deps.language?.()), refs: merges.map((m) => pullRequestRef(m.repo, m.number)) });
   } catch (e) {
-    // The merge still happened: its fact line is appended without the Toodo part, and the task stays the lead's.
-    // A completion not confirmed (refused, or written but not read back) leaves the task unknown: the lead checks it.
-    return { tag: "failed", lines: [notCompletedLine(lane, task, `toodo: ${errLine(e)}`), await appendMergeFact(deps, lane, merges, "unknown")] };
+    // The merge still happened, so its fact line is told. A completion not confirmed (refused, or written but not read
+    // back) leaves the task to the lead.
+    return { tag: "failed", lines: [notCompletedLine(lane, task, `toodo: ${errLine(e)}`), mergeFact(lane, merges)] };
   }
-  const head = `TOODO_TASK_COMPLETED ${lane.key} #${task} ${merges.map((m) => `${m.url} merge=${m.sha}`).join(" ")}`;
-  try {
-    const appended = await deps.append(lane, post, mergeAnchor(merges));
-    return { tag: "done", lines: [`${head}; report ${appendedText(appended)}${followUpsTag(post)}`] };
-  } catch (e) {
-    return { tag: "append-failed", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(post)}`] };
-  }
+  return { tag: "done", lines: [`TOODO_TASK_COMPLETED ${lane.key} #${task} ${mergesText(merges)}`] };
 };

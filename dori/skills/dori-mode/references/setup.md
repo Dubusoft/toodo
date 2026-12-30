@@ -58,7 +58,7 @@ The config is written atomically (mode 600). `references/scripts.md` explains ev
 | Key | Label |
 |---|---|
 | `stateDir`, `leadCwd`, `worktreeRoot` | [optional], never asked (fixed: `--set` only) |
-| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `githubApp`, `ignorePanes`, `autoReport`, `ownerBannedTerms`, `reportQuietLanes` | [optional] |
+| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `ownerBannedTerms` | [optional] |
 
 `runner-config.json` keys:
 
@@ -105,7 +105,7 @@ Arm these as persistent monitors in your own session. Each filter matches only l
 | host guard | `dori guard --loop 1` | `^HOST_GUARD (ALERT\|CLEAR)` |
 | freshness | `dori freshness --loop 5 \| tee -a ~/.toodo/freshness.log` | `^WORKING-WHILE-PAUSED` |
 
-The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Freshness acts on its own (it nudges an idle lane), so only `WORKING-WHILE-PAUSED` needs you. The other freshness lines (`NUDGED`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent nudges.
+The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Of the freshness lines only `WORKING-WHILE-PAUSED` needs you; the others (`IDLE-ESCALATE`, `SWEEP_WARN`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent ones.
 
 ### Supervised mode instead
 
@@ -116,9 +116,9 @@ On a supervised start the lead:
 1. runs `dori inbox take`, confirms the token on its last line with `dori confirm <token>`, and handles everything it prints, straight away (the prompt itself lists no events);
 2. registers the one monitor from the prompt;
 3. starts no sweeps and no inbound pollers;
-4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner an open question-tool card (`ask_user_question`) or a decision form (`dori decision open`), and a decision the owner put off a form opened with `dori decision open --nonblocking --remind-at <when>`, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
+4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner an entry in memory or the registry (what was asked, its chat ref and message id, what waits on it) so a fresh lead continues when the `INBOUND` answer arrives, and a decision the owner put off such an entry plus a `dori wait` reminder, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
 
-Set `cacheTtlMin` in the config. The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
+The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
 
 After editing `leadModel` or `leadThinking`, run `dori lead-restart` to request a fresh lead at its next idle moment; `--model ID` and `--thinking LEVEL` override those settings for the request. `dori status` and `dori doctor` show pending requests. If hc no longer lists the lead pane, `doctor` names it and gives `dori lead-restart` as the repair command; keep the supervisor running to recreate it.
 
@@ -130,7 +130,7 @@ Switching an existing Dori over is an outside job, done on the lead only. Stop t
 
 The cutover touches the lead only. Lanes keep running as they are.
 
-1. From outside the lead's session, stop the lead's old monitors and pollers: inbound, `watch`, `dead-panes`, `guard`, `freshness`. Two copies of a sweep would double every nudge and close.
+1. From outside the lead's session, stop the lead's old monitors and pollers: inbound, `watch`, `dead-panes`, `guard`, `freshness`. Two copies of a sweep would double every escalation and close.
 2. If the legacy `dori-presence` unit is installed, migrate it through `dori setup` with autostart or run `systemctl --user disable --now dori-presence.service`. Only `hc-core.service` and `dori-supervisor.service` should remain enabled for supervised mode.
 3. Start `dori supervise` from outside the lead, in its own pane or service.
 4. Let the supervisor start or restart the lead with its startup prompt.

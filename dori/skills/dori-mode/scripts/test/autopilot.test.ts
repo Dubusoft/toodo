@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  markFollowedUp, markLaneToodo, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
+  markFollowedUp, markLaneToodo, markOwnerEnd, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, releaseAttempt, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
 import type { Wait } from "../src/waits.ts";
@@ -26,7 +26,7 @@ afterEach(() => { store.close(); rmSync(dir, { recursive: true, force: true }); 
 /** A planned task marked for autopilot with an owner ref and one criterion: it launches unless a case changes it. */
 const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   id, workspaceId: WS, title: `task ${id}`, description: `do ${id}`, status: "planned", resolution: null, dependsOn: [],
-  refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
+  refs: ["owner:discord:c/m"], criteria: [{ id: 11, text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 const merged = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => task(id, { status: "done", resolution: "merged", ...over });
 
@@ -142,10 +142,10 @@ test("an open prerequisite sharing the task's owner: ref is flagged as a sibling
   expect(candidatesJson({ paused: false, slots: 1, verdicts: [v] }).candidates[0]?.siblingChain).toEqual([5]);
 });
 
-test("a missing prerequisite refuses prerequisite-missing; a not_adopted one prerequisite-not-adopted", () => {
+test("a missing prerequisite refuses prerequisite-missing; a not_adopted one counts as done", () => {
   const t = task(13, { dependsOn: [5] });
   expect(outcome(ctx([t]), 13)).toEqual(["REFUSE", ["prerequisite-missing"]]);
-  expect(outcome(ctx([t, merged(5, { resolution: "not_adopted" })]), 13)).toEqual(["REFUSE", ["prerequisite-not-adopted"]]);
+  expect(outcome(ctx([t, merged(5, { resolution: "not_adopted" })]), 13)).toEqual(["LAUNCH", []]);
 });
 
 test("a prerequisite in another workspace refuses cross-workspace-prerequisite", () => {
@@ -243,6 +243,49 @@ test("a pause and then a wait hold waiting while it runs; once it ends the task 
   expect(outcome(ctx([task(12, paused)], { ledger: [...ledger, second] }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
 });
 
+test("a resume the owner asked for after the attempt launches attempt n+1 once, past the retry limit, and other holds still apply", () => {
+  const ledger = [1, 2, 3].map((n) => attempt(12, n, n === 3 ? "ambiguous" : "failed"));
+  const asked = { pausedAt: SEC + 3600, resumeRequestedAt: SEC + 7200 };
+  expect(outcome(ctx([task(12, asked)], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(ledgerState(ledger, 12, new Set(), task(12, asked))).toEqual({ attempts: 0, last: 3, through: 3, ambiguous: false, live: false, signal: "released" });
+  // The launch it asked for counts again, though the task still carries the request.
+  const next = { ...attempt(12, 4, "failed"), at: T0 + 3 * HOUR };
+  expect(outcome(ctx([task(12, asked)], { ledger: [...ledger, next] }), 12)).toEqual(["REFUSE", ["already-attempted", "ledger-ambiguous"]]);
+  expect(outcome(ctx([task(12, asked)], { ledger: [attempt(12, 1, "attempted")] }), 12)).toEqual(["HOLD", ["lane-live"]]);
+  expect(outcome(ctx([task(12, { ...asked, dependsOn: [11] }), task(11)], { ledger }), 12)).toEqual(["REFUSE", ["prerequisite-open"]]);
+  expect(outcome(ctx([task(12, { ...asked, autopilot: false })], { ledger }), 12)).toEqual(["REFUSE", ["not-flagged"]]);
+});
+
+test("a task paused before autopilot ever ran it holds paused until Resume, a wait that ends, or a new mark or re-arm", () => {
+  const paused = { autopilotAt: SEC, pausedAt: SEC + 60 };
+  expect(outcome(ctx([task(12, paused)]), 12)).toEqual(["HOLD", ["paused"]]);
+  expect(outcome(ctx([task(12, { ...paused, resumeRequestedAt: SEC + 120 })]), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...paused, waitSetAt: SEC + 90, wait: UNTIL })]), 12)).toEqual(["HOLD", ["waiting"]]);
+  expect(outcome(ctx([task(12, { ...paused, waitSetAt: SEC + 90 })]), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...paused, autopilotAt: SEC + 120 })]), 12)).toEqual(["LAUNCH", []]);
+  // A re-arm covers the attempt before it; a pause holds only when it came after the re-arm.
+  const ledger = [attempt(12, 1, "failed"), { ...rearmed(12, 1), at: T0 + 120_000 }];
+  expect(outcome(ctx([task(12, paused)], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...paused, pausedAt: SEC + 180 })], { ledger }), 12)).toEqual(["HOLD", ["paused"]]);
+});
+
+test("a pause that only waited for a prerequisite does not hold a task autopilot never ran", () => {
+  const added = {
+    autopilotAt: SEC, pausedAt: SEC + 60, pausedReason: "Waiting on #5 task 5 (in_progress)", dependsOn: [5],
+    notes: [{ kind: "blocker", body: "Paused: waiting on #5 task 5 (in_progress)" }],
+  };
+  expect(outcome(ctx([task(12, added), task(5)]), 12)).toEqual(["REFUSE", ["prerequisite-open"]]);
+  expect(outcome(ctx([task(12, added), merged(5)]), 12)).toEqual(["LAUNCH", []]);
+  // A person's reason that reads alike has no such blocker note.
+  expect(outcome(ctx([task(12, { ...added, notes: [] }), merged(5)]), 12)).toEqual(["HOLD", ["paused"]]);
+  // The executor's own pause of an attempt it released; a later pause by the owner still holds.
+  const released = attempt(12, 1, "failed", "ap-12-1");
+  const ledger = [{ ...released, data: releaseAttempt(released) }];
+  const stopped = { ...added, notes: [], pausedReason: "Autopilot ap-12-1 did not start: prerequisite-open:5" };
+  expect(outcome(ctx([task(12, stopped), merged(5)], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { ...stopped, pausedReason: "not now" }), merged(5)], { ledger }), 12)).toEqual(["HOLD", ["paused"]]);
+});
+
 test("without a pause after the attempt, a failed attempt still refuses already-attempted", () => {
   const ledger = [attempt(12, 1, "failed")];
   // Paused and waited before the attempt ran: the owner said nothing about it since.
@@ -265,7 +308,7 @@ test("the fingerprint covers description, refs other than lane: and criteria, an
   expect(taskFingerprint(task(12, { refs: ["lane:ap-12-1", ...base.refs], status: "in_progress", title: "renamed", pausedAt: SEC }))).toBe(taskFingerprint(base));
   expect(taskFingerprint(task(12, { description: `  ${base.description}\n` }))).toBe(taskFingerprint(base));
   expect(taskFingerprint(task(12, { refs: ["z:1", "owner:discord:c/m"] }))).toBe(taskFingerprint(task(12, { refs: ["owner:discord:c/m", "z:1"] })));
-  for (const over of [{ description: "do it elsewhere" }, { refs: [...base.refs, "machine:mac-mini"] }, { criteria: [{ text: "tests pass", kind: "url", target: "http://x" }] }]) {
+  for (const over of [{ description: "do it elsewhere" }, { refs: [...base.refs, "machine:mac-mini"] }, { criteria: [{ id: 11, text: "tests pass", kind: "url", target: "http://x" }] }]) {
     expect(taskFingerprint(task(12, over))).not.toBe(taskFingerprint(base));
   }
 });
@@ -305,12 +348,54 @@ test("a contract change after AUTO_RETRY_LIMIT attempts since the last re-arm re
   expect(outcome(ctx([fixed], { ledger: at }), 12)).toEqual(["REFUSE", ["retry-limit", "paused"]]);
   expect(outcome(ctx([{ ...fixed, pausedAt: null }], { ledger: at }), 12)).toEqual(["REFUSE", ["already-attempted", "retry-limit"]]);
   expect(ledgerState(at, 12, new Set(), fixed)).toEqual({ attempts: 3, last: 3, through: 0, ambiguous: false, live: false, signal: "paused", retryLimit: true });
+  // The owner's Resume after the last attempt runs it past the limit.
+  expect(outcome(ctx([{ ...fixed, resumeRequestedAt: SEC + 7200 }], { ledger: at }), 12)).toEqual(["LAUNCH", []]);
   // Unchanged at the limit: no retry-limit, the task holds paused as before.
   expect(outcome(ctx([task(12, supervisorPaused)], { ledger: at }), 12)).toEqual(["HOLD", ["paused"]]);
   // After the owner's re-arm of 1-3, attempt 4 failed: a contract change releases it again.
   const rearmedLedger = [...at, rearmed(12, 3), reservedAs(t, 4, "failed")];
   expect(outcome(ctx([fixed], { ledger: rearmedLedger }), 12)).toEqual(["LAUNCH", []]);
   expect(ledgerState(rearmedLedger, 12, new Set(), fixed)).toMatchObject({ attempts: 0, last: 4, through: 4, changed: true });
+});
+
+// The owner ended the lane an hour after the attempt: the core paused the task and took it off autopilot.
+const endedAttempt = (n = 1): Operation => {
+  const row = reservedAs(task(12), n, "failed");
+  return { ...row, data: JSON.stringify({ ...JSON.parse(row.data!) as object, ownerEndedAt: T0 + HOUR + 900 }) };
+};
+const ENDED = SEC + 3600;
+
+test("marking a task for autopilot again after its owner ended its lane launches attempt n+1, from the second of the end on", () => {
+  for (const autopilotAt of [ENDED, ENDED + 60]) {
+    const again = task(12, { pausedAt: ENDED, autopilotAt });
+    expect(outcome(ctx([again], { ledger: [endedAttempt()] }), 12)).toEqual(["LAUNCH", []]);
+    expect(ledgerState([endedAttempt()], 12, new Set(), again)).toMatchObject({ attempts: 0, last: 1, through: 1 });
+  }
+  // Paused before its lane ended, marked again past the retry limit, or marked again with a changed contract: the same.
+  expect(outcome(ctx([task(12, { pausedAt: SEC + 60, autopilotAt: ENDED })], { ledger: [endedAttempt()] }), 12)).toEqual(["LAUNCH", []]);
+  const changed = task(12, { pausedAt: ENDED, autopilotAt: ENDED, description: "do it elsewhere" });
+  expect(outcome(ctx([changed], { ledger: [endedAttempt(1), endedAttempt(2), endedAttempt(3)] }), 12)).toEqual(["LAUNCH", []]);
+  // A wait still holds it.
+  expect(outcome(ctx([task(12, { pausedAt: ENDED, autopilotAt: ENDED, wait: UNTIL })], { ledger: [endedAttempt()] }), 12)).toEqual(["HOLD", ["waiting"]]);
+});
+
+test("a task whose lane its owner ended stays held until it is marked again, even once its contract changes", () => {
+  const description = "do it elsewhere";
+  expect(outcome(ctx([task(12, { pausedAt: ENDED, autopilot: false, description })], { ledger: [endedAttempt()] }), 12)).toEqual(["REFUSE", ["not-flagged", "paused"]]);
+  // The mark from before the end, read before the core took it off.
+  expect(outcome(ctx([task(12, { pausedAt: SEC + 60, autopilotAt: SEC - 60, description })], { ledger: [endedAttempt()] }), 12)).toEqual(["HOLD", ["paused"]]);
+  // Paused by hand after it was marked again.
+  expect(outcome(ctx([task(12, { pausedAt: ENDED + 120, autopilotAt: ENDED + 60 })], { ledger: [endedAttempt()] }), 12)).toEqual(["HOLD", ["paused"]]);
+});
+
+test("marking a task again does not release an attempt whose lane its owner did not end", () => {
+  const again = task(12, { pausedAt: ENDED, autopilotAt: ENDED + 60 });
+  for (const state of ["failed", "verified"] as const) {
+    expect(outcome(ctx([again], { ledger: [reservedAs(task(12), 1, state)] }), 12)).toEqual(["HOLD", ["paused"]]);
+  }
+  expect(outcome(ctx([{ ...again, pausedAt: null }], { ledger: [reservedAs(task(12), 1, "failed")] }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
+  // An attempt that failed after the owner's end answers for itself.
+  expect(outcome(ctx([again], { ledger: [endedAttempt(1), reservedAs(task(12), 2, "failed")] }), 12)).toEqual(["HOLD", ["paused"]]);
 });
 
 test("another task's live lane never holds this one: no autopilot WIP cap", () => {

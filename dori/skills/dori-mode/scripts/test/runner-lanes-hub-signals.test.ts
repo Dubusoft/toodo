@@ -9,11 +9,16 @@ import { type Lane, withStatus } from "../src/registry.ts";
 import { RunnerHub } from "../src/runner/hub.ts";
 import { openRunnerJournal } from "../src/runner/serve.ts";
 import { laneEventReader } from "../src/supervise-hub.ts";
-import { collectStatus } from "../src/status.ts";
+import { collectStatus, statusText } from "../src/status.ts";
 import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { acceptLaneEvent, LaneActivities, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { laneActivityPass } from "../src/runner/lanes.ts";
-import { LANE_ACTIVITY_FEATURE, type RunnerControlBodies } from "../src/runner/protocol.ts";
+import {
+  LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE,
+  type RunnerControlBodies,
+} from "../src/runner/protocol.ts";
+import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import { LANE_QUESTION_TOOL_DOC } from "../src/runner/decision-text.ts";
 import { statusPanelPass } from "../src/status-panel.ts";
 import { type AnyRunnerEvent, LANE_ASKING_FEATURE, PROTO, runnerControl, type RunnerEventType } from "../src/runner/protocol.ts";
 import { RunnerUnavailable } from "../src/runner/call.ts";
@@ -61,13 +66,16 @@ test("only an opted-in connection gets changed lines and a paused lane releases 
     connected: true, activity: undefined as ((body: RunnerControlBodies["lane.activity"]) => boolean) | undefined,
   };
   const pass = laneActivityPass({
-    client, now: () => T0, signal: new AbortController().signal,
+    client, now: () => T0, signal: new AbortController().signal, publish: () => {},
     lanes: {
       records: () => ({ [key]: { ...record, notice: { status } } }),
       activitySessions: async () => new Map([[key, "session"]]),
       sampleQuestions: () => {},
     },
-    watch: { activity: () => latest, questions: () => new Map(), release: (id) => { released.push(id); } },
+    watch: {
+      activity: () => latest, questions: () => new Map(), takeClosed: () => new Map(), modelStop: () => undefined,
+      release: (id) => { released.push(id); },
+    },
   });
   await pass();
   await pass();
@@ -241,7 +249,7 @@ test("the longest runner refusal leaf is preserved in full after whitespace coll
   await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", {
     cmdId: "recover:lane-a:1", cmdSeq: 1, state: "failed", detail: `RUNNER_CMD_FAILED\n${leaf}`,
   }));
-  expect(t.emitted[0]?.[1]).toBe(`RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_CMD_FAILED ${leaf}; the lane was not recovered: fix the runner and let it reconnect, or dori close lane-a --cancelled and launch again`);
+  expect(t.emitted[0]?.[1]).toBe(`RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_CMD_FAILED ${leaf}; the lane was not recovered: fix the runner and let it reconnect, or dori close lane-a --cancelled --reason TEXT and launch again`);
 });
 
 test("P3: a lane with no pane yet (its lane.start still queued) is not recovered by the hello", async () => {
@@ -257,8 +265,17 @@ test("P2: the owner's lane.state dead raises one urgent RUNNER_LANE_DEAD; workin
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "lane-a", status: "working", pane: "p1" }));
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "lane-a", status: "idle", pane: "p1" }));
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "lane-a", status: "dead", pane: "p1" }));
-  expect(t.emitted).toEqual([["runner-lane-dead:worker-a:3", expect.stringMatching(/^RUNNER_LANE_DEAD lane-a runner=worker-a pane=p1 .*dori close lane-a/)]]);
+  expect(t.emitted).toEqual([["runner-lane-dead:worker-a:3", expect.stringMatching(/^RUNNER_LANE_DEAD lane-a runner=worker-a pane=p1 .*dori close lane-a --cancelled --reason TEXT/)]]);
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
+});
+
+test("a lane.asking frame with the old prefix from an older runner is rebuilt into one new-format line", async () => {
+  const t = await setup();
+  const old = "LANE_ASKING lane-a waits on an on-screen question, not dori report: Pick a region | options: seoul / tokyo";
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: old }));
+  expect(t.emitted).toEqual([
+    ["runner-lane-asking:worker-a:1", "LANE_ASKING lane-a waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): Pick a region | options: seoul / tokyo | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
+  ]);
 });
 
 test.each([
@@ -360,9 +377,14 @@ test.each([false, true])("journaled questions follow the admitted runner's clear
   const drain = laneEventReader(stateDir, t.hub);
   const head = { runner: "worker-a", gen: 1, epoch: 1 };
   const hello = hub.hello(runnerControl(head, "hello", {
-    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0, features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE] : [],
+    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0,
+    features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE,
+      LANE_QUESTION_TIMEOUT_FEATURE, LANE_SESSION_FEATURE] : [],
   }));
   expect(hello.ok && hello.reply.body.trackAsking).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.questionClosed).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.questionTimedOut).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.laneSession).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.trackActivity).toBe(supports ? true : undefined);
   hub.heartbeat(runnerControl(head, "heartbeat", {}));
   const ask = () => hub.receive(t.event("lane.asking", { key: "lane-a", text: "Proceed?" }));
@@ -395,24 +417,91 @@ test("a reported question tracks the wait without a second urgent lead obligatio
   expect((await t.read())?.asking).toBeUndefined();
 });
 
+/** A hub whose lane-a waits on the owner's answer to its question tool question "Where?" (d1). */
+const askedWhere = async () => {
+  const t = await setup();
+  const lane = await t.read();
+  if (!lane) throw new Error("missing lane");
+  const decision = {
+    id: "d1", state: "open", source: "lane", lane: "lane-a", channel: "toodo", question: "Where?", options: ["East", "West"], recommend: 1,
+    reason: "", waiting: "w", blocking: true, openedAt: T0, target: decisionTargetOf(lane), doc: LANE_QUESTION_TOOL_DOC,
+  } as unknown as OwnerDecision;
+  updateDecisions(t.hub.stateDir, () => ({ file: { nextSeq: 2, decisions: [decision] }, result: undefined }));
+  return t;
+};
+
+test("a question that timed out in the lane is marked apart from one closed there", async () => {
+  const t = await askedWhere();
+  const progress = (body: { questionTimedOut?: string[]; questionClosed?: string[] }) =>
+    acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", ...body }));
+  await progress({ questionTimedOut: ["When?"] });
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.timedOutInLane).toBeUndefined();
+  await progress({ questionTimedOut: ["Where?"] });
+  expect(readDecisions(t.hub.stateDir).decisions[0]).toMatchObject({ state: "open", timedOutInLane: T0 });
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBeUndefined();
+  await progress({ questionClosed: ["Where?"] });
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBe(T0);
+});
+
+test("a question closed in the lane marks its waiting form for closing, and nothing for another question", async () => {
+  const t = await askedWhere();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["When?"] }));
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBeUndefined();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["Where?"] }));
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBe(T0);
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.timedOutInLane).toBeUndefined();
+  expect(t.emitted).toEqual([]);
+});
+
+test("the owning runner's omo session is stored on its open lane, and nothing for another runner or a closed lane", async () => {
+  const t = await setup();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", omoSession: "s1" }));
+  expect((await t.read())?.omoSession).toBe("s1");
+  await acceptLaneEvent(t.hub, "worker-b", t.event("lane.progress", { key: "lane-a", omoSession: "s2" }));
+  expect((await t.read())?.omoSession).toBe("s1");
+  expect((await t.read())?.session).toBeUndefined();
+  const closed = await setup({ closedAt: new Date(T0).toISOString() });
+  await acceptLaneEvent(closed.hub, "worker-a", closed.event("lane.progress", { key: "lane-a", omoSession: "s3" }));
+  expect((await closed.read())?.omoSession).toBeUndefined();
+});
+
+test("a question of a lane its owner works in without a task shows it asking and is never the lead's", async () => {
+  const t = await setup({ webManual: true, workspace: 3 });
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: "Pick a region", tracked: true }));
+  expect((await t.read())?.asking).toBe(true);
+  expect(t.emitted).toEqual([]);
+});
+
 test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's question does", async () => {
   const t = await setup();
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: "Proceed with\nthe migration? [y/n]" }));
   // What the runner actually sends (lanes.ts): its own askingLine, which keeps one prefix, not two.
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: askingLine("lane-a", { question: "Pick a region", options: ["seoul", "tokyo"], pending: 1 }) }));
   expect(t.emitted).toEqual([
-    ["runner-lane-asking:worker-a:1", "LANE_ASKING lane-a waits on an on-screen question, not dori report: Proceed with the migration? [y/n] | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
-    ["runner-lane-asking:worker-a:2", "LANE_ASKING lane-a waits on an on-screen question, not dori report: Pick a region | options: seoul / tokyo | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
+    ["runner-lane-asking:worker-a:1", "LANE_ASKING lane-a waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): Proceed with the migration? [y/n] | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
+    ["runner-lane-asking:worker-a:2", "LANE_ASKING lane-a waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): Pick a region | options: seoul / tokyo | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
   ]);
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
 });
 
-test("P7: a failed lane.recover result raises one urgent RUNNER_RECOVER_FAILED; a verified one raises nothing", async () => {
+test("P7: a failed lane.recover result raises one urgent RUNNER_RECOVER_FAILED; a verified one, or a lane unknown to its runner, raises nothing", async () => {
   const t = await setup();
   await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:5", cmdSeq: 2, state: "verified", detail: "recovered" }));
   await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:6", cmdSeq: 3, state: "failed", detail: "RUNNER_LANE_UNKNOWN\nlane-a" }));
-  expect(t.emitted).toEqual([["runner-recover-failed:worker-a:2", expect.stringMatching(/^RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_LANE_UNKNOWN lane-a; /)]]);
+  // The recovery sweep starts a lane its runner does not know again.
+  expect(t.emitted).toEqual([]);
+  await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:7", cmdSeq: 4, state: "failed", detail: "RUNNER_LANE_UNREADABLE lane-a" }));
+  expect(t.emitted).toEqual([["runner-recover-failed:worker-a:3", expect.stringMatching(/^RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_LANE_UNREADABLE lane-a; /)]]);
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
+});
+
+test.each([
+  ["paused", { status: "paused" }],
+  ["given up by recovery", { recoveryPending: true, recoveryExhausted: true }],
+] as [string, Partial<RecoveryLane>][])("a lane unknown to its runner that is %s is started again by nobody, so the lead still hears of it", async (_name, extra) => {
+  const t = await setup(extra);
+  await acceptLaneEvent(t.hub, "worker-a", t.event("cmd.result", { cmdId: "recover:lane-a:6", cmdSeq: 1, state: "failed", detail: "RUNNER_LANE_UNKNOWN lane-a" }));
+  expect(t.emitted).toEqual([["runner-recover-failed:worker-a:1", expect.stringMatching(/^RUNNER_RECOVER_FAILED lane-a runner=worker-a RUNNER_LANE_UNKNOWN lane-a; /)]]);
 });
 
 test("P8: a replayed old lane.started does not overwrite the pane a newer inventory set", async () => {
@@ -486,4 +575,24 @@ test("S-04: a lane.started for an unconfirmed launch reservation releases it and
   await acceptLaneEvent(u.hub, "worker-a", u.event("lane.started", { key: "lane-a", pane: "p2", tab: "t2", session: "" }));
   expect(await u.read()).toMatchObject({ pane: "p2", status: "paused", launchReservation: "tok" });
   expect(u.emitted).toEqual([]);
+});
+
+test("a lane its model calls stopped reads so in the status until a call works, and the lead hears of the stop once", async () => {
+  const t = await setup();
+  const report = (modelStop: object) => acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", modelStop }));
+  await report({ cause: "none" });
+  expect(t.emitted).toEqual([]);
+  await report({ cause: "login", provider: "claude", accounts: ["one"] });
+  // A restarted runner reports the same stop again.
+  await report({ cause: "login", provider: "claude", accounts: ["one"] });
+  expect(t.emitted.map(([, line]) => line)).toEqual([expect.stringMatching(/^LANE_MODEL_STOPPED lane-a runner=worker-a cause=login provider=claude /)]);
+  expect(t.emitted.map(([, line]) => eventClass(line))).toEqual(["lead-urgent"]);
+  expect((await t.read())?.modelStop).toEqual({ cause: "login", provider: "claude", accounts: ["one"], at: T0 });
+  const stopped = statusText(await collectStatus(t.deps));
+  expect(stopped.split("\n")[0]).toContain("lane model-stop-login: lane-a");
+  expect(stopped).toMatch(/^ {2}lane-a working .*model-stop=login$/m);
+  await report({ cause: "none" });
+  expect((await t.read())?.modelStop).toBeUndefined();
+  expect(statusText(await collectStatus(t.deps))).not.toContain("model-stop");
+  expect(t.emitted).toHaveLength(1);
 });

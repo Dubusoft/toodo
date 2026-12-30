@@ -12,21 +12,20 @@ const cli = async (home: string, args: string[]) => {
   return { out, err, code };
 };
 
-const DECISION = ["decision", "open", "--question", "Which plan?", "--option", "A", "--option", "B", "--recommend", "1", "--reason", "cheaper", "--waiting", "the rollout"];
-
 test("an acked message awaits a reply until a send at its ref or a handled id clears it", () => {
   const state = withState();
   try {
     expect(unansweredOwnerMessages(state.dir)).toBeUndefined();
     recordAwaitingReply(state.dir, [{ ref: "toodo:thread/3", id: 10 }, { ref: "toodo:thread/3", id: 11 }, { ref: "toodo:channel/1", id: 12 }], 100);
-    recordAwaitingReply(state.dir, [{ ref: "toodo:thread/3", id: 10 }], 200);
+    // Acked again by another lead session, which then owes the answer.
+    recordAwaitingReply(state.dir, [{ ref: "toodo:thread/3", id: 10 }], 200, "next-lead");
     expect(readAwaitingReply(state.dir)).toEqual([
-      { id: "toodo-chat:10", ref: "toodo:thread/3", at: 100 },
+      { id: "toodo-chat:10", ref: "toodo:thread/3", at: 100, session: "next-lead" },
       { id: "toodo-chat:11", ref: "toodo:thread/3", at: 100 },
       { id: "toodo-chat:12", ref: "toodo:channel/1", at: 100 },
     ]);
     expect(unansweredOwnerMessages(state.dir)).toBe(
-      "owner message(s) toodo:thread/3 10, toodo:thread/3 11, toodo:channel/1 12 acked but not answered; reply first with dori send --to toodo:thread/3 --text TEXT --handles 10, or mark it handled with dori handled toodo:thread/3 10 --reply ID|--task N",
+      "owner message(s) toodo:thread/3 10, toodo:thread/3 11, toodo:channel/1 12 acked but not answered; answer it, or say which task the work goes to, with dori send --to toodo:thread/3 --text TEXT --handles 10, or mark it handled with dori handled toodo:thread/3 10 --reply ID|--task N",
     );
     clearAwaitingReply(state.dir, "toodo:thread/3");
     expect(readAwaitingReply(state.dir).map((e) => e.id)).toEqual(["toodo-chat:12"]);
@@ -42,7 +41,7 @@ test("dori launch refuses with LAUNCH_OWNER_UNANSWERED until the acked message i
     recordAwaitingReply(state.dir, [{ ref: "toodo:thread/3", id: 10 }], 100);
     const refused = await cli(state.dir, ["launch", "k", "--task", "5"]);
     expect(refused.code).not.toBe(0);
-    expect(refused.err).toContain("LAUNCH_OWNER_UNANSWERED k: owner message(s) toodo:thread/3 10 acked but not answered; reply first with dori send --to toodo:thread/3 --text TEXT --handles 10");
+    expect(refused.err).toContain("LAUNCH_OWNER_UNANSWERED k: owner message(s) toodo:thread/3 10 acked but not answered; answer it, or say which task the work goes to, with dori send --to toodo:thread/3 --text TEXT --handles 10");
     expect(refused.err).toContain("then launch again");
     clearAwaitingReply(state.dir, "toodo:thread/3");
     // A bad grant name fails before Toodo is read, so the check passing never reaches a server.
@@ -52,17 +51,11 @@ test("dori launch refuses with LAUNCH_OWNER_UNANSWERED until the acked message i
   } finally { state.done(); }
 });
 
-test("dori decision open refuses with DECISION_REFUSED until the acked message is answered", async () => {
+test("dori decision is no command: any subcommand prints what an unknown command prints", async () => {
   const state = withState();
   try {
-    recordAwaitingReply(state.dir, [{ ref: "toodo:channel/1", id: 7 }], 100);
-    const refused = await cli(state.dir, [...DECISION, "--kind", "product"]);
-    expect(refused.code).toBe(2);
-    expect(refused.err).toContain("DECISION_REFUSED owner message(s) toodo:channel/1 7 acked but not answered; reply first with dori send --to toodo:channel/1 --text TEXT --handles 7");
-    clearAwaitingReply(state.dir, undefined, [7]);
-    // Without --kind the open is refused for that alone, before anything is posted.
-    const passed = await cli(state.dir, DECISION);
-    expect(passed.err).not.toContain("acked but not answered");
-    expect(passed.err).toContain("DECISION_REFUSED");
+    const unknown = await cli(state.dir, ["frobnicate", "open"]);
+    expect(unknown.code).toBe(1);
+    for (const sub of ["open", "interview", "close", "list"]) expect(await cli(state.dir, ["decision", sub]), sub).toEqual(unknown);
   } finally { state.done(); }
 });

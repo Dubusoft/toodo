@@ -8,11 +8,11 @@ import { isPrivateListen, isRunnerEndpoint } from "./ws-transport.ts";
 
 export const RUNNER_ENDPOINTS_FILE = "runner-endpoints.json";
 /** Which endpoint the supervisor last reached each runner on, and when (dialWs): `{ "<label>": { endpoint, at } }`. */
-export const RUNNER_LINKS_FILE = "runner-links.json";
+const RUNNER_LINKS_FILE = "runner-links.json";
 export const RUNNER_PORT = 7411;
 
 /** A runner's endpoints in the order the supervisor tries them: its private host:port first, then `relay:<hostId>`. */
-export type RunnerEndpoints = readonly string[];
+type RunnerEndpoints = readonly string[];
 
 const endpointCache = new Map<string, { readonly mtimeMs: number; readonly size: number; readonly endpoints: Record<string, RunnerEndpoints> }>();
 
@@ -74,7 +74,7 @@ export const removeRunnerEndpoint = (stateDir: string, label: string): void => {
   writeEndpoints(stateDir, rest);
 };
 
-export type RunnerLink = { readonly endpoint: string; readonly at: number };
+type RunnerLink = { readonly endpoint: string; readonly at: number };
 
 /** The endpoint each runner was last reached on; none before the supervisor reached any. */
 export const readRunnerLinks = (stateDir: string): Record<string, RunnerLink> => {

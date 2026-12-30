@@ -7,7 +7,7 @@ import { sandboxNoticeText } from "./owner-post.ts";
 const failure = (prefix: string, error: unknown): string => `${prefix}: ${errLine(error, 160)}`;
 
 /** The lane a sandbox notice is about: its Toodo task (whose thread gets the notice) and, for a lane without one, its thread. */
-export type NoticeLane = { readonly key: string; readonly thread?: string; readonly task?: number; readonly title?: string };
+type NoticeLane = { readonly key: string; readonly thread?: string; readonly task?: number; readonly title?: string };
 
 /**
  * Posts a sandbox refusal or an allowed unsandboxed run to the owner and returns the event lines to log. Into the lane's

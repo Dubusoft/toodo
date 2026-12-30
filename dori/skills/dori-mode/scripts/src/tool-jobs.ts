@@ -1,17 +1,21 @@
-// The jobs that install or update the tools a Dori host needs (hc, omo), as Settings > Dori starts
+// The jobs that install or update the tools a Dori host needs (hc, omo), as Settings > Agent starts
 // them: the command each one runs, and the process that runs it with its output masked and kept as it arrives (the
 // sign-in of omo's agent accounts is provider-login.ts). The supervisor runs them on its own host (machine-admin.ts) and a runner on its host (runner/tool-jobs.ts,
 // `tool.job`), so both run the same commands the same way, on Windows too (each tool's install.ps1 under Windows
 // PowerShell). omo is updated only by its own `omo update`.
 import { join, win32 } from "node:path";
 
+import type { ProviderJobKind } from "./provider-login.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Ran, Runner } from "./run.ts";
 import { hcInstallCommand, powershellInstall, spawnArgv } from "./runtime/hc.ts";
 
 export type Tool = "hc" | "omo";
-/** `install` installs a missing tool or updates an installed one; `login` signs an agent account in inside omo (provider-login.ts). */
-export type ToolJobKind = "install" | "login";
+/**
+ * `install` installs a missing tool or updates an installed one; the others sign in or remove an account inside omo
+ * (provider-login.ts).
+ */
+export type ToolJobKind = "install" | ProviderJobKind;
 export type ToolJobState = "running" | "succeeded" | "failed" | "cancelled";
 
 /** omo's one-line installer (into ~/.local/bin, checked against the release SHA256SUMS). */
@@ -19,7 +23,7 @@ export const OMO_INSTALL_URL = "https://get.omo.dev/install.sh";
 /** omo's Windows installer (into %USERPROFILE%\.local\bin, which it adds to the user's PATH). */
 export const OMO_WINDOWS_INSTALL_URL = "https://get.omo.dev/install.ps1";
 
-export const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
+const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
 const VERSION_TIMEOUT_MS = 10_000;
 
 /**
@@ -78,7 +82,7 @@ export const envRunner = (
 };
 
 /** What an install job runs: its argv, the command line its log opens with, and how long it may take. */
-export type ToolCommand = { readonly argv: readonly string[]; readonly command: string; readonly timeoutMs: number };
+type ToolCommand = { readonly argv: readonly string[]; readonly command: string; readonly timeoutMs: number };
 
 /**
  * The command of an install job on `platform`: hc's installer or `hc update`, omo's installer or `omo update`. An
@@ -100,7 +104,7 @@ export const jobLog = (command: string, output: string, limit: number): string =
   return log.length > limit ? log.slice(-limit) : log;
 };
 
-export type StreamedJobEnd = { readonly exitCode: number; readonly output: string; readonly cancelled: boolean };
+type StreamedJobEnd = { readonly exitCode: number; readonly output: string; readonly cancelled: boolean };
 
 /**
  * Starts `argv` (through toolArgv on `platform`) in `cwd` and `env`, killed after `timeoutMs` or by the returned `kill`

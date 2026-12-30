@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 const job: MachineJob = {
-  id: "job-1", kind: "install", tool: "hc", provider: null, machine: "local", state: "running", command: "hc update", startedAt: 1, endedAt: null,
+  id: "job-1", kind: "install", tool: "hc", provider: null, account: null, machine: "local", state: "running", command: "hc update", startedAt: 1, endedAt: null,
   log: "$ hc update\n", exitCode: null, version: null, signIn: null, problem: null,
 };
 
@@ -31,7 +31,6 @@ describe("machines", () => {
     const server = await start({
       machines: async (request): Promise<MachineReply> => {
         seen.push(request);
-        if (request.op === "config-set" && request.key === "agents") return { ok: false, error: "agents is changed only on that machine (dori runner setup)" };
         if (request.op === "install") return { ok: true, job };
         return { ok: true, machines: [], jobs: [] };
       },
@@ -40,19 +39,22 @@ describe("machines", () => {
     expect((await server.fetch("GET", "/api/machines", { token: AGENT })).status).toBe(401);
 
     expect(await server.send("GET", "/api/machines", WEB, undefined)).toEqual({ status: 200, body: { ok: true, machines: [], jobs: [] } });
-    expect((await server.send("GET", "/api/machines/mac-mini/config", WEB, undefined)).status).toBe(200);
     expect(await server.send("POST", "/api/machines", WEB, { op: "install", machine: "local", tool: "hc" })).toEqual({ status: 200, body: { ok: true, job } });
-    const refused = await server.send("POST", "/api/machines", WEB, { op: "config-set", machine: "local", key: "agents", value: "{}" });
-    expect(refused).toEqual({ status: 400, body: { ok: false, error: "agents is changed only on that machine (dori runner setup)" } });
     expect((await server.send("POST", "/api/machines", WEB, { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" })).status).toBe(200);
+    const account = { machine: "mac-mini", provider: "openrouter", authType: "api_key", account: "work" };
+    expect((await server.send("POST", "/api/machines", WEB, { op: "login", ...account })).status).toBe(200);
+    expect((await server.send("POST", "/api/machines", WEB, { op: "account-remove", ...account })).status).toBe(200);
+    const added = { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key", add: true } as const;
+    expect((await server.send("POST", "/api/machines", WEB, added)).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "login-answer", job: "job-1", value: "code" })).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "rename", machine: "mac-mini", name: "Living room Mac" })).status).toBe(200);
     expect(seen).toEqual([
       { op: "list" },
-      { op: "config", machine: "mac-mini" },
       { op: "install", machine: "local", tool: "hc" },
-      { op: "config-set", machine: "local", key: "agents", value: "{}" },
       { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" },
+      { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key", account: "work" },
+      { op: "account-remove", machine: "mac-mini", provider: "openrouter", authType: "api_key", account: "work" },
+      added,
       { op: "login-answer", job: "job-1", value: "code" },
       { op: "rename", machine: "mac-mini", name: "Living room Mac" },
     ]);
@@ -109,8 +111,7 @@ describe("machines", () => {
       { op: "run", argv: ["sh", "-c", "id"] },
       { op: "install", tool: "bun" },
       { op: "install" },
-      { op: "config-set", machine: "local", key: "reposRoot" },
-      { op: "config", machine: "" },
+      { op: "omo-models", machine: "" },
       { op: "omo-models" },
       { op: "omo-model-set", machine: "local", category: "quick", model: "p/q" },
       { op: "omo-model-set", machine: "local", category: "../quick", model: "p/q", reasoning: "" },
@@ -119,6 +120,11 @@ describe("machines", () => {
       { op: "login", machine: "local", provider: "gemini" },
       { op: "login", machine: "local", provider: "gemini", authType: "password" },
       { op: "login", machine: "local", provider: "../auth", authType: "oauth" },
+      { op: "login", machine: "local", provider: "gemini", authType: "oauth", account: "" },
+      { op: "login", machine: "local", provider: "gemini", authType: "oauth", account: "work", add: true },
+      { op: "login", machine: "local", provider: "gemini", authType: "oauth", add: false },
+      { op: "account-remove", machine: "local", provider: "gemini", authType: "oauth" },
+      { op: "account-remove", machine: "local", provider: "gemini", authType: "oauth", account: "work", add: true },
       { op: "login-answer", job: "job-1", value: " " },
       { op: "login-answer", job: "job-1", value: "x".repeat(4097) },
       { op: "cancel" },
@@ -184,7 +190,7 @@ describe("machines", () => {
     let relayLink: RemoteBridge["relayLink"] = async () => link;
     const remote: RemoteBridge = {
       view: () => ({ state: "off", service: link.service }), change: async () => ({ state: "off", service: link.service }),
-      redeemGrant: async () => false, relayLink: () => relayLink(),
+      redeemGrant: async () => false, relayLink: () => relayLink(), github: async () => ({ state: "signed-out" }),
     };
     const server = await start({
       remote,

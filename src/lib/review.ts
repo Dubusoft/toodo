@@ -1,13 +1,15 @@
 import type {
   PullRequestSnapshot,
   ReviewEntry,
-  ReviewOutcome,
+  ReviewSummaryRequest,
+  ReviewSummaryTopic,
   Task,
+  TaskId,
   TaskType,
   Timestamp,
-  Workspace,
   WorkspaceId,
 } from "@/lib/bindings";
+import type { ReviewSummaryStatus } from "@/lib/review-summary-request";
 import { activeSeconds, formatDate } from "@/lib/timeline";
 import {
   dueEnd,
@@ -17,8 +19,6 @@ import {
 } from "@/lib/plan";
 import { en, type Messages } from "@/locales/en";
 import type { Locale } from "@/lib/i18n";
-
-const outcomeOrder = ["completed", "opened_for_review", "started", "worked_on", "planned"] as const satisfies readonly ReviewOutcome[];
 
 export type PeriodKind = "week" | "month" | "quarter" | "year" | "custom";
 
@@ -109,6 +109,23 @@ export function shiftPeriod(period: ReviewPeriod, steps: number): ReviewPeriod {
   }
 }
 
+/**
+ * Whether the recap of `period` goes by its weeks, or a year's months, rather than by its tasks: a month, quarter, or
+ * year, or a custom period of more than 31 days. The server's brief report draws the same line (`isLong`).
+ */
+function isLongPeriod(period: ReviewPeriod): boolean {
+  if (period.kind === "week") return false;
+  return period.kind !== "custom" || periodDays(period) > 31;
+}
+
+/** The weeks, from their Mondays, or for a year the months, that a long period touches, in full. */
+function partsOf(period: ReviewPeriod): ReviewPeriod[] {
+  const parts: ReviewPeriod[] = [];
+  let part = periodContaining(period.kind === "year" ? "month" : "week", period.from);
+  for (; part.from <= period.to; part = shiftPeriod(part, 1)) parts.push(part);
+  return parts;
+}
+
 function periodDays(period: ReviewPeriod): number {
   return Math.round((localMidnight(period.to, 1).getTime() - localMidnight(period.from).getTime()) / 86_400_000);
 }
@@ -148,12 +165,102 @@ export function periodLabel(period: ReviewPeriod, { m, locale }: { readonly m: M
   }
 }
 
-/** Entries grouped by outcome, most advanced first; outcomes without entries are left out. */
-export function groupByOutcome(entries: ReviewEntry[]): { outcome: ReviewOutcome; entries: ReviewEntry[] }[] {
-  return outcomeOrder.flatMap((outcome) => {
-    const matching = entries.filter((entry) => entry.outcome === outcome);
-    return matching.length === 0 ? [] : [{ outcome, entries: matching }];
+const reviewSections = ["changed", "fixed", "learned", "maintained", "unchanged"] as const;
+
+/** What a completed task meant for the product, by its type and whether its result was adopted. */
+export type ReviewSection = (typeof reviewSections)[number];
+
+/** A completed task with the completed tasks that followed up on it. */
+export interface ReviewThread {
+  entry: ReviewEntry;
+  followUps: ReviewEntry[];
+}
+
+const sectionOfType: Record<TaskType, ReviewSection> = {
+  feat: "changed",
+  modify: "changed",
+  fix: "fixed",
+  rnd: "learned",
+  refactor: "maintained",
+  docs: "maintained",
+  test: "maintained",
+  chore: "maintained",
+};
+
+function sectionOf({ task }: ReviewEntry): ReviewSection {
+  return task.resolution === "not_adopted" ? "unchanged" : sectionOfType[task.taskType];
+}
+
+/**
+ * The completed entries by section, each follow-up folded under the task it follows up on; empty sections are left
+ * out. A follow-up names that task in its title as `#<number>`, and only a lower number counts, so that no chain
+ * can loop. It joins the farthest adopted task up that chain, in that task's section whatever its own type, while a
+ * task that was not adopted stands alone. `tasks` counts the threads' heads and follow-ups.
+ */
+export function completedSections(
+  entries: ReviewEntry[],
+): { section: ReviewSection; tasks: number; threads: ReviewThread[] }[] {
+  const completed = new Map(
+    entries.filter((entry) => entry.outcome === "completed").map((entry) => [entry.task.id, entry]),
+  );
+  const parentOf = ({ task }: ReviewEntry) => {
+    for (const [, number] of task.title.matchAll(/#(\d+)/g)) {
+      const parent = Number(number) < task.id ? completed.get(Number(number)) : undefined;
+      if (parent) return parent;
+    }
+  };
+  const headOf = (entry: ReviewEntry) => {
+    let head = entry;
+    if (entry.task.resolution === "not_adopted") return head;
+    for (let ancestor = parentOf(entry); ancestor; ancestor = parentOf(ancestor)) {
+      if (ancestor.task.resolution !== "not_adopted") head = ancestor;
+    }
+    return head;
+  };
+  const followUpsByHead = new Map<ReviewEntry, ReviewEntry[]>();
+  for (const entry of completed.values()) {
+    const head = headOf(entry);
+    const followUps = followUpsByHead.get(head) ?? [];
+    if (head !== entry) followUps.push(entry);
+    followUpsByHead.set(head, followUps);
+  }
+  const threads = [...followUpsByHead]
+    .map(([entry, followUps]) => ({ entry, followUps: followUps.sort((a, b) => a.at - b.at || a.task.id - b.task.id) }))
+    .sort(
+      (a, b) =>
+        b.followUps.length - a.followUps.length || b.entry.at - a.entry.at || b.entry.task.id - a.entry.task.id,
+    );
+  return reviewSections.flatMap((section) => {
+    const matching = threads.filter(({ entry }) => sectionOf(entry) === section);
+    const tasks = matching.reduce((total, { followUps }) => total + 1 + followUps.length, 0);
+    return matching.length === 0 ? [] : [{ section, tasks, threads: matching }];
   });
+}
+
+/** The entries of work still open at the end of the review: neither completed, done since, nor archived. */
+export function remainingEntries(entries: ReviewEntry[]): ReviewEntry[] {
+  return entries.filter(
+    ({ outcome, task, archived }) => outcome !== "completed" && task.status !== "done" && !archived,
+  );
+}
+
+/** A sentence ends at punctuation before a space, unless a digit precedes it as in a list number, or at `。`. */
+const sentenceEnd = /(?<!\d)[.!?](?=\s)|。/;
+
+/**
+ * The first sentence of a task's completion note, to say what came of it; `null` without a note. A first line that
+ * only names the task and its result, such as `Task #12: merged.`, is passed over when another line follows.
+ */
+export function noteLead(task: Pick<Task, "id" | "title" | "completionNote">): string | null {
+  const [first, second] = (task.completionNote ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  if (first === undefined) return null;
+  const namesTask = first.startsWith(`${task.title}:`) || new RegExp(`^[^#:.]{0,20}#${task.id}:`).test(first);
+  const line = namesTask && second !== undefined ? second : first;
+  const end = sentenceEnd.exec(line);
+  return end === null ? line : line.slice(0, end.index + 1);
 }
 
 export function commitSubject(message: string): string {
@@ -184,11 +291,22 @@ export interface DurationStat {
   tasks: number;
 }
 
+/** A week or month of a longer period, with the tasks completed in the days `from` to `to` they share. */
+export interface PeriodPart {
+  /** The whole week or month, which may reach out of the longer period. */
+  period: ReviewPeriod;
+  from: string;
+  to: string;
+  completed: number;
+}
+
 export interface ReviewSummary {
-  outcomes: { outcome: ReviewOutcome; count: number }[];
+  completed: number;
+  /** Completed tasks that were concluded without merging, e.g. research that was not adopted. */
+  notAdopted: number;
+  /** Tasks of the period that are still open, as `remainingEntries` lists them. */
+  remaining: number;
   commits: number;
-  completedByType: { taskType: TaskType; count: number }[];
-  completedByWorkspace: { workspace: string; count: number }[];
   /** Planned to completed. */
   leadTime: DurationStat | null;
   /** Started to completed. */
@@ -197,12 +315,10 @@ export interface ReviewSummary {
   activeTime: DurationStat | null;
   /** Opened for review to merged, or to completed when the merge time is unknown. */
   reviewTime: DurationStat | null;
-  /** Tasks completed in each calendar month of the period; `null` for a period within one month. */
-  completedPerMonth: { month: string; count: number }[] | null;
+  /** Tasks completed in each week of a long period, or each month of a year; `null` for a short one. */
+  parts: PeriodPart[] | null;
   /** Merged pull requests of completed tasks; `null` when none was recorded. */
   changes: ChangeStat | null;
-  /** Completed tasks that were concluded without merging, e.g. research that was not adopted. */
-  notAdopted: number;
 }
 
 function median(values: number[]): DurationStat | null {
@@ -211,14 +327,6 @@ function median(values: number[]): DurationStat | null {
   const middle = Math.floor(sorted.length / 2);
   const value = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
   return { median: value, tasks: sorted.length };
-}
-
-function countBy<K extends string>(keys: K[]): { key: K; count: number }[] {
-  const counts = new Map<K, number>();
-  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
-  return [...counts]
-    .map(([key, count]) => ({ key, count }))
-    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
 
 function durations(entries: ReviewEntry[], span: (entry: ReviewEntry) => [Timestamp | null, Timestamp | null]) {
@@ -246,29 +354,17 @@ export function pullRequestRef(task: Pick<Task, "refs">): string | null {
 
 /**
  * Counts and durations of the reviewed period, from the recorded milestones of its entries;
- * completions are counted per month in `timeZone`, the one the period was judged in.
+ * completions are counted per week or month in `timeZone`, the one the period was judged in.
  */
-export function summarize(
-  period: ReviewPeriod,
-  entries: ReviewEntry[],
-  workspaces: Pick<Workspace, "id" | "name">[],
-  timeZone: string,
-  m: Messages = en,
-): ReviewSummary {
-  const names = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));
+export function summarize(period: ReviewPeriod, entries: ReviewEntry[], timeZone: string): ReviewSummary {
   const completed = entries.filter((entry) => entry.outcome === "completed");
-  const months = periodMonths(period);
+  const completedDays = completed.map(({ at }) => dayIn(at, timeZone));
   const pullRequests = completed.flatMap(({ pullRequest }) => (pullRequest ? [pullRequest] : []));
   return {
-    outcomes: groupByOutcome(entries).map((group) => ({ outcome: group.outcome, count: group.entries.length })),
+    completed: completed.length,
+    notAdopted: completed.filter(({ task }) => task.resolution === "not_adopted").length,
+    remaining: remainingEntries(entries).length,
     commits: entries.reduce((total, entry) => total + entry.commits.length, 0),
-    completedByType: countBy(completed.map((entry) => entry.task.taskType)).map(({ key, count }) => ({
-      taskType: key,
-      count,
-    })),
-    completedByWorkspace: countBy(
-      completed.map((entry) => names.get(entry.task.workspaceId) ?? m.review.unnamedWorkspace(entry.task.workspaceId)),
-    ).map(({ key, count }) => ({ workspace: key, count })),
     leadTime: median(durations(completed, ({ task, at }) => [task.milestones.plannedAt, at])),
     cycleTime: median(durations(completed, ({ task, at }) => [task.milestones.startedAt, at])),
     activeTime: median(
@@ -280,13 +376,13 @@ export function summarize(
     reviewTime: median(
       durations(completed, ({ task, at }) => [task.milestones.reviewAt, at]),
     ),
-    completedPerMonth:
-      months.length < 2
-        ? null
-        : months.map((month) => ({
-            month,
-            count: completed.filter((entry) => dayIn(entry.at, timeZone).startsWith(month)).length,
-          })),
+    parts: isLongPeriod(period)
+      ? partsOf(period).map((part) => {
+          const from = part.from < period.from ? period.from : part.from;
+          const to = part.to > period.to ? period.to : part.to;
+          return { period: part, from, to, completed: completedDays.filter((day) => from <= day && day <= to).length };
+        })
+      : null,
     changes:
       pullRequests.length === 0
         ? null
@@ -299,7 +395,6 @@ export function summarize(
             }),
             { pullRequests: 0, additions: 0, deletions: 0, changedFiles: 0 },
           ),
-    notAdopted: completed.filter(({ task }) => task.resolution === "not_adopted").length,
   };
 }
 
@@ -325,7 +420,8 @@ export interface PlanVsActual {
 /**
  * Estimates and due dates of the reviewed tasks against what happened. An open task counts
  * as late when its due date passed before `periodEnd`, the end of the period, or before `now`
- * while the period is still under way. Null when no reviewed task has an estimate or a due date.
+ * while the period is still under way. Null when there is nothing to compare: no completed task with both an estimate
+ * and an active time, none with a due date, and no late task.
  */
 export function planVsActual(periodEnd: Timestamp, entries: ReviewEntry[], now: Timestamp): PlanVsActual | null {
   const cutoff = Math.min(now, periodEnd);
@@ -351,8 +447,7 @@ export function planVsActual(periodEnd: Timestamp, entries: ReviewEntry[], now: 
       return cutoff >= end ? [{ task, dueDate: task.dueDate, done: false, secondsLate: cutoff - end }] : [];
     })
     .sort((a, b) => b.secondsLate - a.secondsLate || a.task.id - b.task.id);
-  const planned = entries.some(({ task }) => task.estimate !== null || task.dueDate !== null);
-  if (!planned) return null;
+  if (timed.length === 0 && due.length === 0 && late.length === 0) return null;
   return {
     time:
       timed.length === 0
@@ -484,17 +579,6 @@ export function formatChanges(changes: ChangeStat, m: Messages): string {
   return m.review.pullRequestChanges(changes);
 }
 
-function periodMonths(period: ReviewPeriod): string[] {
-  const [year, month] = parseDay(period.from);
-  const last = period.to.slice(0, 7);
-  const months: string[] = [];
-  for (let index = 0; ; index += 1) {
-    const current = dayOf(new Date(year, month + index, 1)).slice(0, 7);
-    months.push(current);
-    if (current >= last) return months;
-  }
-}
-
 /** A duration in seconds as hours below a day, otherwise as days with one decimal. */
 export function formatDuration(seconds: number, m: Messages = en): string {
   const hours = seconds / 3600;
@@ -521,4 +605,59 @@ export function filterEntries(entries: ReviewEntry[], filter: ReviewFilter): Rev
 /** The labels of the reviewed tasks, sorted, to filter them by. */
 export function reviewLabels(entries: ReviewEntry[]): string[] {
   return [...new Set(entries.flatMap(({ task }) => task.labels))].sort();
+}
+
+/** The summary of `period` to read or ask for: `to` only for a custom period, `workspaceId` only for one workspace. */
+export function summaryRequest(period: ReviewPeriod, workspaceId: WorkspaceId | null): ReviewSummaryRequest {
+  return {
+    period: period.kind,
+    from: period.from,
+    ...(period.kind === "custom" ? { to: period.to } : {}),
+    ...(workspaceId === null ? {} : { workspaceId }),
+  };
+}
+
+/** How often the status of a summary request is read again while the recap shows it, in milliseconds. */
+const summaryStatusRefreshMs = 30_000;
+
+/**
+ * When to read the status of a summary request again, in milliseconds: every 30 seconds, and a second after a request
+ * the lead is still writing runs out, when that comes sooner, so its failure shows by itself. It counts on the
+ * server's `secondsLeft`, never on this device's clock.
+ */
+export function summaryStatusRefresh(status: ReviewSummaryStatus | undefined): number {
+  const pending = status?.pending;
+  if (pending?.state !== "writing") return summaryStatusRefreshMs;
+  return Math.min(summaryStatusRefreshMs, (Math.max(pending.secondsLeft, 0) + 1) * 1000);
+}
+
+/** The entries of the tasks `ids`, in that order and each once; a task no longer among `entries` is left out. */
+export function entriesOf(ids: readonly TaskId[], entries: readonly ReviewEntry[]): ReviewEntry[] {
+  const byId = new Map(entries.map((entry) => [entry.task.id, entry]));
+  return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+}
+
+/** A topic of a written summary with its completed entries; `name` is null for the completed tasks no topic has. */
+export interface TopicGroup {
+  name: string | null;
+  entries: ReviewEntry[];
+}
+
+/**
+ * The completed entries by the topics of a written summary, each in the order of `entries`: the topics in their order,
+ * leaving out those with no completed entry, then the completed entries no topic has.
+ */
+export function topicGroups(entries: readonly ReviewEntry[], topics: readonly ReviewSummaryTopic[]): TopicGroup[] {
+  const topicOf = new Map<TaskId, number>();
+  topics.forEach(({ taskIds }, index) => {
+    for (const id of taskIds) if (!topicOf.has(id)) topicOf.set(id, index);
+  });
+  const groups: TopicGroup[] = topics.map(({ name }) => ({ name, entries: [] }));
+  const other: TopicGroup = { name: null, entries: [] };
+  for (const entry of entries) {
+    if (entry.outcome !== "completed") continue;
+    const index = topicOf.get(entry.task.id);
+    (index === undefined ? other : groups[index]).entries.push(entry);
+  }
+  return [...groups, other].filter((group) => group.entries.length > 0);
 }

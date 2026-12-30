@@ -1,18 +1,23 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
+import { laneSessionsFile } from "../src/lane-sessions.ts";
 
 import { run as realRun, type Ran, type Runner } from "../src/run.ts";
+import { laneOps, webTerminalGone } from "../src/lane-ops.ts";
+import { QueryFailed, type RunnerCall } from "../src/runner/call.ts";
+import { defaultRunnerDir } from "../src/runner/fs-safety.ts";
 import type { RunnerControlBodies } from "../src/runner/protocol.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
 import {
-  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneDag, queryLaneDir, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
+  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneConversation, queryLaneDag, queryLaneDir, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
   answerQuery,
 } from "../src/runner/queries.ts";
-import { fakeClock, fakeRunner, newWorld, WT } from "./fakes.ts";
+import { sessionDirFor } from "../src/session-id.ts";
+import { fakeClock, fakeRunner, newWorld } from "./fakes.ts";
 import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
 
 const T0 = 1_800_000_000_000;
@@ -112,7 +117,7 @@ const inspectWorld = () => {
 };
 
 const depsOf = (run: Runner, over: Partial<QueryDeps> = {}): QueryDeps => ({
-  run, clock: fakeClock(T0), lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo" } : undefined), exists: () => true, ...over,
+  run, home: "/home/test", clock: fakeClock(T0), lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo" } : undefined), exists: () => true, ...over,
 });
 
 test("laneInspect uses the lane identity guard before reading processes or resolving sessions", async () => {
@@ -127,20 +132,44 @@ test("laneInspect uses the lane identity guard before reading processes or resol
 
 test("laneInspect({git:true, done}) returns the worktrees with dirty/ahead and the Done checks", async () => {
   const w = inspectWorld();
-  const got = await laneInspect(depsOf(fakeRunner(w)), { key: "demo-lane", git: true, roots: ["/repo"], done: "merged o/r#1; closed o/r#2" });
-  expect(got.status).toBe("working");
-  expect(got.pane?.pane_id).toBe("hc:t1");
-  expect(got.cwd).toBe("/repo");
-  expect(got.cwdExists).toBe(true);
-  expect(got.git?.worktrees).toEqual([{ path: WT, branch: "demo-lane", exists: true, dirty: true, ahead: 3 }]);
-  expect(got.done).toEqual({
-    cwd: "/repo", fallback: false,
-    checks: [{ signal: "merged o/r#1", ok: true, detail: "MERGED abc1234567" }, { signal: "closed o/r#2", ok: true, detail: "CLOSED" }],
-  });
-  // git and gh ran on this host, in the lane's directories
-  expect(w.calls.some((c) => c.join(" ") === `git -C ${WT} status --porcelain --untracked-files=normal`)).toBe(true);
-  expect(w.calls.some((c) => c[0] === "gh" && c[1] === "pr")).toBe(true);
-});
+  const home = mkdtempSync(join(realpathSync(tmpdir()), "lane-inspect-"));
+  try {
+    mkdirSync(defaultRunnerDir(home), { recursive: true });
+    const repo = join(home, "repo");
+    const wt = join(home, "demo-lane");
+    const git = async (...args: string[]) => {
+      const r = await realRun(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+      expect(r.code, r.err).toBe(0);
+      return r.out.trim();
+    };
+    await git("init", "-q", "-b", "main", repo);
+    await git("-C", repo, "commit", "-qm", "one", "--allow-empty");
+    await git("-C", repo, "worktree", "add", "-q", "-b", "demo-lane", wt);
+    for (const n of ["two", "three"]) await git("-C", wt, "commit", "-qm", n, "--allow-empty");
+    const head = await git("-C", wt, "rev-parse", "HEAD");
+    writeFileSync(join(wt, "a.ts"), "work");
+    const run: Runner = (argv, opts) => {
+      if (argv[0] !== "git") return fakeRunner(w)(argv, opts);
+      w.calls.push([...argv]);
+      return realRun(argv, opts);
+    };
+    const deps = depsOf(run, { home, lane: () => ({ pane: "hc:t1", cwd: repo }) });
+    const got = await laneInspect(deps, { key: "demo-lane", git: true, roots: [repo], done: "merged o/r#1; closed o/r#2" });
+    expect(got.status).toBe("working");
+    expect(got.pane?.pane_id).toBe("hc:t1");
+    expect(got.cwd).toBe(repo);
+    expect(got.cwdExists).toBe(true);
+    expect(got.git?.worktrees).toEqual([{ path: wt, branch: "demo-lane", head, exists: true, dirty: true, ahead: 3 }]);
+    expect(got.done).toEqual({
+      cwd: repo, fallback: false,
+      checks: ["merged o/r#1", "closed o/r#2"].map((signal) => ({ signal, ok: false,
+        detail: "GitHub signals are checked by the supervisor, not the runner",
+        error: "GitHub signals are checked by the supervisor, not the runner" })),
+    });
+    expect(w.calls.some((c) => c.includes("status") && c.includes("--untracked-files=normal"))).toBe(true);
+    expect(w.calls.some((c) => c[0] === "gh")).toBe(false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}, 30_000);
 
 test("laneInspect runs Done checks in doneCwd when the lane cwd is gone (fallback), and with no record reads missing", async () => {
   const w = inspectWorld();
@@ -172,6 +201,85 @@ test("laneInspect session: resolveSession on this host from the pane's shell", a
   expect(got.session).toEqual({ id: "11111111-2222-3333-4444-555555555555", via: "argv" });
 });
 
+test("laneInspect session on Windows, where no ps lists the pane's tree, is the lane's session file written since launch", async () => {
+  const session = "11111111-2222-3333-4444-555555555555";
+  const world = newHcWorld();
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 10 }];
+  const run: Runner = async (argv): Promise<Ran> => {
+    if (argv[0] === "ps") return { code: 127, out: "", err: 'Executable not found in $PATH: "ps"' };
+    return hcAnswer(world, argv) ?? { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
+  };
+  for (const [os, writtenAt, want] of [
+    ["win32", T0 + 1_000, { id: session, via: "session-file" }], ["win32", T0 - 1_000, { id: "", via: "none" }],
+    ["linux", T0 + 1_000, { id: "", via: "none" }],
+  ] as const) {
+    const sessionsDir = mkdtempSync(join(tmpdir(), "lane-inspect-sessions-"));
+    const dir = sessionDirFor(sessionsDir, "/repo");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `2027-01-15T08-00-00-000Z_${session}.jsonl`);
+    writeFileSync(file, "{}\n");
+    utimesSync(file, writtenAt / 1000, writtenAt / 1000);
+    const deps = depsOf(run, { os, lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo", startedAt: T0 } : undefined) });
+    expect((await laneInspect(deps, { key: "demo-lane", session: true, sessionsDir })).session).toEqual(want);
+  }
+});
+
+test("q.lane.conversation on Windows resolves a live lane's session from Win32_Process and runs no ps", async () => {
+  const session = "11111111-2222-3333-4444-555555555555";
+  const world = newHcWorld();
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 10 }];
+  const calls: string[][] = [];
+  const run: Runner = async (argv): Promise<Ran> => {
+    calls.push([...argv]);
+    if (argv[0] === "ps") return { code: 127, out: "", err: 'Executable not found in $PATH: "ps"' };
+    if (argv[0] === "powershell.exe" && argv.at(-1)?.startsWith("Get-CimInstance Win32_Process")) {
+      return { code: 0, out: `10 1 pwsh.exe\r\n11 10 omo.exe --session-id ${session} --model m1\r\n`, err: "" };
+    }
+    if (argv[0] === "omo") return { code: 0, out: JSON.stringify({ kind: "ok", thread: session, items: [], truncated: false, state: "idle" }), err: "" };
+    return hcAnswer(world, argv) ?? { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
+  };
+  const sessionsDir = mkdtempSync(join(tmpdir(), "lane-conversation-sessions-"));
+  const lane = (key: string) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo", startedAt: T0 } : undefined);
+  const got = await queryLaneConversation({ run, lane, sessionsDir, os: "win32" }, { key: "demo-lane" });
+  expect(got.entries).toEqual([]);
+  // A closed lane reads its session file alone and never runs omo; this one was found live and read through omo.
+  const omo = calls.find((c) => c[0] === "omo");
+  expect(omo?.join(" ")).toContain(session);
+  expect(calls.some((c) => c[0] === "powershell.exe")).toBe(true);
+  expect(calls.some((c) => c[0] === "ps")).toBe(false);
+});
+
+test("a live lane's conversation and inspection are of the session its terminal switched to, wherever its file lies", async () => {
+  const [launched, resumed] = ["11111111-2222-3333-4444-555555555555", "11111111-2222-3333-4444-666666666666"];
+  const home = mkdtempSync(join(tmpdir(), "lane-switched-"));
+  try {
+    const sessionsDir = join(home, "sessions");
+    const dir = sessionDirFor(sessionsDir, "/elsewhere");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `2027-01-15T08-00-00-000Z_${resumed}.jsonl`), "{}\n");
+    const world = newHcWorld();
+    world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 10 }];
+    const run: Runner = async (argv): Promise<Ran> => {
+      if (argv.join(" ") === "ps -A -o pid=,ppid=,command=") return { code: 0, out: `10 1 bash\n11 10 omo --session ${launched}\n`, err: "" };
+      if (argv[0] === "omo") return { code: 0, out: JSON.stringify({ kind: "ok", thread: resumed, items: [], truncated: false, state: "idle" }), err: "" };
+      return hcAnswer(world, argv) ?? { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
+    };
+    const files: string[] = [];
+    const sessionFiles: NonNullable<QueryDeps["sessionFiles"]> = { read: async (from, id) => { files.push(join(from, id)); return undefined; } };
+    const lane = () => ({ pane: "hc:t1", cwd: "/repo", startedAt: T0 });
+    const deps = depsOf(run, { home, sessionsDir, lane, sessionFiles });
+    const ask = { key: "demo-lane", sessionId: true };
+    expect((await queryLaneConversation(deps, ask)).session).toBe(launched);
+    const list = laneSessionsFile("demo-lane", home);
+    mkdirSync(dirname(list), { recursive: true });
+    writeFileSync(list, `${JSON.stringify({ session: launched, at: T0 })}\n${JSON.stringify({ session: resumed, at: T0 + 1 })}\n`);
+    expect((await queryLaneConversation(deps, ask)).session).toBe(resumed);
+    expect(await queryLaneConversation(deps, { key: "demo-lane" })).not.toHaveProperty("session");
+    expect(files.at(-1)).toBe(join(dir, resumed));
+    expect((await laneInspect(deps, { key: "demo-lane", session: true })).session).toEqual({ id: resumed, via: "lane-list" });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("q.screen caps lines and picks the source; q.process and q.stat", async () => {
   const world = newHcWorld();
   world.screen = "hello";
@@ -184,6 +292,15 @@ test("q.screen caps lines and picks the source; q.process and q.stat", async () 
   const failing: Runner = async () => ({ code: 1, out: "", err: "no such pane" });
   expect(await queryProcess({ run: failing }, { pane: "hc:t1" })).toEqual({ error: "no such pane" });
   expect(queryStat({ exists: (p) => p === "/a" }, { paths: ["/a", "/b"] })).toEqual({ exists: [true, false] });
+});
+
+test("q.screen marks a pane whose lane waits on a question tool call, and only that pane", async () => {
+  const world = newHcWorld();
+  world.screen = "dialog";
+  const run: Runner = async (argv) => hcAnswer(world, argv) ?? { code: 1, out: "", err: "unexpected" };
+  const deps = { run, toolQuestion: (pane: string) => pane === "hc:t1" };
+  expect(await queryScreen(deps, { pane: "hc:t1", lines: 10, source: "recent" })).toEqual({ text: "dialog", toolQuestion: true });
+  expect(await queryScreen(deps, { pane: "hc:t2", lines: 10, source: "recent" })).toEqual({ text: "dialog" });
 });
 
 test("observeMachine fills the pane count from the pane list, -1 when it is unreadable", async () => {
@@ -275,6 +392,24 @@ test("queryDispatcher answers each query with one q.result carrying its qid", as
   expect(t.replies[0]?.qid).toBe("q1");
   expect(t.replies[0]?.ok).toBe(true);
   expect((t.replies[0]?.result as { panes: { pane_id: string }[] }).panes[0]?.pane_id).toBe("hc:t1");
+});
+
+test("only a terminal the runner proved gone reads as an ended agent; a pane list it could not read does not", async () => {
+  let listing: Ran = { code: 0, out: JSON.stringify({ terminals: [] }), err: "" };
+  const query: RunnerCall["query"] = (label, type, body) => new Promise((resolve, reject) => {
+    queryDispatcher({
+      ...depsOf(async () => listing), policy: { jobs: "allow" }, log: () => {},
+      lane: () => ({ pane: "hc:t1", gen: 1, webManual: true }), currentPane: async () => undefined,
+      reply: (r) => { if (r.ok) resolve(r.result as never); else reject(new QueryFailed(label, r.detail)); },
+    })(frame(type, { qid: "q1", ...body }));
+  });
+  const ops = laneOps({ call: async () => { throw new Error("unused"); }, query, connected: () => true }, { now: () => T0 });
+  const failure = () => ops.webTerminal({ key: "wm-1" }, "hc:t1").then(() => undefined, (e: unknown) => e);
+  const gone = await failure();
+  expect(webTerminalGone(gone, "wm-1")).toBe(true);
+  expect(webTerminalGone(gone, "wm-10")).toBe(false);
+  listing = { code: 1, out: "", err: "hc down" };
+  expect(webTerminalGone(await failure(), "wm-1")).toBe(false);
 });
 
 test("queryDispatcher: a failed read is ok:false with its error; jobs deny refuses an inspect with done; no qid is dropped", async () => {

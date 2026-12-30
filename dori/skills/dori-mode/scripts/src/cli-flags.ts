@@ -1,5 +1,4 @@
 import { COMMANDS } from "./commands/index.ts";
-import { REPORTED_OPTIONS } from "./message-cli.ts";
 import { LANE_REPORT_OPTIONS } from "./runner/lane-cli.ts";
 
 /**
@@ -8,16 +7,16 @@ import { LANE_REPORT_OPTIONS } from "./runner/lane-cli.ts";
  * refuses it. Read-only; nothing here runs a command.
  */
 
-export type StaleFlags = { readonly line: number; readonly command: string; readonly flags: readonly string[] };
+type StaleFlags = { readonly line: number; readonly command: string; readonly flags: readonly string[] };
 
 const withHelp = (names: Iterable<string>): ReadonlySet<string> => new Set([...names, "help"]);
 
 /**
  * Per command, the flags it takes (plus `help`): every lead command whose options cli.ts checks, `launch` (it parses its
- * own flags, but from its declared options), `reported` (REPORTED_OPTIONS) and `report` / `claim-done` with the lane
- * mode's flags too (LANE_REPORT_OPTIONS), since a lane runs them under the same name. Commands that check their own
- * flags elsewhere (decision, autopilot, merge, inbox, event, heavy, send, ack, handled, typing) and the ones routed
- * before config loads (setup, doctor, status, runner, toodo, host) are absent, so a mention of them is not checked.
+ * own flags, but from its declared options), and `report` / `claim-done` with the lane mode's flags too
+ * (LANE_REPORT_OPTIONS), since a lane runs them under the same name. Commands that check their own flags elsewhere
+ * (decision, autopilot, merge, inbox, event, heavy, send, ack, handled, typing) and the ones routed before config loads
+ * (setup, doctor, status, runner, toodo, host) are absent, so a mention of them is not checked.
  */
 export const doriCommandFlags = (): ReadonlyMap<string, ReadonlySet<string>> => {
   const lane = Object.keys(LANE_REPORT_OPTIONS);
@@ -25,7 +24,6 @@ export const doriCommandFlags = (): ReadonlyMap<string, ReadonlySet<string>> => 
   for (const [name, command] of Object.entries(COMMANDS)) {
     if (!command.ownFlags || name === "launch") map.set(name, withHelp(Object.keys(command.options)));
   }
-  map.set("reported", withHelp(REPORTED_OPTIONS));
   map.set("report", withHelp([...(map.get("report") ?? []), ...lane]));
   map.set("claim-done", withHelp([...(map.get("claim-done") ?? []), ...lane]));
   return map;
@@ -48,9 +46,9 @@ const closingParen = (line: string, from: number): number => {
 
 /**
  * Each `dori <command>` mention whose command is in `known` and whose arguments name flags it does not take. A mention
- * that starts inside an inline code span runs to the closing backtick, so prose after it (`dori reported` no longer has
+ * that starts inside an inline code span runs to the closing backtick, so prose after it (`dori resolved` no longer has
  * --final) is not its arguments; otherwise it runs to the first of ENDS or the end of the line. Either way it also ends
- * at the `)` closing a parenthesis it starts in ("(or dori reported <key>), or ... --handles").
+ * at the `)` closing a parenthesis it starts in ("(or dori resolved <id>), or ... --handles").
  */
 export const staleDoriFlags = (text: string, known: ReadonlyMap<string, ReadonlySet<string>>): StaleFlags[] =>
   text.split("\n").flatMap((line, i) => [...line.matchAll(/(?<![\w$./-])dori\s+([a-z][\w-]*)/g)].flatMap((m): StaleFlags[] => {

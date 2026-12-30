@@ -6,10 +6,16 @@ import { withState } from "./fakes.ts";
 
 const state = withState();
 
+/**
+ * A home outside /home: on macOS /home is an automount, so every lookup of a missing path under it takes about 300 ms,
+ * and the 17 loads of the invalid-op test would then run into Bun's 5 s test timeout.
+ */
+const HOME = "/nonexistent-home-for-test/ana";
+
 const load = async (name: string, body: unknown) => {
   const path = join(state.dir, `${name}.json`);
   await Bun.write(path, JSON.stringify(body));
-  return loadConfig(path, "/home/ana");
+  return loadConfig(path, HOME);
 };
 
 const OP = { argv: ["deploy", "--prod"], secrets: ["DEPLOY_TOKEN"], lanes: ["rel-*"], repos: ["Dubusoft/dori-mode"] };

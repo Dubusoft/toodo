@@ -276,7 +276,7 @@ test("a lane.start whose relay closed after sending keeps its reservation, marke
 
 // The CLI paths that need no host or network: Toodo is a fake server the CLI reaches through its install record.
 const TODO_TASKS = [
-  { id: 7, workspaceId: 1, title: "Open work", description: "goal", status: "planned" as const, criteria: [{ text: "report written", kind: "manual" }] },
+  { id: 7, workspaceId: 1, title: "Open work", description: "goal", status: "planned" as const, criteria: [{ id: 31, text: "report written", kind: "manual" }] },
   { id: 8, workspaceId: 1, title: "Finished work", description: "goal", status: "done" as const, resolution: "merged" },
 ];
 let toodo: ReturnType<typeof serveToodo> | undefined;
@@ -290,7 +290,7 @@ const cli = async (args: string[], held = false) => {
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
 };
-const READS = ["get_task", "list_tasks", "list_guidelines", "get_workspace"];
+const READS = ["get_task", "list_tasks", "get_workspace"];
 
 test("dori hold list prints the queue and dori hold drop removes one item", async () => {
   enqueueLaunch(state.dir, queued("lane-a"));

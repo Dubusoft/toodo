@@ -3,8 +3,9 @@ import { join } from "node:path";
 
 import { acquireStateLock } from "./state-lock.ts";
 import { replaceFileDurable, syncDir } from "./durable-write.ts";
+import type { ModelStop } from "./runner/model-stop.ts";
 import type { LaneFileRun } from "./runner/protocol.ts";
-export { LOCK_WAIT_MS, StateLockError as RegistryLockError } from "./state-lock.ts";
+import type { ResultBrief } from "./lane-result.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
 
@@ -14,7 +15,11 @@ export type LaneMode = (typeof LANE_MODES)[number];
 
 export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
 export type Claim = {
+  /** The installed result admitted with this claim. */
+  readonly resultSha?: string;
   readonly at: string;
+  /** When the lane wrote the done report behind the claim, a few seconds before `at`. Absent for `dori claim-done`. */
+  readonly reportedAt?: string;
   /** Unique per claim, so two claims made in the same millisecond stay two (claimVersion). Absent on an older claim. */
   readonly id?: string;
   readonly evidence: string;
@@ -33,23 +38,33 @@ export type Claim = {
    * lane's unverified claim. The owner's summary lines come from the lane's summary.md (lane-toodo.ts laneSummary).
    */
   readonly text?: string;
+  /** The supervisor found the claim clean and settles it without the lead (done-watch.ts settledAlone). */
+  readonly verified?: true;
   /**
-   * The message id of the supervisor's auto report of this claim: the claim was reported to the owner without the lead.
+   * Nothing is left to do on the claim (done-watch.ts): its pull requests merged and its result is handed over, so the
+   * lane only waits for its owner's next message until it closes (awaitsOwner).
    */
-  readonly autoReported?: string;
-  /**
-   * Config autoReport `final` (done-flow.ts): `owed` while the supervisor owes this claim's one result post (the merged
-   * follow-up at the close, task-finish.ts), so no report obligation comes due and `dori reported` is refused for it;
-   * `released` once it no longer does (the lane closed, or the claim-time post was made as the fallback or failed), so
-   * the claim's report obligation runs as for any other claim.
-   */
-  readonly finalReport?: "owed" | "released";
+  readonly settled?: true;
 };
-/** Which claim a lane holds: its id, else its time (an older claim), null with none. A report receipt answers one version. */
+/** Which claim a lane holds: its id, else its time (an older claim), null with none. */
 export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;
 
+/** Whether the owner's message withdrew the lane's last claim and the lane has not claimed done again since. */
+export const ownerWithdrew = (lane: Pick<Lane, "closedAt" | "status" | "objection">): boolean =>
+  statusOf(lane) === "working" && lane.objection?.by === "owner";
+
 export type ClaimedPull = { readonly repo: string; readonly number: number; readonly sha: string };
-export type Objection = { readonly at: string; readonly reasons: readonly string[] };
+export type Objection = {
+  readonly at: string;
+  readonly reasons: readonly string[];
+  /** The owner's message withdrew the claim (done-claim.ts withdrawClaim): the lane reads working, not not-done. */
+  readonly by?: "owner";
+  /**
+   * What an owner's withdrawal still owes: `effects` (the task, the runner, the status line and the lane's notice),
+   * then `lead` (the LANE_NOT_DONE line, which the watcher hands over). Absent once both are done.
+   */
+  readonly pending?: "effects" | "lead";
+};
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
 
 export type Lane = {
@@ -65,7 +80,14 @@ export type Lane = {
   readonly tab?: string;
   readonly session?: string;
   readonly sessionVia?: string;
+  /**
+   * The omo session id the lane's runner saw the lane's agent run (a `lane.progress` `omoSession`), shown by dori
+   * status and the lane panel. Recovery resumes it when `session` is empty (runner lanes never set `session`).
+   */
+  readonly omoSession?: string;
   readonly brief: string;
+  /** Absent on older briefs. Keep the original criteria here, not in the lane-writable Markdown alone. */
+  readonly resultBrief?: ResultBrief;
   readonly done: string;
   /** `machine`: the brief declared its Done signals settle it alone; its claim and close are digest. */
   readonly autoClose?: "machine";
@@ -90,18 +112,27 @@ export type Lane = {
   readonly task?: number;
   /** An internal lane's link to the task of the lane it works for (a positive integer); it reads Toodo through that task. */
   readonly parentTask?: number;
+  /** The closed lane this one continues for the owner, who wrote in its conversation (lane-continue.ts). */
+  readonly continues?: string;
+  /** The closed web-manual lane whose session this lane records for Toodo; session-record.ts takes its claim in. */
+  readonly records?: string;
   /**
-   * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
-   * from its web terminal. It runs no goal or prompt, takes no automatic steering, nudge, notice or goal resume, and the
+   * A web-manual lane (manual-start.ts startManualLane): the owner opened it from the web app, for a task or in a
+   * workspace, and drives it. It runs no goal or prompt, takes no automatic steering, notice or goal resume, and the
    * owner completes its task in Toodo. Set only by that launch, kept by recovery, never inferred from anything else.
    */
   readonly webManual?: true;
+  /**
+   * The Toodo workspace of a web-manual lane its owner opened without a task: such a lane never has a `task`. It stays
+   * on the closed lane beside `omoSession`, so the work done in the workspace can be found after the lane ended.
+   */
+  readonly workspace?: number;
   /** The ManualLaneStage request id that staged (or last reused) the web-manual lane. */
   readonly manualRequest?: string;
   /**
    * The owner took over this lane (not web-manual) as the one writer of its web terminal (web-terminal.ts): `since` when
    * the writer attached, `lease` its web terminal lease. While set, the lane is treated like a web-manual lane by every
-   * automatic input path (steering and lane messages, nudges, IDLE-ESCALATE, goal resume, claim settlement and merges,
+   * automatic input path (steering and lane messages, IDLE-ESCALATE, goal resume, claim settlement and merges,
    * dori lane send). Cleared when that lease ends for any reason, and every stale one when the supervisor worker starts.
    */
   readonly ownerTakeover?: { readonly since: string; readonly lease: string };
@@ -126,19 +157,13 @@ export type Lane = {
   readonly openedAt: string;
   readonly closedAt?: string;
   readonly lastReplyAt?: number;
-  readonly lastNudgeAt?: number;
-  /**
-   * IDLE-ESCALATE events sent for the current silence; set to 0 by the silence's first idle nudge (later re-nudges leave
-   * it alone), unset when no idle nudge was sent for it.
-   */
+  /** IDLE-ESCALATE events sent for the silence lastIdleEscalateAt falls in. */
   readonly idleEscalations?: number;
   /**
-   * When the last IDLE-ESCALATE was sent, or the silence's first idle nudge before any: the next escalation counts from
-   * it and waits twice as long as the previous one.
+   * When the last IDLE-ESCALATE was sent: one at or after the lane was last heard from belongs to the current silence,
+   * and the next escalation counts from it and waits twice as long as the previous one.
    */
   readonly lastIdleEscalateAt?: number;
-  /** When a nudge last could not be typed (input line busy, pane not live); it is retried each tick, reported once per silence. */
-  readonly lastNudgeFailedAt?: number;
   readonly lastAutoReplyAt?: number;
   /** @deprecated No longer written (the sweep no longer relays pane todo items); old registries still load with it. */
   readonly lastProgressPost?: string;
@@ -164,15 +189,15 @@ export type Lane = {
   readonly conversation?: "c";
   /**
    * What the owner sees as the lane's state, in one place: its task thread's status line and the status panel both read
-   * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for a published result post; `version` only
-   * grows (the status line's version); `claimAt` is the claim a result post answered (null: none).
+   * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for how the lane ended; `version` only
+   * grows (the status line's version); `claimAt` is the claim a result answered (null: none).
    */
   readonly publicStatus?: {
     readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null;
     /** The event that set a blocked status, so resolving an earlier blocker cannot clear it. */
     readonly blockedEventId?: string;
-    /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
-    readonly state?: { readonly stage: string; readonly checks?: string };
+    /** For a `result` status: the stage of the outcome that set it, so a reader can word it in its language. */
+    readonly state?: { readonly stage: string };
   };
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
@@ -190,6 +215,12 @@ export type Lane = {
   readonly lastFreshnessNote?: string;
   /** The owning runner raised a question and can tell us when it disappears. */
   readonly asking?: true;
+  /**
+   * The failed model call the lane's session stopped on, as its runner reads it from omo (runner/model-stop.ts), and
+   * since when (`at`); gone once a call works again. `triedWith`: the usable accounts the lane was last set going with
+   * (ai-account-alerts.ts), so that happens once per sign-in.
+   */
+  readonly modelStop?: ModelStop & { readonly at: number; readonly triedWith?: string };
   readonly recoveryAttempts?: number;
   readonly lastRecoveryAt?: number;
   /** A paused lane whose pane read working on the previous freshness tick (two in a row is reported, never a resume). */
@@ -197,6 +228,11 @@ export type Lane = {
   /** The status a paused lane had before it was paused; `resume` restores it. */
   readonly pausedFrom?: LaneStatus;
   readonly receipt?: unknown;
+  /**
+   * The lane's task result was handed over while the lane stayed open for its owner (done-finish.ts finishOpenLane), on
+   * claim `claim` (claimVersion). From then on nothing the lane does changes that task.
+   */
+  readonly finished?: { readonly at: string; readonly claim: string | null };
   /** The runner (machine label) that owns this lane; every lane gets one at launch or adopt; there is no direct path, so a lane without it is only a record left by an old version. */
   readonly runner?: string;
   /** When the lane was bound to its runner (ms since epoch). */
@@ -211,12 +247,47 @@ export type Lane = {
 
 export const statusOf = (lane: Pick<Lane, "closedAt" | "status">): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
 
+/** The Toodo task a lane shows under: its own, or for one that continues a closed lane for the owner, that lane's. */
+export const shownTask = (lane: Pick<Lane, "task" | "continues" | "parentTask">): number | undefined =>
+  lane.task ?? (lane.continues === undefined ? undefined : lane.parentTask);
+
 /** Driven by its owner, so no automatic input reaches it: a web-manual lane, or one the owner took over (ownerTakeover). */
 export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
 
 /**
+ * Whether the lane stays open for its owner's next message after its done claim (continuation-end.ts heldUntil): one
+ * run for a task of its own, or one that continues a closed lane.
+ */
+export const staysForOwner = (lane: Lane): boolean =>
+  !lane.review && lane.records === undefined && !ownerDriven(lane)
+  && (lane.continues !== undefined || (lane.task !== undefined && lane.parentTask === undefined));
+
+/**
+ * Whether what the lane does now is between it and its owner alone: it continues a closed lane, or its task's result is
+ * handed over. The owner's messages to it and its answers are no news for the lead.
+ */
+export const servesOwner = (lane: Pick<Lane, "continues" | "finished">): boolean => lane.continues !== undefined || lane.finished !== undefined;
+
+/** Whether the lane's task result was handed over on the claim it holds now, so that claim has nothing more to tell. */
+export const handedOver = (lane: Pick<Lane, "finished" | "claim">): boolean =>
+  lane.finished !== undefined && lane.finished.claim === claimVersion(lane.claim);
+
+/**
+ * Whether the lane has nothing left to do and only waits for its owner's next message: it gives up its slot to a new
+ * lane.
+ */
+export const awaitsOwner = (lane: Lane): boolean =>
+  statusOf(lane) === "done-claimed" && lane.claim?.settled === true && staysForOwner(lane);
+
+/**
+ * Whether the runner takes the owner's conversation texts and answers for a lane that refuses every other input: a
+ * web-manual lane its owner opened in a workspace. One started for a task is written to in its terminal.
+ */
+export const takesOwnerInput = (lane: Pick<Lane, "webManual" | "workspace">): boolean => lane.webManual === true && lane.workspace !== undefined;
+
+/**
  * The fields that end an owner takeover: the flag goes, and the lane's silence counts from `now` (lastReplyAt), so the
- * time the owner spent in its terminal never makes it look idle (no nudge or IDLE-ESCALATE the moment it is released).
+ * time the owner spent in its terminal never makes it look idle (no IDLE-ESCALATE the moment it is released).
  */
 export const takeoverReleased = (lane: Lane, now: number): Partial<Lane> => ({ ownerTakeover: undefined, lastReplyAt: Math.max(lane.lastReplyAt ?? 0, now) });
 
@@ -233,7 +304,7 @@ export const withStatus = (lane: Lane, status: LaneStatus, note: string, at: str
   ...lane,
   ...patch,
   status,
-  ...(status === "closed" ? { asking: undefined } : {}),
+  ...(status === "closed" ? { asking: undefined, modelStop: undefined } : {}),
   history: [...(lane.history ?? []), { at, status, note }],
 });
 

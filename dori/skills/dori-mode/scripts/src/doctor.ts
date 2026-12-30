@@ -19,6 +19,7 @@ import { MEMORY_FILE, resolveMemoryRepo } from "./memory-check.ts";
 import { toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
 import { BUILT_IN } from "./tunables.ts";
 import { listPanes, paneRow } from "./panes.ts";
+import { ghAuth } from "./runtime/gh.ts";
 import { HC_CORE_UNIT, HC_INSTALL_URL, HC_MIN_VERSION, hcVersion, versionAtLeast } from "./runtime/hc.ts";
 import { HOST_UNIT, hostServices, SUPERVISOR_UNIT, supervisorUnit } from "./host-runtimes.ts";
 import type { RecoveryLane } from "./recover.ts";
@@ -27,16 +28,18 @@ import { type Clock, realClock, type Runner, run } from "./run.ts";
 import { LEGACY_PRESENCE, unitState } from "./status.ts";
 import { openOperations } from "./operations.ts";
 import { checkRunnerDir, defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
+import { gitAuth } from "./runner/git-transport.ts";
 import { legacyHome, resolveToodoHome, ToodoHomeRefused, type ToodoRoot } from "../../../../../server/src/home/root.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
 import { RESTART_CIRCUIT_MAX, RESTART_CIRCUIT_WINDOW_MS } from "./runner/liveness.ts";
 import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
-import { LABEL_PATTERN, MIN_PROTO, NUDGE_RPC_PROTO, PROTO } from "./runner/protocol.ts";
-import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY, RUNNER_DENY } from "./lane-sandbox-install.ts";
+import { LABEL_PATTERN, MIN_PROTO, PROTO } from "./runner/protocol.ts";
+import { LEGACY_SERVER_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY, RUNNER_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
+import { ghVersion } from "./tool-versions.ts";
 
 export type Level = "OK" | "WARN" | "FAIL";
 export type Check = { readonly id: string; readonly level: Level; readonly detail: string; readonly fix?: string };
@@ -159,13 +162,6 @@ const sandbox = async (d: Pick<DoctorDeps, "home" | "run" | "platform" | "which"
 };
 
 /**
- * Paths under $HOME the exposure probe checks: the credential stores the lane sandbox templates hide (CREDENTIAL_DENY)
- * and ~/.ssh private keys (id_*) added from the host's ~/.ssh. Those in the Toodo root (ROOT_DENY) and its runner dir
- * (RUNNER_DENY) are probed under each of rootDirs.
- */
-export const SENSITIVE: readonly string[] = CREDENTIAL_DENY;
-
-/**
  * Where the lane sandbox templates hide ROOT_DENY: the Toodo root this host resolves, and a ~/.dori left as a directory
  * of its own beside a root elsewhere. A root the resolver refuses is left to the toodo root check, and ~/.dori stands in
  * for it.
@@ -199,7 +195,7 @@ const PROBE = 'for p do if [ -d "$p" ]; then [ -n "$(ls -A "$p" 2>/dev/null)" ] 
 
 /**
  * Which sensitive host paths a lane can read, measured by running a probe through the installed wrapper as a lane
- * (DORI_LANE_KEY set, cwd /): the credential stores above, ~/.ssh private keys, the root's ROOT_DENY stores, its
+ * (DORI_LANE_KEY set, cwd /): old server data, the root's ROOT_DENY stores, its
  * runner dir's RUNNER_DENY entries (but sock: the lane socket's dir in it stays listed) and each path in the Toodo
  * root's lane-sandbox-hide.
  * Only paths with content on the host are probed. The runner's worktree and repos roots are not part of the probe.
@@ -212,12 +208,6 @@ const exposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed: 
       return false;
     }
   };
-  let keys: string[] = [];
-  try {
-    keys = readdirSync(join(d.home, ".ssh")).filter((f) => /^id_[^/.]+$/.test(f)).map((f) => `.ssh/${f}`);
-  } catch {
-    // no ~/.ssh on this host
-  }
   const roots = rootDirs(d);
   const hidePath = join(roots[0] as string, "lane-sandbox-hide");
   const hidden = existsSync(hidePath) ? readFileSync(hidePath, "utf8").split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : [];
@@ -225,8 +215,8 @@ const exposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed: 
     ...ROOT_DENY.map((p) => join(root, p)),
     ...RUNNER_DENY.filter((p) => p !== RUNNER_PATHS.sock).map((p) => join(root, "runner", p)),
   ]);
-  const candidates = [...new Set([...SENSITIVE, ...keys].map((p) => join(d.home, p)).concat(inRoots, hidden).flatMap(globMatches))].filter(nonEmpty);
-  if (candidates.length === 0) return ok("lane exposure", "none of the known credential stores exist on this host");
+  const candidates = [...new Set(LEGACY_SERVER_DENY.map((p) => join(d.home, p)).concat(inRoots, hidden).flatMap(globMatches))].filter(nonEmpty);
+  if (candidates.length === 0) return ok("lane exposure", "no nonempty hidden paths on this host");
   const probe = await asProbeLane(d, installed, [], ["/bin/sh", "-c", PROBE, "lane-exposure", ...candidates]);
   if (probe.code !== 0) return warn("lane exposure", `could not probe what a lane can read (${probe.err.trim() || `exit ${probe.code}`})`, "run dori doctor again once the lane sandbox check passes");
   const seen = new Set(probe.out.split(/\r?\n/).filter(Boolean));
@@ -304,55 +294,6 @@ const hcExposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed
   const problems = [...(reached.length ? [`a lane can connect to ${reached.join(", ")} and so run any command outside the sandbox (hc exec)`] : []), ...(leaked.length ? [`a lane still gets ${leaked.join(", ")}`] : [])];
   if (problems.length) return fail("lane hc socket", problems.join("; "), refresh);
   return ok("lane hc socket", `${sockets.length} hc socket(s) checked, none reachable from a lane, and no hc variable reaches it`);
-};
-
-/**
- * The $HOME dot entries a lane may read without a review: the paths the lane sandbox handles itself (bound, rebound or
- * hidden as a subtree) and the shells' and common tools' own files. A credential store's top entry (CREDENTIAL_DENY) is
- * known too.
- */
-const KNOWN_HOME_ENTRIES: ReadonlySet<string> = new Set([
-  ".dori", ".toodo", ".ssh", ".config", ".local", ".cache", ".omo", ".lane-tmp", ".bsk", ".npm", ".npm-global", ".bun", ".cargo", ".rustup", ".nvm",
-  ".gitconfig", ".npmrc", ".profile", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".zshrc", ".zshenv", ".zprofile",
-  ".zlogin", ".zlogout", ".oh-my-zsh", ".fzf", ".fzf.bash", ".fzf.zsh", ".inputrc", ".tmux.conf", ".vim", ".vimrc", ".viminfo",
-  ".hushlogin", ".sudo_as_admin_successful", ".selected_editor", ".wget-hsts", ".motd_shown", ".landscape",
-]);
-/**
- * What dori itself keeps directly in the Toodo root, under the names from before and after the move; its credential
- * stores (ROOT_DENY) are known too.
- */
-const KNOWN_DORI_ENTRIES: ReadonlySet<string> = new Set([
-  "runner", "heavy", "research", "config.json", "src", "bin", "dori-boot-prep.sh", "freshness.log", "hooks", "ops", "lane-attachments",
-  "lead-checks", "lead", "dori", "worktrees", "worktree", "repos", ".layout", "gateway-locks", "lane-sandbox-hide",
-]);
-
-/**
- * Entries a lane can read that nobody has looked at: a $HOME dot entry or an entry of the Toodo root outside the known
- * sets above and not in the root's lane-sandbox-hide. A lane can read $HOME and the root, so a new tool's credential
- * file there is readable until it is hidden. Only hosts with a lane sandbox (Linux, macOS) are checked.
- */
-const homeEntries = (d: Pick<DoctorDeps, "home" | "platform" | "env">): Check[] => {
-  const platform = d.platform ?? process.platform;
-  if (platform !== "linux" && platform !== "darwin") return [];
-  const list = (dir: string): string[] => {
-    try {
-      return readdirSync(dir);
-    } catch {
-      return [];
-    }
-  };
-  const root = rootDirs(d)[0] as string;
-  const shown = (p: string) => (p.startsWith(`${d.home}/`) ? `~/${p.slice(d.home.length + 1)}` : p);
-  const hidePath = join(root, "lane-sandbox-hide");
-  const hidden = new Set(existsSync(hidePath) ? readFileSync(hidePath, "utf8").split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : []);
-  const homeKnown = new Set([...KNOWN_HOME_ENTRIES, ...CREDENTIAL_DENY.map((p) => p.split("/")[0] as string)]);
-  const doriKnown = new Set([...KNOWN_DORI_ENTRIES, ...ROOT_DENY]);
-  const unknown = [
-    ...list(d.home).filter((n) => n.startsWith(".") && !homeKnown.has(n)).map((n) => join(d.home, n)),
-    ...list(root).filter((n) => !doriKnown.has(n)).map((n) => join(root, n)),
-  ].filter((path) => !hidden.has(path)).map(shown).sort();
-  if (unknown.length) return [warn("lane home entries", `a lane can read ${unknown.join(", ")}, which dori does not know; check that none holds a credential`, `list each one that does in ${shown(hidePath)}`)];
-  return [ok("lane home entries", `every $HOME dot entry and ${shown(root)} entry is known or hidden`)];
 };
 
 /**
@@ -530,8 +471,12 @@ const toodoChatCheck = async (d: DoctorDeps): Promise<Check[]> => {
 };
 
 const heartbeat = (d: DoctorDeps): Check[] => {
-  const v = gatewayView(readGatewayStatus(d.config.stateDir), d.clock.now());
-  return [v.state === "live" ? ok("heartbeat", v.text) : fail("heartbeat", v.text, restart(d))];
+  const status = readGatewayStatus(d.config.stateDir);
+  const v = gatewayView(status, d.clock.now());
+  const checks = [v.state === "live" ? ok("heartbeat", v.text) : fail("heartbeat", v.text, restart(d))];
+  if (status?.githubEventsLive === false) checks.push(warn("github events", "PR/CI follow waiting for the event queue",
+    "check the host's toodo.dev sign-in and HOST_GITHUB_EVENTS log"));
+  return checks;
 };
 
 const issues = (d: DoctorDeps): Check[] => {
@@ -574,34 +519,63 @@ const memory = (d: DoctorDeps): Check[] => {
   return checks;
 };
 
-/**
- * The gh check. With githubApp the supervisor needs no gh (merges, PR reads, polling and the review gate go through
- * the toodo.dev GitHub App); only the lead's own CLI checks (dori memory check, dori done check) still use it.
- */
-const ghCheck = (app: boolean, installed: boolean, authenticated: boolean): Check => {
-  if (!app) {
-    return !installed ? fail("gh", "not installed", "install gh: https://cli.github.com")
-      : !authenticated ? fail("gh", "not authenticated", "gh auth login") : ok("gh", "installed, authenticated");
+type SignInDeps = Pick<DoctorDeps, "run" | "home" | "env">;
+
+/** Check both Dori and the lanes: a token loaded from the host env file is not a stored gh login. */
+const ghCheck = async (d: SignInDeps): Promise<Check> => {
+  const [version, auth] = await Promise.all([ghVersion(d.run), ghAuth(d.run, d.env)]);
+  const gh = version === null ? "gh" : `gh ${version}`;
+  if (auth.ok) {
+    if (auth.source === "stored") return ok("gh", `${gh}, signed in to github.com as ${auth.login} (gh's stored sign-in)`);
+    const detail = `${gh}, signed in to github.com as ${auth.login} (GH_TOKEN or GITHUB_TOKEN in the environment)`;
+    const stored = await ghAuth((argv, opts) => d.run(argv, {
+      ...opts, env: { ...opts?.env, GH_TOKEN: "", GITHUB_TOKEN: "" },
+    }), {});
+    if (stored.ok) return ok("gh", `${detail}; lanes use gh's stored sign-in as ${stored.login}`);
+    if (stored.reason === "signed-out") {
+      return warn("gh", `${detail}; lanes on this machine have no gh sign-in because they do not load Dori's env file`, "gh auth login");
+    }
+    return warn("gh", `${detail}; could not verify the stored gh sign-in for lanes`, stored.fix);
   }
-  const uses = "only the lead's own CLI checks (dori memory check, dori done check run by hand) still use gh; the supervisor does not";
-  return !installed ? warn("gh", `not installed (App mode: optional; ${uses})`, "install gh: https://cli.github.com, then gh auth login, to run those checks by hand")
-    : !authenticated ? warn("gh", `not authenticated (App mode: optional; ${uses})`, "gh auth login, to run those checks by hand")
-      : ok("gh", "installed, authenticated (App mode: optional)");
+  switch (auth.reason) {
+    case "missing": return fail("gh", "not installed; Dori reads and writes GitHub with it", auth.fix);
+    case "signed-out": return fail("gh", `${gh} is not signed in to github.com (${auth.detail})`, auth.fix);
+    case "unreachable": return warn("gh", `${gh} could not reach GitHub, so its sign-in is unknown (${auth.detail})`, auth.fix);
+  }
 };
 
+/** What a GitHub login or a helper's `x-access-token` looks like. A token stored as the username is longer. */
+const GIT_USERNAME = /^[a-z\d][\w-]{0,38}$/i;
+
+/**
+ * Whether this machine's git can push to GitHub, as lanes do: with an https sign-in, else with an
+ * SSH key, which reaches only the repos whose origin is an SSH URL. GitHub greets a known key and still exits 1.
+ */
+const gitPushCheck = async (d: SignInDeps): Promise<Check> => {
+  const auth = await gitAuth(d.run);
+  if (auth.ok) return ok("git push", `https://github.com as ${GIT_USERNAME.test(auth.username) ? auth.username : "a stored credential (its username is not shown)"}`);
+  const ssh = await d.run(["ssh", "-oBatchMode=yes", "-T", "git@github.com"], { timeoutMs: 15_000 });
+  const login = /^Hi (\S+)!/m.exec(ssh.err)?.[1];
+  if (login) return ok("git push", `SSH as ${login}; no https sign-in, so pushes work only for repos with an SSH origin (git@github.com:...)`);
+  return fail("git push", `${auth.detail}, and no SSH key GitHub knows; lanes on this machine cannot push`, auth.fix);
+};
+
+/** Lanes use both clients on the machine running them, including worker hosts. */
+export const githubSignInChecks = (d: SignInDeps): Promise<Check[]> => Promise.all([ghCheck(d), gitPushCheck(d)]);
+
 const tools = async (d: DoctorDeps): Promise<Check[]> => {
-  const [git, gh, auth, jq, bun, df] = await Promise.all([
-    d.run(["git", "--version"], T), d.run(["gh", "--version"], T), d.run(["gh", "auth", "status"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
+  const [git, jq, bun, df, signIns] = await Promise.all([
+    d.run(["git", "--version"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
     d.run(["df", "-Pk", [d.config.stateDir, d.config.leadCwd].find((p) => d.exists(p)) ?? "/"], T),
+    githubSignInChecks(d),
   ]);
   const checks: Check[] = [
     git.code === 0 ? ok("git", git.out) : fail("git", "not installed", "install git: xcode-select --install (macOS) or sudo apt install git (Linux)"),
-    ghCheck(d.config.githubApp, gh.code === 0, auth.code === 0),
     jq.code === 0 ? ok("jq", jq.out) : fail("jq", "not installed", "sudo apt install jq"),
     bun.code === 0 ? ok("bun", bun.out) : fail("bun", "not installed", "curl -fsSL https://bun.sh/install | bash"),
+    ...signIns,
+    ok("github app", "not checked: the toodo.dev GitHub App only delivers webhooks (PR and CI updates); Dori reads and writes GitHub with gh and git"),
   ];
-  // No existing toodo.dev sign-in check to reuse, and doctor makes no network calls: the detail names the requirement.
-  if (d.config.githubApp) checks.push(ok("github app", "on: merges and lane PRs use the toodo.dev GitHub App, so this host must be signed in to toodo.dev (sign in from Settings in the Toodo app, or run toodo init)"));
   const free = Number(df.out.split("\n").at(-1)?.trim().split(/\s+/)[3]) / 1024 / 1024;
   const min = d.config.guard.diskFreeMinGb;
   checks.push(df.code !== 0 || !Number.isFinite(free) ? warn("disk", "cannot read free space", "df -h")
@@ -620,15 +594,10 @@ const recovery = async (d: DoctorDeps): Promise<Check[]> => {
   const exhausted = lanes.filter((l) => l.recoveryExhausted);
   const pending = lanes.filter((l) => !l.recoveryExhausted);
   return [
-    ...(exhausted.length ? [fail("lane recovery", `exhausted, not relaunched or nudged: ${exhausted.map((l) => `${l.key} (${l.recoveryAttempts ?? 0} attempts)`).join(", ")}`, "inspect each lane's pane, then relaunch it by hand or dori close <key>")] : []),
-    ...(pending.length ? [warn("lane recovery", `pending, not nudged: ${pending.map((l) => l.key).join(", ")}`, "the supervisor's recover sweep retries; dori recover <key> runs it now")] : []),
+    ...(exhausted.length ? [fail("lane recovery", `exhausted, not relaunched: ${exhausted.map((l) => `${l.key} (${l.recoveryAttempts ?? 0} attempts)`).join(", ")}`, "inspect each lane's pane, then relaunch it by hand or dori close <key> --cancelled --reason TEXT")] : []),
+    ...(pending.length ? [warn("lane recovery", `pending: ${pending.map((l) => l.key).join(", ")}`, "the supervisor's recover sweep retries; dori recover <key> runs it now")] : []),
   ];
 };
-
-/** The runner features newer than MIN_PROTO may lack: the proto that brings each and what a runner below it cannot do. */
-const RUNNER_PROTO_FEATURES: readonly { readonly proto: number; readonly what: string }[] = [
-  { proto: NUDGE_RPC_PROTO, what: "nudge its working lanes over omo's thread RPC" },
-];
 
 /** Read-only: every probe is a status query or a GET. */
 /**
@@ -670,13 +639,6 @@ export const runnerChecks = (d: Pick<DoctorDeps, "config" | "clock" | "home" | "
     const id = `runner ${row.label}`;
     const problems: string[] = [];
     if (row.proto !== undefined && row.proto !== PROTO && row.proto !== MIN_PROTO) problems.push(`proto ${row.proto} is not ${PROTO} or ${MIN_PROTO}`);
-    // An admitted proto below a feature's still runs everything else: proto 14 adds `q.lane.dag` (the lanes' workflow
-    // graphs), proto 15 the `reply` report kind (a lane answering the owner in its task thread).
-    else if (row.proto !== undefined) {
-      const proto = row.proto;
-      const missing = RUNNER_PROTO_FEATURES.filter((f) => proto < f.proto);
-      if (missing.length) problems.push(`proto ${proto} ${missing.map((f) => `cannot ${f.what} (it needs proto ${f.proto})`).join("; ")}`);
-    }
     if (row.outbox && (row.outbox.unacked >= OUTBOX_LARGE_ROWS || row.outbox.oldestAgeMs >= OUTBOX_LARGE_AGE_MS)) problems.push(`outbox ${row.outbox.unacked} unacked, oldest ${Math.floor(row.outbox.oldestAgeMs / 3_600_000)} h`);
     if (restarts(row.label) >= RESTART_CIRCUIT_MAX) problems.push(`restart circuit open (${restarts(row.label)} restarts in the last hour)`);
     checks.push(problems.length
@@ -798,7 +760,7 @@ const dataUsageCheck = async (d: DoctorDeps): Promise<Check[]> => {
 };
 
 export const runDoctor = async (d: DoctorDeps): Promise<Check[]> => {
-  return (await Promise.all([Promise.resolve(toodoRoot(d)), units(d), hc(d), paths(d), config(d), Promise.resolve(configSources(d)), toodoChatCheck(d), Promise.resolve(heartbeat(d)), Promise.resolve(issues(d)), Promise.resolve(leadWakes(d)), Promise.resolve(memory(d)), tools(d), recovery(d), Promise.resolve(runnerChecks(d)), sandbox(d), Promise.resolve(homeEntries(d)), secretStoreChecks(d), worktreeChecks(d), dataUsageCheck(d)])).flat();
+  return (await Promise.all([Promise.resolve(toodoRoot(d)), units(d), hc(d), paths(d), config(d), Promise.resolve(configSources(d)), toodoChatCheck(d), Promise.resolve(heartbeat(d)), Promise.resolve(issues(d)), Promise.resolve(leadWakes(d)), Promise.resolve(memory(d)), tools(d), recovery(d), Promise.resolve(runnerChecks(d)), sandbox(d), secretStoreChecks(d), worktreeChecks(d), dataUsageCheck(d)])).flat();
 };
 
 export const doctorExit = (checks: readonly Check[]): number => (checks.some((c) => c.level === "FAIL") ? 1 : 0);
@@ -815,7 +777,7 @@ export const renderDoctor = (checks: readonly Check[]): string => {
 export const doctorSupervisorUnit = async (run: Runner, sourceRoot: string, exists = existsSync): Promise<string> =>
   basename(sourceRoot) === "dori-src" && ["toodo", "toodo.exe"].some((exe) => exists(join(sourceRoot, "..", "bin", exe))) ? HOST_UNIT : supervisorUnit(run);
 
-export const realDoctorDeps = async (): Promise<DoctorDeps> => {
+const realDoctorDeps = async (): Promise<DoctorDeps> => {
   const path = configPath();
   let cfg = defaultConfig();
   let configError: string | undefined;

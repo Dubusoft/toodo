@@ -32,7 +32,7 @@ export type SimulatorDeps = {
 
 
 /** The UDIDs `xcrun simctl` lists as Booted; throws when simctl fails or prints something else. */
-export const bootedSimulators = async (run: Runner): Promise<Set<string>> => {
+const bootedSimulators = async (run: Runner): Promise<Set<string>> => {
   const listed = await run(["xcrun", "simctl", "list", "--json", "devices", "booted"], { timeoutMs: SIMCTL_TIMEOUT_MS });
   if (listed.code !== 0) throw new Error(`xcrun simctl list exited ${listed.code}: ${(listed.err || listed.out).slice(0, 200)}`);
   const devices = (JSON.parse(listed.out) as { devices?: Record<string, { udid?: unknown; state?: unknown }[]> }).devices ?? {};
@@ -54,7 +54,7 @@ const record = (deps: SimulatorDeps, udids: readonly string[]): void => {
 };
 
 /** Shuts down the listed simulators that are still booted, unless a heavy holds a slot; then the list stays for it. */
-export const shutDownHeavySimulators = async (deps: SimulatorDeps): Promise<void> => {
+const shutDownHeavySimulators = async (deps: SimulatorDeps): Promise<void> => {
   if (heavyRunning(deps)) return;
   const file = join(deps.dir, SIMULATORS_FILE);
   const taken = `${file}.${deps.pid}`;

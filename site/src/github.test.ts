@@ -221,8 +221,28 @@ test("setup without a session goes to sign-in and binds nothing", async () => {
   visible(f, [installationId]);
   const response = await setup(f, `code=abc&installation_id=${installationId}`);
   expect(response.status).toBe(303);
-  expect(response.headers.get("Location")).toBe(`${origin}/account/?mode=signin`);
+  const next = `/api/v1/github/setup?code=abc&installation_id=${installationId}`;
+  expect(response.headers.get("Location")).toBe(`${origin}/account/?mode=signin&next=${encodeURIComponent(next)}`);
   expect(installations(f)).toEqual([]);
+  // A request without a code has nothing to bind, so its sign-in carries no next.
+  const requested = await setup(f, `installation_id=${installationId}&setup_action=request`);
+  expect(requested.headers.get("Location")).toBe(`${origin}/account/?mode=signin`);
+});
+
+test("setup without a session binds the installation to the account the browser then signs in with", async () => {
+  using f = fixture();
+  visible(f, [installationId]);
+  const response = await setup(f, `code=abc&installation_id=${installationId}&setup_action=install`);
+  const next = new URL(response.headers.get("Location") ?? "").searchParams.get("next") ?? "";
+  expect(next).toBe(`/api/v1/github/setup?code=abc&installation_id=${installationId}&setup_action=install`);
+  const signedIn = await f.signIn({ subject: "workshop", email: "workshop@example.com" }, { fields: { next } });
+  expect(signedIn.location).toBe(`${origin}${next}`);
+  expect(installations(f)).toEqual([]);
+  const bound = await f.request(next.slice("/api/v1".length), { headers: signedIn.cookie ?? {} });
+  expect(bound.headers.get("Location")).toBe(`${origin}/account/?github=connected`);
+  const { id: userId } = f.db.query("SELECT id FROM users").get() as { readonly id: number };
+  expect(installations(f)).toEqual([{ installation_id: installationId, user_id: userId, account_login: "workshop-org",
+    created_at: f.now() }]);
 });
 
 test("setup waiting for an organization's approval redirects as requested and binds nothing", async () => {
@@ -238,7 +258,7 @@ const appKey = await crypto.subtle.generateKey(
   true, ["sign", "verify"]) as CryptoKeyPair;
 const appPem = `-----BEGIN PRIVATE KEY-----\n${
   Buffer.from(await crypto.subtle.exportKey("pkcs8", appKey.privateKey)).toString("base64")}\n-----END PRIVATE KEY-----\n`;
-const installUrl = "https://github.com/apps/toodo-by-dubusoft/installations/new";
+const installUrl = "https://github.com/apps/toodo-connector-for-github/installations/new";
 
 /**
  * Acts as the App toward a fake GitHub that knows these installations: each answers its account and repository
@@ -342,6 +362,33 @@ test("disconnecting unbinds the installation and drops its queued events; anothe
   expect(rows(f).map(row => row["installation_id"])).toEqual([77]);
   expect((await f.request(`/account/github/installations/${installationId}`, { method: "DELETE", headers: cookie })).status)
     .toBe(404);
+});
+
+test("the account's server reads the same installations as the account page with its machine token", async () => {
+  using f = fixture();
+  const { cookie, auth, userId } = await server(f);
+  f.advance(60);
+  await bindInstallation(f.store, userId, 77, "acme");
+  app(f, {
+    [installationId]: { login: "workshop", type: "User", selection: "all", repositories: ["workshop/a"], total: 1 },
+    77: { login: "acme", type: "Organization", selection: "selected", repositories: ["acme/site"], total: 150 },
+  });
+  const response = await f.request("/github/installations", { headers: auth });
+  expect(response.status).toBe(200);
+  const reply = await response.json<AccountGitHubReply>();
+  expect(reply).toEqual(await listed(f, cookie));
+  expect(reply.installations.map(installation => installation.installationId)).toEqual([installationId, 77]);
+});
+
+test("a runner may not read installations, and a missing or bad token is refused", async () => {
+  using f = fixture();
+  const { cookie } = await server(f);
+  const runner = await authorize(f, cookie, { machine: "Builder", role: "runner" });
+  expect((await f.request("/github/installations", { headers: runner })).status).toBe(403);
+  expect((await f.request("/github/installations", { headers: { Authorization: `Bearer ${"0".repeat(64)}` } })).status)
+    .toBe(401);
+  expect((await f.request("/github/installations", { headers: { Authorization: "Bearer nope" } })).status).toBe(401);
+  expect((await f.request("/github/installations")).status).toBe(401);
 });
 
 test("a browser without a session cannot read or disconnect installations", async () => {

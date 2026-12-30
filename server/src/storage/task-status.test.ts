@@ -13,7 +13,7 @@ test("Status changes follow transitions and wait for dependencies", () => {
   storage.addDependency(b, a);
   storage.addDependencies(c, [a, b]);
   expectFailure(() => storage.setTaskStatus(b, "in_progress"), {
-    kind: "dependencies_not_done", task: b, blockers: [{ id: a, status: "planned", resolution: null }],
+    kind: "dependencies_not_done", task: b, blockers: [{ id: a, status: "planned" }],
   });
   expectFailure(() => storage.setTaskStatus(a, "planned"), { kind: "transition", error: new TransitionError("planned", "planned") });
   expectFailure(() => storage.setTaskStatus(taskId(999), "done"), { kind: "task_not_found", task: 999 });
@@ -44,7 +44,7 @@ test("A paused task keeps its work and starts again once its dependencies are do
   storage.setClock(() => 400);
   storage.addDependency(a, b);
   expectFailure(() => storage.setTaskStatus(a, "in_progress"), {
-    kind: "dependencies_not_done", task: a, blockers: [{ id: b, status: "planned", resolution: null }],
+    kind: "dependencies_not_done", task: a, blockers: [{ id: b, status: "planned" }],
   });
   storage.removeDependency(a, b);
   storage.setClock(() => 500);
@@ -80,11 +80,11 @@ test("Dependencies not done names each blocker and its next step", () => {
   const error = new StorageError({
     kind: "dependencies_not_done", task: 2,
     blockers: [
-      { id: taskId(1), status: "done", resolution: "not_adopted" },
-      { id: taskId(7), status: "planned", resolution: null },
+      { id: taskId(1), status: "in_review" },
+      { id: taskId(7), status: "planned" },
     ],
   });
   expect(error.message).toBe(
-    "task 2 cannot start yet: #1 is done as not_adopted (remove_dependency task_id 2 depends_on 1 to unblock, or conclude_task id 1 with outcome shipped_with and shipped_with set to the completed task id); #7 is planned (wait for it); call complete_task for those prerequisite ids first",
+    "task 2 cannot start yet: #1 is in_review (wait for it); #7 is planned (wait for it); call complete_task for those prerequisite ids first",
   );
 });

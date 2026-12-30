@@ -5,6 +5,10 @@
 // types, so `npm run typecheck` fails when the two drift apart. It imports nothing: the web
 // app passes in how it invokes commands and listens to events (`bindings.ts`).
 
+/** The shortest server password accepted, in characters; length rather than character classes keeps it out of reach
+ * because it is guessed online only behind the attempt limits. */
+export const MIN_PASSWORD_LENGTH = 12;
+
 /** Runs a command on the server and resolves with its reply, or rejects with its error. */
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -58,24 +62,6 @@ export function makeCommands(invoke: Invoke) {
 		/**  The workspaces and tasks deleting archived, to restore or purge. */
 		listArchive: () => typedError<Archive, CommandError>(invoke("list_archive")),
 		/**
-		 *  The guidelines of a workspace: rules first, then memories, each in the order they were
-		 *  added.
-		 */
-		listGuidelines: (workspaceId: WorkspaceId) => typedError<Guideline[], CommandError>(invoke("list_guidelines", { workspaceId })),
-		/**
-		 *  The guidelines a task of a workspace follows: global rules, the workspace's rules,
-		 *  global memories, then the workspace's memories, each in the order they were added.
-		 *  Without a workspace, the global guidelines alone.
-		 */
-		listEffectiveGuidelines: (workspaceId: WorkspaceId | null) => typedError<Guideline[], CommandError>(invoke("list_effective_guidelines", { workspaceId })),
-		addGuideline: (guideline: NewGuideline) => typedError<Guideline, CommandError>(invoke("add_guideline", { guideline })),
-		/**  Adds a global guideline, which every workspace follows. */
-		addGlobalGuideline: (guideline: NewGlobalGuideline) => typedError<Guideline, CommandError>(invoke("add_global_guideline", { guideline })),
-		/**  Replaces the kind and body of a guideline. */
-		updateGuideline: (guideline: GuidelineUpdate) => typedError<Guideline, CommandError>(invoke("update_guideline", { guideline })),
-		/**  Deletes a guideline and returns it as it was. */
-		deleteGuideline: (id: GuidelineId) => typedError<Guideline, CommandError>(invoke("delete_guideline", { id })),
-		/**
 		 *  Tasks ordered by ID, each with its dependencies, which may belong to another
 		 *  workspace: every task without a filter, else those the filter selects. With a limit,
 		 *  the matching tasks with the highest IDs; pass the lowest ID of a full page as `before`
@@ -97,28 +83,38 @@ export function makeCommands(invoke: Invoke) {
 		limit?: number | null,
 	} | null) => typedError<Task[], CommandError>(invoke("list_tasks", { filter })),
 		/**
-		 *  IDs of live tasks of every workspace whose title, description, notes, branch or PR contain
-		 *  every word of the query, best match first, then tasks with at least half the words; at most
-		 *  `limit` (default 20, at most 100). A blank query finds none.
+		 *  Live tasks of every workspace, or of `workspaceId` alone, whose own text contains every word
+		 *  of the query, best match first, then tasks with some of the words in their text and documents;
+		 *  at most `limit` (default 20, at most 100). A blank query finds none. Each is its ID; with
+		 *  `documents`, a task that a document adds words to is that document's hit instead. An older
+		 *  server ignores `documents` and answers with IDs alone.
 		 */
-		searchTasks: (query: string, limit: number | null) => typedError<TaskId[], CommandError>(invoke("search_tasks", { query, limit })),
+		searchTasks: (query: string, limit: number | null, workspaceId?: WorkspaceId | null, documents?: boolean | null) => typedError<(TaskId | TaskDocumentHit)[], CommandError>(invoke("search_tasks", { query, limit, workspaceId, documents })),
 		/**  Every related link between tasks, which neither block nor wait on each other. */
 		listTaskRelations: () => typedError<TaskRelation[], CommandError>(invoke("list_task_relations")),
 		/**  Links two tasks, from any workspaces, as related; linking twice keeps one link. */
 		addTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("add_task_relation", { taskId, relatedId })),
 		/**  Removes the related link between two tasks, given in either order. */
 		removeTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("remove_task_relation", { taskId, relatedId })),
-		getTask: (id: TaskId) => typedError<Task, CommandError>(invoke("get_task", { id })),
+		getTask: (id: TaskId) => typedError<Task & { documents: TaskDocument[] }, CommandError>(invoke("get_task", { id })),
+		/**
+		 *  What to know of a task before working on it, in at most `limit` characters of JSON: 2,000 to
+		 *  24,000, 8,000 by default. `getTask` has its whole history.
+		 */
+		getTaskContext: (id: TaskId, limit: number | null) => typedError<TaskContext, CommandError>(invoke("get_task_context", { id, limit })),
+		listTaskDocuments: (taskId: TaskId) => typedError<TaskDocument[], CommandError>(invoke("list_task_documents", { taskId })),
+		/**  Read up to 16,000 Unicode code points, starting at zero by default. */
+		getTaskDocument: (id: DocumentId, offset: number | null, limit: number | null) => typedError<TaskDocumentPart, CommandError>(invoke("get_task_document", { id, offset, limit })),
 		/**
 		 *  The files attached to a task, in the order they were uploaded; people's apps read each
 		 *  at `/api/chat/attachments/<id>`.
 		 */
-		listTaskAttachments: (taskId: TaskId) => typedError<ChatAttachment[], CommandError>(invoke("list_task_attachments", { taskId })),
+		listTaskAttachments: (taskId: TaskId) => typedError<TaskAttachment[], CommandError>(invoke("list_task_attachments", { taskId })),
 		/**
 		 *  Attaches files uploaded for it (`POST /api/chat/attachments`) to a task, which keeps
 		 *  them apart from the chat; returns the task's files.
 		 */
-		attachToTask: (taskId: TaskId, attachments: ChatAttachmentId[]) => typedError<ChatAttachment[], CommandError>(invoke("attach_to_task", { taskId, attachments })),
+		attachToTask: (taskId: TaskId, attachments: ChatAttachmentId[]) => typedError<TaskAttachment[], CommandError>(invoke("attach_to_task", { taskId, attachments })),
 		/**  Removes a file from a task and deletes it. */
 		removeTaskAttachment: (taskId: TaskId, attachmentId: ChatAttachmentId) => typedError<null, CommandError>(invoke("remove_task_attachment", { taskId, attachmentId })),
 		/**  Creates a `planned` task without dependencies, with its completion criteria. */
@@ -129,6 +125,11 @@ export function makeCommands(invoke: Invoke) {
 		 *  notes, criteria, refs, and links.
 		 */
 		moveTask: (id: TaskId, workspaceId: WorkspaceId) => typedError<Task, CommandError>(invoke("move_task", { id, workspaceId })),
+		/**
+		 *  Asks autopilot to run a paused task marked for it again: its open lane goes on, or else a
+		 *  new one starts. The task stays `planned` with `resumeRequestedAt` set until a lane works on it.
+		 */
+		requestResume: (id: TaskId) => typedError<Task, CommandError>(invoke("request_resume", { id })),
 		/**  Pauses an `in_progress` or `in_review` task by returning it to `planned`. */
 		pauseTask: (id: TaskId) => typedError<Task, CommandError>(invoke("pause_task", { id })),
 		/**
@@ -163,7 +164,7 @@ export function makeCommands(invoke: Invoke) {
 		 *  resolution and `note`, required, its completion note; the earlier outcome is kept as
 		 *  a progress note. Merged needs a recorded merge, its own pull request's or the one it
 		 *  shipped with; for work another task or pull request shipped, use
-		 *  `complete_task_merged_with`. Not adopted keeps its dependents waiting.
+		 *  `complete_task_merged_with`. Every outcome of a done task releases its dependents alike.
 		 */
 		setTaskOutcome: (id: TaskId, resolution: TaskResolution, note: string) => typedError<Task, CommandError>(invoke("set_task_outcome", { id, resolution, note })),
 		/**
@@ -172,6 +173,11 @@ export function makeCommands(invoke: Invoke) {
 		 *  all met awaits completion until it is completed.
 		 */
 		checkCriterion: (taskId: TaskId, criterionId: CriterionId, met: boolean, evidence: string | null) => typedError<Task, CommandError>(invoke("check_criterion", { taskId, criterionId, met, evidence })),
+		/**
+		 *  Resolves an open blocker or withdraws a decision in force; `note` says how or why, and
+		 *  blank is none. Rejected for a note that is already closed and for a progress note.
+		 */
+		closeNote: (taskId: TaskId, noteId: number, note: string | null) => typedError<Task, CommandError>(invoke("close_note", { taskId, noteId, note })),
 		/**  Archives the task while preserving its history. */
 		deleteTask: (id: TaskId) => typedError<null, CommandError>(invoke("delete_task", { id })),
 		/**
@@ -199,8 +205,6 @@ export function makeCommands(invoke: Invoke) {
 		completeTask: (id: TaskId, note: string | null, refs: string[] | null) => typedError<Task, CommandError>(invoke("complete_task", { id, note, refs })),
 		/**  Records the conclusion of work or identifies the completed task that shipped it. */
 		concludeTask: (id: TaskId, note: string, outcome: "not_adopted" | "shipped_with" | null, shippedWith: number | null) => typedError<Task, CommandError>(invoke("conclude_task", { id, note, outcome, shippedWith })),
-		/**  Appends an issue reference without querying the issue service. */
-		linkIssue: (id: TaskId, reference: string) => typedError<Task, CommandError>(invoke("link_issue", { id, reference })),
 		mcpServerInfo: () => invoke<McpServerInfo>("mcp_server_info"),
 		/**  Lists live OAuth connections and the MCP URL to paste into a chat app. */
 		listConnectedApps: () => typedError<ConnectedApps, CommandError>(invoke("list_connected_apps")),
@@ -214,10 +218,15 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		reviewPeriod: (from: string, to: string) => typedError<ReviewPeriodEntries, CommandError>(invoke("review_period", { from, to })),
 		/**
-		 *  The review of a period rendered as Markdown or CSV, as the web app, the MCP tool
+		 *  The review of a period rendered as Markdown, in full or brief, or CSV, as the web app, the MCP tool
 		 *  `review_report`, and `toodo review` show it; see [`ReviewReportRequest`].
 		 */
 		reviewReport: (request: ReviewReportRequest) => typedError<ReviewReport, CommandError>(invoke("review_report", { request })),
+		/**
+		 *  The summary an agent wrote of a period, judged in the review time zone of the server,
+		 *  with what changed in the period since; `null` when none was written.
+		 */
+		getReviewSummary: (request: ReviewSummaryRequest) => typedError<ReviewSummary | null, CommandError>(invoke("get_review_summary", { request })),
 		/**  The time zone reviewed periods are judged in. */
 		getReviewTimeZone: () => typedError<ReviewTimeZone, CommandError>(invoke("get_review_time_zone")),
 		/**
@@ -226,12 +235,6 @@ export function makeCommands(invoke: Invoke) {
 		 *  server's own.
 		 */
 		setReviewTimeZone: (timeZone: string | null) => typedError<ReviewTimeZone, CommandError>(invoke("set_review_time_zone", { timeZone })),
-		/**
-		 *  Saves the review of a period as it is now: its tasks, the names of their workspaces,
-		 *  and its report as Markdown and CSV, judged in the review time zone. Reopening it
-		 *  later shows the same, however the tasks change afterwards.
-		 */
-		saveReviewSnapshot: (request: SaveReviewSnapshotRequest) => typedError<ReviewSnapshotSummary, CommandError>(invoke("save_review_snapshot", { request })),
 		/**  The saved reviews, the most recently saved first. */
 		listReviewSnapshots: () => typedError<ReviewSnapshotSummary[], CommandError>(invoke("list_review_snapshots")),
 		/**  The saved review `id` exactly as it was saved. */
@@ -268,8 +271,9 @@ export function makeCommands(invoke: Invoke) {
 		 *  Sends a person's message to the agent in `place`, a channel or an open thread, with the
 		 *  files uploaded for it (`POST /api/chat/attachments`); `body` may be blank when there are
 		 *  files. `client_id` names it, so sending it again after a lost answer stores it once.
+		 *  `reply_to` names the message in the same place it replies to, which may be deleted by now.
 		 */
-		sendChatMessage: (place: ChatPlace, body: string, clientId: string, attachments: ChatAttachmentId[]) => typedError<ChatMessage, CommandError>(invoke("send_chat_message", { place, body, clientId, attachments })),
+		sendChatMessage: (place: ChatPlace, body: string, clientId: string, attachments: ChatAttachmentId[], replyTo: ChatMessageId | null) => typedError<ChatMessage, CommandError>(invoke("send_chat_message", { place, body, clientId, attachments, replyTo })),
 		/**
 		 *  Chooses the action `key` on the agent's message `message_id`: the agent gets the choice
 		 *  as a person's message with the action's label. A message takes one choice. `client_id`
@@ -286,9 +290,17 @@ export function makeCommands(invoke: Invoke) {
 		 *  Submits `answers`, one for every item, to the form on the agent's message `message_id`:
 		 *  the agent gets them as a person's message with `formOf`. A form takes a new submission,
 		 *  which replaces the earlier one, until the agent closes the message's actions. `client_id`
-		 *  names the submission, so sending it again stores it once. Returns the person's message.
+		 *  names the submission, so sending it again stores it once. `note` is what the person adds to
+		 *  the whole submission, or `null` for nothing. Returns the person's message.
 		 */
-		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId })),
+		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string, note: string | null) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId, note })),
+		/**
+		 *  Closes the form on the agent's message `message_id` without answering it: the agent gets
+		 *  a person's message with `formOf` and no answers, and the message's actions close, so the
+		 *  form takes no further answers. `client_id` names the closing, so sending it again stores
+		 *  it once. Returns the person's message.
+		 */
+		dismissChatForm: (messageId: ChatMessageId, clientId: string) => typedError<ChatMessage, CommandError>(invoke("dismiss_chat_form", { messageId, clientId })),
 		/**
 		 *  The messages matching `query` (every word, as a case-insensitive substring), best match
 		 *  first; `place` keeps to a channel with its threads, or one thread.
@@ -322,37 +334,6 @@ export function makeCommands(invoke: Invoke) {
 		listChatThreads: (filter: ChatThreadFilter) => typedError<ChatThread[], CommandError>(invoke("list_chat_threads", { filter })),
 		/**  Opens a thread under a channel, following a task if one is given. */
 		createChatThread: (thread: NewChatThread) => typedError<ChatThread, CommandError>(invoke("create_chat_thread", { thread })),
-		/**  Retitles a thread, links or unlinks its task, or opens or closes it. */
-		updateChatThread: (id: ChatThreadId, edit: ChatThreadEdit) => typedError<ChatThread, CommandError>(invoke("update_chat_thread", { id, edit })),
-		/**
-		 *  The open sticky notes (posted, taken, or asked about), oldest first; or, with `open`
-		 *  false, a page of the closed ones before the note `before`, the latest posted first.
-		 */
-		listStickyNotes: (filter: StickyNoteFilter) => typedError<StickyNote[], CommandError>(invoke("list_sticky_notes", { filter })),
-		/**
-		 *  Posts a sticky note for the lead. `clientId` names it, so posting it again after a
-		 *  lost answer stores it once and returns the note first stored.
-		 */
-		createStickyNote: (note: NewStickyNote) => typedError<StickyNote, CommandError>(invoke("create_sticky_note", { note })),
-		/**
-		 *  Changes the body and workspace of an open note. A posted note is changed in place; a
-		 *  note the lead has is closed as dismissed and replaced by a new posted note with the
-		 *  change, which is returned, so the lead receives the new text as a note of its own.
-		 */
-		updateStickyNote: (id: StickyNoteId, edit: StickyNoteEdit) => typedError<StickyNote, CommandError>(invoke("update_sticky_note", { id, edit })),
-		/**
-		 *  Keeps a posted note from the lead for two minutes while the owner edits it, or with
-		 *  `held` false lets it go when the edit closes; the app holds it again while the edit
-		 *  stays open. A note the lead has already is returned unchanged.
-		 */
-		holdStickyNote: (id: StickyNoteId, held: boolean) => typedError<StickyNote, CommandError>(invoke("hold_sticky_note", { id, held })),
-		/**  Takes an open note off the board, closing it (and its old question thread, if any) as dismissed. */
-		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
-		/**
-		 *  Answers the lead's question about an asking note, trimmed and non-empty, which posts
-		 *  the note again: the lead takes it at once with the answer.
-		 */
-		answerStickyNote: (id: StickyNoteId, answer: string) => typedError<StickyNote, CommandError>(invoke("answer_sticky_note", { id, answer })),
 	};
 }
 
@@ -368,15 +349,13 @@ export function makeEvents(listen: Listen) {
 	return {
 		tasksChanged: makeEvent<TasksChanged>("tasks-changed"),
 		workspacesChanged: makeEvent<WorkspacesChanged>("workspaces-changed"),
-		guidelinesChanged: makeEvent<GuidelinesChanged>("guidelines-changed"),
 		taskStatusChanged: makeEvent<TaskStatusChanged>("task-status-changed"),
 		taskReady: makeEvent<TaskReady>("task-ready"),
 		chatChanged: makeEvent<ChatChanged>("chat-changed"),
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
 		chatActivity: makeEvent<ChatActivityChanged>("chat-activity"),
-		chatActionChosen: makeEvent<ChatActionChosen>("chat-action-chosen"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
-		stickyNotesChanged: makeEvent<StickyNotesChanged>("sticky-notes-changed"),
+		reviewSummaryChanged: makeEvent<ReviewSummaryChanged>("review-summary-changed"),
 	};
 }
 
@@ -447,21 +426,6 @@ export type ChatAction = {
 };
 
 /**
- *  A person chose an action on the agent's message `messageId`: the action's `key` and
- *  `label`, and `choiceId`, the person's message that records it, which `take_pending` hands
- *  the agent too.
- */
-export type ChatActionChosen = {
-	messageId: ChatMessageId,
-	key: string,
-	label: string,
-	choiceId: ChatMessageId,
-	channelId: ChatChannelId,
-	threadId: ChatThreadId | null,
-	at: Timestamp,
-};
-
-/**
  *  How an action's button looks: plain (`default`), the suggested choice (`primary`), or a
  *  destructive one (`danger`).
  */
@@ -513,6 +477,15 @@ export type ChatAttachment = {
 };
 
 export type ChatAttachmentId = number;
+
+/** A file attached to a task. */
+export type TaskAttachment = ChatAttachment & {
+	/**
+	 *  Set when the agent attached a text that the task also has as a document of the same name; the app
+	 *  lists it there only. Unset for every other file, and by servers older than the field.
+	 */
+	storedAsDocument?: boolean,
+};
 
 /**  Who wrote a chat message: a person in the app, the agent connected over MCP, or Toodo. */
 export type ChatAuthor = "user" | "agent" | "system";
@@ -584,12 +557,19 @@ export type ChatFormItem = {
 	id: string,
 	question: string,
 	details: ChatFormDetail[],
-	/**  1 to 9 options. */
+	/**  Up to 9 options; none only when the item takes a text answer (`allowText`) and suggests nothing. */
 	options: string[],
+	/**  The description shown under each option, entry i for option i, or `null` for an option without one:
+	 * as long as `options` when given, and omitted when no option has a description. */
+	optionDescriptions?: (string | null)[],
 	/**  The suggested option, 1-based. */
 	recommend: number | null,
 	/**  Whether a free-text answer is taken in place of an option. */
 	allowText: boolean,
+	/**  Whether the text answer is a one-time value, such as a login code: only on an item without options. It is in no
+	 * draft or message body, and its submission holds it only until the form closes; the text is empty from then on.
+	 * Omitted when it is not. */
+	oneTime?: boolean,
 };
 
 /**  The form on the agent's message, with what people saved and submitted on it. */
@@ -600,12 +580,17 @@ export type ChatFormState = {
 	draftAt: Timestamp | null,
 	/**  The newest submission and the person's message recording it. */
 	submitted: ChatFormSubmission | null,
+	/**  What the agent tells people while the form takes answers, as plain text, such as that it went on without
+	 * them; `null` when nothing. Older servers send none. */
+	notice?: string | null,
 };
 
 /**  A person's message that submitted a form: the agent's message and the answers. */
 export type ChatFormOf = {
 	messageId: ChatMessageId,
 	answers: ChatFormAnswer[],
+	/**  What the person added to the whole submission, or `null` when nothing. */
+	note: string | null,
 };
 
 /**  A submission of a form. */
@@ -613,6 +598,8 @@ export type ChatFormSubmission = {
 	at: Timestamp,
 	answerId: ChatMessageId,
 	answers: ChatFormAnswer[],
+	/**  What the person added to the whole submission, or `null` when nothing. */
+	note: string | null,
 };
 
 /**
@@ -628,6 +615,12 @@ export type ChatDecided = {
 export type ChatChoiceOf = {
 	messageId: ChatMessageId,
 	key: string,
+};
+
+/**  The message a person's message replies to, with what it says; `original` is `null` once it was deleted. */
+export type ChatReplyTo = {
+	messageId: ChatMessageId,
+	original: { author: ChatAuthor, body: string } | null,
 };
 
 /**
@@ -675,6 +668,8 @@ export type ChatMessage = {
 	formOf: ChatFormOf | null,
 	/**  On a person's message that records a choice: the agent's message and the action. */
 	choiceOf: ChatChoiceOf | null,
+	/**  On a person's message that replies to another: that message. A server older than replies leaves it out. */
+	readonly replyTo?: ChatReplyTo | null,
 	attachments: ChatAttachment[],
 };
 
@@ -725,8 +720,6 @@ export type ChatThread = {
 	statusLine?: string | null,
 	/**  When the status line was set; unset with it. */
 	statusLineAt?: Timestamp | null,
-	/**  The sticky note the lead asks the people about in it. */
-	stickyNoteId: StickyNoteId | null,
 };
 
 /**
@@ -809,11 +802,9 @@ export type CommandErrorCode =
 /**  A referenced object does not exist. */
 "notFound" | 
 /**  No command or tool has this name. */
-"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | "stickyNoteNotFound" | 
+"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | 
 /**  The request breaks a rule. */
 "rejected" | 
-/**  The sticky note is closed already, so it can no longer be edited or removed. */
-"stickyNoteClosed" | 
 /**
  *  Only a person's own chat message can be deleted, not the agent's or the system's, nor
  *  one that records a choice.
@@ -827,6 +818,16 @@ export type CommandErrorCode =
 "dependenciesNotDone" | 
 /**  The caller may not use this tool, e.g. a chat app connected over OAuth. */
 "notPermitted" | 
+/**  Dori does not run or answer, so whether the task's lane stopped, or goes on, is not known. */
+"laneUnavailable" | 
+/**  The machine of the task's lane is not connected. */
+"laneUnreachable" | 
+/**  The task's lane did not confirm that it stopped. */
+"laneNotPaused" | 
+/**  The task's lane did not go on. */
+"laneNotResumed" | 
+/**  The task's lane claimed done and waits for its merge, so there is no work to pause. */
+"laneFinished" | 
 /**  An external tool failed. */
 "external" | 
 /**  The server failed. */
@@ -956,62 +957,6 @@ export type Estimate = {
 export type EstimateUnit = "hours" | "days" | "weeks" | "months";
 
 /**
- *  A guideline of a workspace, or a global one that every workspace follows, read before
- *  working on a task.
- */
-export type Guideline = {
-	id: GuidelineId,
-	/**  The workspace it belongs to; `null` for a global guideline. */
-	workspaceId: WorkspaceId | null,
-	kind: GuidelineKind,
-	/**
-	 *  How the memory bore on the work, as an agent rated it; always `unrated` for a rule. A server
-	 *  older than effects leaves it out.
-	 */
-	effect?: GuidelineEffect,
-	/**  Markdown. */
-	body: string,
-	createdAt: Timestamp,
-	updatedAt: Timestamp,
-};
-
-/**
- *  How a memory bore on the work it was handed with, as an agent rated it: `unrated` until
- *  then, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed
- *  to agents with their tasks.
- */
-export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
-
-export type GuidelineId = number;
-
-/**
- *  What a workspace guideline records: a `rule` the owner sets for agents to follow, or
- *  a `memory`, a durable lesson or fact recorded for the workspace.
- */
-export type GuidelineKind = "rule" | "memory";
-
-/**  The new kind and body of a stored guideline, and its effect. */
-export type GuidelineUpdate = {
-	id: GuidelineId,
-	kind: GuidelineKind,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-	/**
-	 *  The memory's new effect; left out, the stored one stays. A rule is always `unrated`:
-	 *  any other effect on one is refused.
-	 */
-	effect?: GuidelineEffect,
-};
-
-/**
- *  The guidelines of a workspace were added, changed, or deleted; `workspaceId` is `null`
- *  when a global guideline changed, which every workspace follows.
- */
-export type GuidelinesChanged = {
-	workspaceId: WorkspaceId | null,
-};
-
-/**
  *  An input or resize sent on a web terminal lease
  *  (`POST /api/lanes/:key/terminal/:id/actions`), or the browser's `credit` for output it
  *  rendered, or `close`. `input` and `resize` share one sequence: the first is `seq` 1 and
@@ -1072,12 +1017,6 @@ export type LaneTerminalOpen = {
 	rows: number,
 };
 
-/**  A GitHub issue of the workspace repository linked to a task. */
-export type LinkedIssue = {
-	number: number,
-	url: string,
-};
-
 /**
  *  The answer to `POST /api/tasks/:id/manual-start`: `started` once the lane's agent waits
  *  idle and the task is in progress with the ref `lane:<laneKey>` (the same answer for a
@@ -1100,10 +1039,55 @@ export type ManualLaneStartRequest = {
 };
 
 /**
- *  Why `POST /api/tasks/:id/manual-start` can open no lane at all, though nothing failed: the
- *  JSON body of a `503` when the server runs no Dori supervisor (`no-supervisor`). The task
- *  stays as it was; the web app then starts the task without a lane (status only). Any other
- *  refusal carries no such code.
+ *  The body of `POST /api/workspaces/:id/lanes`. With `machine`, a label `GET /api/lane-machines`
+ *  lists, the lane opens on that machine or not at all; without it, Dori places the lane.
+ */
+export type WorkspaceLaneStartRequest = ManualLaneStartRequest & { machine?: string };
+
+/**
+ *  Why a machine cannot open a lane in a workspace now: its runner is not connected
+ *  (`disconnected`), it has no checkout of the workspace's repository (`no-repository`) or no
+ *  folder set for new worktrees (`no-worktree-root`), or it has no room (`no-room`). `detail` is
+ *  Dori's own wording.
+ */
+export type LaneMachineBlock = {
+	code: "disconnected" | "no-repository" | "no-worktree-root" | "no-room",
+	detail: string,
+};
+
+/**
+ *  The machines a lane without a task can open on in one workspace: `machine` is where it opens
+ *  when none is picked, `machines` every machine Dori knows, `blocked` when it cannot open there.
+ */
+export type WorkspaceLaneMachines = {
+	workspace: WorkspaceId,
+	machine: string,
+	machines: Array<{ label: string, blocked: LaneMachineBlock | null }>,
+};
+
+/**
+ *  The answer to `POST /api/workspaces/:id/lanes`: the same outcomes as a task's manual start for a
+ *  lane the owner works in without a task, which leaves no task behind.
+ */
+export type WorkspaceLaneStartReply =
+	| { outcome: "started", laneKey: string }
+	| Exclude<ManualLaneStartReply, { outcome: "started" }>;
+
+/**
+ *  The JSON body of the `502` of `POST /api/workspaces/:id/lanes` when the lane did not start:
+ *  the new worktree could not be made, or its dependencies not be installed, as `code` says when
+ *  it was one of these. No agent runs then, in no other folder either.
+ */
+export type WorkspaceLaneFailure = {
+	code?: "worktree-failed" | "install-failed",
+	message: string,
+};
+
+/**
+ *  Why `POST /api/tasks/:id/manual-start` and `POST /api/workspaces/:id/lanes` can open no lane
+ *  at all, though nothing failed: the JSON body of a `503` when the server runs no Dori
+ *  supervisor (`no-supervisor`). A task stays as it was; the web app then starts it without a
+ *  lane (status only). Any other refusal carries no such code.
  */
 export type ManualLaneStartNoLane = {
 	code: "no-supervisor",
@@ -1149,32 +1133,6 @@ export type McpServerInfo = {
 export type NewChatThread = {
 	title: string,
 	taskId: TaskId,
-};
-
-/**  A new global guideline. */
-export type NewGlobalGuideline = {
-	kind: GuidelineKind,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-};
-
-export type NewGuideline = {
-	workspaceId: WorkspaceId,
-	kind: GuidelineKind,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-};
-
-/**  A sticky note to post. */
-export type NewStickyNote = {
-	/**  The workspace it is for; `null` leaves the choice to the lead. */
-	workspaceId: WorkspaceId | null,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-	/**  Names the note, so posting it again stores it once. */
-	clientId: string,
-	/**  Whether the lead creates its tasks with autopilot on; omitted means on. */
-	autopilot?: boolean,
 };
 
 export type NewTask = {
@@ -1233,6 +1191,13 @@ export type PullRequestSnapshot = {
 export type ReportFormat = 
 /**  Markdown, for pasting into a status update or a year-end report. */
 "markdown" | 
+/**
+ *  Markdown for an agent that summarizes the period: the ID, title, and first sentence of
+ *  the completion note of each task, and the time of the records. A month, quarter, year, or
+ *  custom period of more than 31 days has the summaries written of its weeks, or of a year's
+ *  months, and the titles of the tasks none of them covers.
+ */
+"brief" | 
 /**
  *  One row per reviewed task (RFC 4180, CRLF line ends, led by a UTF-8 byte order
  *  mark), for spreadsheets.
@@ -1369,6 +1334,71 @@ export type ReviewSnapshotSummary = {
 };
 
 /**
+ *  The summary an agent wrote of a period, one per workspace and days, with what changed in
+ *  the period since.
+ */
+export type ReviewSummary = {
+	period: ReviewPeriodKind,
+	/**  The first and last day, as `YYYY-MM-DD` in the review time zone. */
+	from: string,
+	to: string,
+	/**  `null` for the summary of all workspaces. */
+	workspaceId: WorkspaceId | null,
+	lines: ReviewSummaryLine[],
+	topics: ReviewSummaryTopic[],
+	/**
+	 *  The tasks completed in the period that no topic has, those completed after the summary
+	 *  was written included, in the order they were completed.
+	 */
+	otherTaskIds: TaskId[],
+	/**  The time of the records it was written from. */
+	asOf: Timestamp,
+	writtenAt: Timestamp,
+	/**  How many tasks were completed in the period after `asOf`. */
+	completedSince: number,
+	/**
+	 *  How many tasks completed in the period by `asOf` were reopened after it and are not
+	 *  completed in the period again.
+	 */
+	reopenedSince: number,
+};
+
+/**  The summary of the days `from` to `to` was written, for a workspace or all (`null`). */
+export type ReviewSummaryChanged = {
+	workspaceId: WorkspaceId | null,
+	from: string,
+	to: string,
+};
+
+/**  A line of a summary with the tasks it rests on. */
+export type ReviewSummaryLine = {
+	text: string,
+	/**  Tasks with a milestone in the period; empty only when `nothingLeft`. */
+	taskIds: TaskId[],
+	/**  Whether it says that no work is left, which rests on no task. */
+	nothingLeft: boolean,
+};
+
+/**
+ *  Which summary to read: a period as for [`ReviewReportRequest`], judged in the review time
+ *  zone of the server.
+ */
+export type ReviewSummaryRequest = {
+	period: ReviewPeriodKind,
+	date?: string | null,
+	from?: string | null,
+	to?: string | null,
+	/**  The summary of this workspace; the one of all workspaces when omitted. */
+	workspaceId?: WorkspaceId | null,
+};
+
+/**  A topic of a summary with its tasks; a task is in one topic at most. */
+export type ReviewSummaryTopic = {
+	name: string,
+	taskIds: TaskId[],
+};
+
+/**
  *  The time zone the server judges reviewed periods in, so a period covers the same
  *  time on every device.
  */
@@ -1388,91 +1418,6 @@ export type ReviewWorkspaceName = {
 	name: string,
 };
 
-/**
- *  Which review to save as a snapshot: a period as for [`ReviewReportRequest`] (judged in
- *  the review time zone of the server) and the tasks to keep.
- */
-export type SaveReviewSnapshotRequest = {
-	period: ReviewPeriodKind,
-	/**
-	 *  The first day of a week or custom period, or a day inside a month, quarter, or
-	 *  year, as `YYYY-MM-DD`.
-	 */
-	from: string,
-	/**  The last day of a `custom` period, included. */
-	to?: string | null,
-	/**  Only tasks of this workspace. */
-	workspaceId?: WorkspaceId | null,
-	/**  Only tasks with this label. */
-	label?: string | null,
-	/**  A name for the snapshot; the period's, e.g. `Year review 2026`, when omitted. */
-	title?: string | null,
-};
-
-/**  A note the owner posts for the lead to turn into tasks. */
-export type StickyNote = {
-	id: StickyNoteId,
-	workspaceId: WorkspaceId | null,
-	/**  Markdown. */
-	body: string,
-	status: StickyNoteStatus,
-	/**  The chat thread the lead asked about it in, for a note asked about before questions moved to the board. */
-	threadId: ChatThreadId | null,
-	/**  What the lead asked the owner about it, in Markdown. */
-	question: string | null,
-	/**  The owner's answer to `question`. */
-	answer: string | null,
-	/**  When the owner answered. */
-	answeredAt: Timestamp | null,
-	/**  The tasks it was registered as. */
-	taskIds: TaskId[],
-	createdAt: Timestamp,
-	/**  When it was handed to the lead, which does not mean the lead read it. */
-	takenAt: Timestamp | null,
-	/**  Set once it is registered or dismissed. */
-	closedAt: Timestamp | null,
-	/**  Why it was dismissed, or what the lead noted on closing it. */
-	closeNote: string | null,
-	/**  Whether it waited on the board for more than 10 minutes without reaching the lead. */
-	overdue: boolean,
-	/**  Whether the lead creates its tasks with autopilot on. */
-	autopilot: boolean,
-};
-
-/**  What the owner changes on an open note. */
-export type StickyNoteEdit = {
-	workspaceId: WorkspaceId | null,
-	/**  Markdown, at most 4000 characters after trimming. */
-	body: string,
-	/**  Whether the lead creates its tasks with autopilot on; omitted keeps the note's value. */
-	autopilot?: boolean,
-};
-
-/**  Which sticky notes to list: the open ones, or a page of the closed ones. */
-export type StickyNoteFilter = {
-	open: boolean,
-	/**  With `open` false, only notes posted before this one. */
-	before?: StickyNoteId | null,
-};
-
-export type StickyNoteId = number;
-
-/**
- *  Where a sticky note stands: `posted` on the board; `taken` by the lead; `asking`, while
- *  the lead asks about it on the board, until the owner answers; closed as `registered` with its tasks or
- *  `dismissed` without. The owner may change or remove it until it is closed.
- */
-export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
-
-/**
- *  A sticky note was posted, changed, or closed: `change` is `ask` when the lead asked the
- *  owner about one and `answer` when the owner answered; `null` for every other change.
- */
-export type StickyNotesChanged = { change: StickyNoteEventChange } | null;
-
-/**  The sticky note changes `sticky-notes-changed` names. */
-export type StickyNoteEventChange = "ask" | "answer";
-
 export type Task = {
 	id: TaskId,
 	workspaceId: WorkspaceId,
@@ -1484,8 +1429,6 @@ export type Task = {
 	resolution: TaskResolution | null,
 	/**  Tasks this task depends on, in ascending ID order. */
 	dependsOn: TaskId[],
-	/**  The GitHub issue this task works on; its pull request closes it on merge. */
-	issue: LinkedIssue | null,
 	/**  The expected size of the task, if estimated. */
 	estimate: Estimate | null,
 	/**  The day the task should be done by, as `YYYY-MM-DD` in local time. */
@@ -1509,7 +1452,7 @@ export type Task = {
 	 */
 	timeline: TaskEvent[],
 	milestones: TaskMilestones,
-	/**  Notes agents left on the task through the MCP server, oldest first. */
+	/**  Notes agents left on the task through the MCP server and those the server wrote, oldest first. */
 	notes: TaskNote[],
 	/**  What has to hold for the task to be done, in order. */
 	criteria: Criterion[],
@@ -1525,6 +1468,11 @@ export type Task = {
 	autopilot: boolean,
 	/**  Since when the task is marked for autopilot; `None` when it is not. */
 	autopilotAt: Timestamp | null,
+	/**
+	 *  When the owner asked, with Resume, that autopilot run the paused task again; `None` when
+	 *  nobody did, or once its status changed since. While it is set, the task waits to start.
+	 */
+	resumeRequestedAt: Timestamp | null,
 };
 
 /**  The editable task fields. Lifecycle commands handle status changes other than review. */
@@ -1574,6 +1522,83 @@ export type TaskEvent = {
 
 export type TaskId = number;
 
+export type DocumentId = number;
+
+/**
+ *  A task as `get_task_context` returns it, each text cut to a length and each list to a number of
+ *  items; a cut text ends in `…`.
+ */
+export type TaskContext = {
+	id: TaskId,
+	workspaceId: WorkspaceId,
+	taskType: TaskType,
+	title: string,
+	status: TaskStatus,
+	resolution: TaskResolution | null,
+	wait: TaskWait | null,
+	/**  Its latest `lane:` and `pr:` refs, in the order they were added. */
+	refs: string[],
+	description: string,
+	/**  Those not met first. `target` is the URL of a URL criterion, `null` for a manual one. */
+	criteria: { id: CriterionId, state: CriterionState, text: string, target: string | null, evidence: string | null }[],
+	/**  Its completion note. */
+	conclusion: string | null,
+	/**  The decisions in force, newest first. */
+	decisions: { id: number, at: Timestamp, decidedBy: DecidedBy | null, text: string }[],
+	/**  The open blockers, newest first. */
+	blockers: { id: number, at: Timestamp, text: string }[],
+	/**  The tasks it depends on, unfinished ones first, with their decisions in force. */
+	prerequisites: {
+		id: TaskId,
+		title: string,
+		status: TaskStatus,
+		resolution: TaskResolution | null,
+		conclusion: string | null,
+		decisions: string[],
+	}[],
+	/**  The latest progress notes, newest first. */
+	progress: { id: number, at: Timestamp, text: string }[],
+	/**  The start of each document, newest first; `length` counts the characters of the whole. */
+	documents: { id: DocumentId, name: string, source: string, length: number, text: string }[],
+	/**  Related tasks, newest first. */
+	related: {
+		id: TaskId,
+		title: string,
+		status: TaskStatus,
+		resolution: TaskResolution | null,
+		conclusion: string | null,
+	}[],
+	/**  What was left out, how much of it, and how to read it; `null` when nothing was. */
+	cut: string | null,
+};
+
+/** Metadata only. A task may have documents of the same name from different sources. */
+export type TaskDocument = {
+	id: DocumentId,
+	taskId: TaskId,
+	name: string,
+	source: string,
+	revision: number,
+	length: number,
+	createdAt: number,
+	updatedAt: number,
+};
+
+/** A task that a search found by a document: `document.taskId` names the task. */
+export type TaskDocumentHit = {
+	/** The document with the most of the query's words that the task's own text lacks. */
+	document: TaskDocument,
+	/** The part of the document that holds the most of those words, as plain text on one line. */
+	passage: string,
+};
+
+export type TaskDocumentPart = {
+	document: TaskDocument,
+	text: string,
+	/** Unicode code points, not UTF-16 units. Null at the end; restart if revision changes. */
+	nextOffset: number | null,
+};
+
 /**
  *  Which tasks `list_tasks` returns; every condition given must hold. Without a limit,
  *  every matching task.
@@ -1621,12 +1646,35 @@ export type TaskMilestones = {
 	pauseCount: number,
 };
 
-/**  A note an agent left on a task while working on it. */
+/**  Who wrote a note: a person in the web app, an agent over MCP, or the server itself. */
+export type NoteAuthor = "user" | "agent" | "toodo";
+
+/**  Who took a decision. */
+export type DecidedBy = "owner" | "agent";
+
+/**
+ *  A note left on a task while working on it. This server always sends every field; one older than
+ *  the state of notes leaves out all but `kind`, `body`, and `at`.
+ */
 export type TaskNote = {
+	id?: number,
 	kind: NoteKind,
 	/**  Markdown. */
 	body: string,
 	at: Timestamp,
+	/**  `null` on a note recorded before authors were kept. */
+	author?: NoteAuthor | null,
+	/**  Who took the decision; `null` when not recorded, and on the other kinds. */
+	decidedBy?: DecidedBy | null,
+	/**
+	 *  When the blocker was resolved, or the decision replaced or withdrawn; `null` while it stands,
+	 *  and on progress notes.
+	 */
+	closedAt?: Timestamp | null,
+	/**  ID of the decision that replaced this one; `null` when none did. */
+	closedBy?: number | null,
+	/**  How the blocker was resolved or why the decision was withdrawn; `null` when not said. */
+	closedNote?: string | null,
 };
 
 /**
@@ -1684,8 +1732,14 @@ export type TaskWait = {
 	status: TaskStatus,
 };
 
+/**  Tasks changed, through any surface: the web app, MCP, or the server itself. */
 export type TasksChanged = {
-	workspaceId: WorkspaceId,
+	/**  The workspace of the tasks; null for a change made in an app, which names none. */
+	workspaceId: WorkspaceId | null,
+	/**
+	 *  Set when a person made the change in an app: the id that app sent in `CLIENT_HEADER`, or null when it sent none.
+	 */
+	client?: string | null,
 };
 
 /**  Seconds since the Unix epoch (UTC). */
@@ -1740,7 +1794,11 @@ export type Workspace = {
 
 export type WorkspaceId = number;
 
-export type WorkspacesChanged = null;
+/**
+ *  Workspaces changed, through any surface. Null unless a person made the change in an app: then `client` is the id
+ *  that app sent in `CLIENT_HEADER`, or null when it sent none.
+ */
+export type WorkspacesChanged = { client: string | null } | null;
 
 /** The App language was set or unset, from any device or agent: the language now set. */
 export type AppLanguageChanged = AppLanguage | null;
@@ -1767,6 +1825,12 @@ export const LANE_TERMINAL_WINDOW_BYTES = 256 * 1024;
  */
 export const LANE_TERMINAL_SCROLLBACK_LINES = 10_000;
 
+/**
+ * The request header an open app names itself in, so that it can tell its own changes in `TasksChanged` and
+ * `WorkspacesChanged`.
+ */
+export const CLIENT_HEADER = "x-toodo-client";
+
 /** The request header that carries a `LaneTerminalLease` ticket to `GET /api/lanes/:key/terminal`. */
 export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
 
@@ -1774,29 +1838,53 @@ export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
 // them to its Worker, host/src/protocol.ts). They never reach the web app.
 
 /**
- * Open a manual lane for planned task `task` (no goal, its agent waiting idle), preflighted by the core; or find the
- * one an earlier attempt with the same `requestId` opened.
+ * Open a manual lane (no goal, its agent waiting idle) for planned task `task`, preflighted by the core, or for the
+ * owner to work in workspace `workspace` without a task, on `machine` alone when the owner picked one; or find the one
+ * an earlier attempt with the same `requestId` opened.
  */
-export type ManualLaneStage = { task: TaskId, requestId: string };
+export type ManualLaneStage = { requestId: string } & ({ task: TaskId } | { workspace: WorkspaceId, machine?: string });
+
+/** Say where a lane without a task opens in each of `workspaces`, and which machines can open one. */
+export type LaneMachinesRequest = { workspaces: readonly Pick<Workspace, "id" | "machine" | "repository">[] };
+
+export type LaneMachinesReply = { ok: true, workspaces: WorkspaceLaneMachines[] } | { ok: false, error: string };
 
 /**
- * `staged`: lane `laneKey` runs idle and is not linked to the task yet, so the core commits the task next; `held`: no
+ * `staged`: lane `laneKey` runs idle, and is not linked to its task yet, which the core commits next; `held`: no
  * runner has room (nothing queued); `unconfirmed`: the launch or its cleanup could not be confirmed; `failed`: nothing
- * runs. `detail` names no secret.
+ * runs, `cause` saying which part of its folder's preparation failed, when one did. `detail` names no secret.
  */
 export type ManualLaneStageReply =
 	| { outcome: "staged", laneKey: string }
 	| { outcome: "held", detail: string }
 	| { outcome: "unconfirmed", laneKey: string, detail: string }
-	| { outcome: "failed", detail: string };
+	| { outcome: "failed", detail: string, cause?: "worktree" | "install" };
 
 /** Close the lane a `ManualLaneStage` with `requestId` staged, after the core lost the task to another start. */
 export type ManualLaneDiscard = { laneKey: string, requestId: string };
 
 export type ManualLaneDiscardReply = { outcome: "closed" } | { outcome: "unconfirmed", detail: string };
 
-export type ManualLaneEnd = { readonly task: number; readonly laneKey: string };
-export type ManualLaneEndReply = { readonly outcome: "ended" } | { readonly outcome: "unconfirmed" | "failed"; readonly detail: string };
+/** End lane `laneKey` for its owner, whatever opened it. */
+export type LaneEnd = { readonly laneKey: string };
+/** Why a lane ended: its owner ended it in the app, or the agent of a lane the owner drives exited. */
+export type LaneEndCause = "owner" | "exited";
+/** A lane that ended, and the task that ends with it: `null` when it has none, or when the task goes on without it. */
+export type LaneEnded = { readonly laneKey: string; readonly task: number | null };
+/** `ended`: the lane is closed, now or before; `unconfirmed`: it is still open or that is not known, so try again. */
+export type LaneEndReply = { readonly outcome: "ended" } | { readonly outcome: "unconfirmed" | "failed"; readonly detail: string };
+
+/** Pause or resume the open lanes that work on `task`, as its owner asked in the app. */
+export type TaskLanesRequest = { readonly op: "pause" | "resume"; readonly task: number };
+/**
+ * `done`: they stopped, or go on. `none`: no lane is to stop or go on, so only the task's status changes. `finished`:
+ * lane `laneKey` claimed done and waits for its merge, so there is nothing to stop. `failed`: lane `laneKey` could not
+ * be reached, or did not confirm; the task's status stays.
+ */
+export type TaskLanesReply =
+	| { readonly outcome: "done" | "none" }
+	| { readonly outcome: "finished"; readonly laneKey: string }
+	| { readonly outcome: "failed"; readonly cause: "unreachable" | "unconfirmed"; readonly laneKey: string | null; readonly detail: string };
 
 /**
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc

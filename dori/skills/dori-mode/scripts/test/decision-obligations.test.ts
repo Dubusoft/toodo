@@ -51,7 +51,7 @@ test("the default kinds table matches decision events like eventPolicy does, and
   for (const line of [
     "LANE_REPORT alpha question which db?", "LANE_REPORT alpha blocked no token", "LANE_REPORT_LATE alpha question x", "LANE_REPORT_LATE alpha blocked x",
     "LANE_REPORT_LATE alpha done x", "LANE_NOT_DONE alpha dirty tree", "WAIT_DONE ci green", "WAIT_TIMEOUT ci", "WAIT_FAILED ci", "DEAD_PANE w:p3",
-    "OWNER_DECISION_ANSWERED ap-1-1 d3 blocking discord:1/2: q", "STICKY_NOTE #3 workspace=none owner fix the login page",
+    "OWNER_DECISION_ANSWERED ap-1-1 d3 blocking discord:1/2: q",
   ]) expect(isDecision(line, kinds)).toBe(true);
   for (const line of ["LANE_REPORT alpha progress x", "LANE_REPORT alpha done x", "LANE_REPORT_LATE alpha milestone x", "LANE_CLOSED alpha", "WAIT_DONEX x", "WAIT_DONE_DIGEST ci green", "WAIT_DONE_SILENT ci green", "INBOUND 1 1 hi"]) {
     expect(isDecision(line, kinds)).toBe(false);
@@ -126,19 +126,19 @@ test("decision events in the history at startup, and decision events that never 
   expect(f.reminders()).toEqual([]);
 });
 
-test("a sticky note the lead took but did not settle comes back after a restart until dori resolved", () => {
+test("a decision the lead took but did not settle comes back after a restart until dori resolved", () => {
   const f = fixture();
   const supervisor = f.open();
-  supervisor.enqueue("toodo-sticky:3", "STICKY_NOTE #3 workspace=2 owner fix the login page");
+  supervisor.enqueue("wait:ci", "WAIT_FAILED ci red");
   supervisor.close();
   cleanups.shift();
   const restarted = f.open();
   restarted.resolveTick();
-  expect(takeDecisionReminders(f.state.dir)).toEqual([expect.stringMatching(/^unresolved:toodo-sticky:3\tUNRESOLVED toodo-sticky:3 since /)]);
+  expect(takeDecisionReminders(f.state.dir)).toEqual([expect.stringMatching(/^unresolved:wait:ci\tUNRESOLVED wait:ci since /)]);
   f.clock.at += 15 * MIN;
   restarted.resolveTick();
-  expect(f.reminders().map((event) => event.line)).toEqual(["UNRESOLVED toodo-sticky:3 STICKY_NOTE #3 workspace=2 owner fix the login page"]);
-  recordResolved(f.state.dir, "toodo-sticky:3", f.clock.now());
+  expect(f.reminders().map((event) => event.line)).toEqual(["UNRESOLVED wait:ci WAIT_FAILED ci red"]);
+  recordResolved(f.state.dir, "wait:ci", f.clock.now());
   restarted.resolveTick();
   expect(takeDecisionReminders(f.state.dir)).toEqual([]);
 });
@@ -176,7 +176,7 @@ test("retention keeps the body of an open decision event and prunes it once reso
   recordResolved(f.state.dir, "wait:go", f.clock.now());
   supervisor.resolveTick();
   f.clock.at += RETENTION.eventBodyMs + 60 * MIN;
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   const store = new SqliteStore(join(f.state.dir, SQLITE_FILE));
   cleanups.unshift(() => store.close());
   const ids = store.read(false).events.map((event) => event.id);

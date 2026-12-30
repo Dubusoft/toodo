@@ -110,7 +110,7 @@ export function send(services: Services, id: ChatAttachmentId): Response {
 }
 
 /** `Content-Disposition` with `name` as an ASCII fallback and, in full, as UTF-8 (RFC 6266). */
-export function contentDisposition(disposition: string, name: string): string {
+function contentDisposition(disposition: string, name: string): string {
   const fallback = [...name]
     .map((c) => ((c >= "!" && c <= "~" && c !== '"' && c !== "\\") || c === " " ? c : "_"))
     .join("");

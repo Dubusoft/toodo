@@ -1,17 +1,21 @@
-// Dori's GitHub REST client: the calls the supervisor used to make through the gh CLI, made with the toodo.dev GitHub
-// App's short-lived installation tokens instead. Each operation asks the token provider for one token of the purpose
-// its permissions need (reads `observe`, writes their own purpose), sends its requests to api.github.com only, and
-// answers in the `ghJson` shape (`ok`/`value`, or `error`/`code`/`status`) without ever throwing or echoing a token.
+// Dori's GitHub REST client: every GitHub read and write the supervisor makes, each request one `gh api` call on this
+// host with the account gh is signed in to (runtime/gh.ts). gh holds the credentials, so no token passes through here.
+// Requests go to api.github.com only, are sent once, and answer with a `GitHubResult` (`ok`/`value`, or
+// `error`/`code`/`status`) without ever throwing.
 import type {
-  GitHubApi, GitHubConditional, GitHubMergeResult, GitHubPull, GitHubResult, GitHubRollupItem, GitHubTokenPurpose, GitHubTokens,
+  GitHubApi, GitHubConditional, GitHubMergeResult, GitHubPull, GitHubResult, GitHubRollupItem,
 } from "./github-types.ts";
-import { errLine, oneLine } from "./line-text.ts";
+import { oneLine } from "./line-text.ts";
+import { RUN_TIMEOUT_CODE, type Runner } from "./run.ts";
+import { ghProblem, ghSignInFix, runGh } from "./runtime/gh.ts";
 
 /** The only origin requests go to; a paging link elsewhere is refused. */
 const ORIGIN = "https://api.github.com";
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** How many pages of check runs a head commit may have before the read gives up rather than loop on. */
 const MAX_PAGES = 20;
+/** How many recent pull requests hasOutsideChecks looks at. */
+const RECENT_PULLS = 5;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA = /^[0-9a-f]{40}$/i;
 /** A branch name as a request may carry it: no whitespace or control characters, and no `:` (git refuses it too). */
@@ -62,20 +66,62 @@ const repoUrl = (repo: string, path: string): URL | undefined => {
   return pathname === root || pathname.startsWith(`${root}/`) || /^\/repositories\/\d+(\/|$)/.test(pathname) ? url : undefined;
 };
 
-/** GitHub's refusal as one line: its `message` (at most 160 characters) and the HTTP status. */
+/**
+ * GitHub's refusal as one line: its `message` and the details of its `errors` array (a string item as is, an object
+ * item by its `message`, else its `code` and `field`), together at most 160 characters, and the HTTP status.
+ */
 const refusal = (text: string, status: number): string => {
   let message: string | undefined;
+  let details: string[] = [];
   try {
-    message = str(obj(JSON.parse(text))?.message);
+    const body = obj(JSON.parse(text));
+    message = str(body?.message);
+    details = (Array.isArray(body?.errors) ? body.errors as unknown[] : []).map((item) => {
+      const e = obj(item);
+      if (!e) return str(item) ?? "";
+      const note = str(e.message);
+      if (note) return note;
+      const code = str(e.code);
+      const field = str(e.field);
+      return code && field ? `${code} (${field})` : code ?? field ?? "";
+    }).filter((detail) => detail.trim() !== "");
   } catch {
     message = undefined;
   }
-  const line = oneLine(message ?? "", 160);
+  const head = message ?? "";
+  const line = oneLine(details.length ? `${head}${head ? ": " : ""}${details.join("; ")}` : head, 160);
   return line ? `${line} (HTTP ${status})` : `github answered HTTP ${status}`;
 };
 
 /** The `rel="next"` target of a Link header. */
-const nextLink = (link: string | null): string | undefined => link?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
+const nextLink = (link: string | undefined): string | undefined => link?.match(/<([^>]+)>\s*;\s*rel="next"/)?.[1];
+
+/**
+ * What `gh api --include` printed: the status line, the headers (names lower-cased) up to the blank line, and the body
+ * exactly as sent. Undefined when it printed no status line, so GitHub never answered.
+ */
+const parseIncluded = (out: string): { readonly status: number; readonly headers: ReadonlyMap<string, string>; readonly body: string } | undefined => {
+  const first = /^HTTP\/[\d.]+ (\d{3})[^\r\n]*(?:\r?\n|$)/.exec(out);
+  if (!first) return undefined;
+  const headers = new Map<string, string>();
+  let at = first[0].length;
+  while (at < out.length) {
+    const end = out.indexOf("\n", at);
+    const line = out.slice(at, end < 0 ? out.length : end).trimEnd();
+    at = end < 0 ? out.length : end + 1;
+    if (line === "") break;
+    const colon = line.indexOf(":");
+    if (colon > 0) headers.set(line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return { status: Number(first[1]), headers, body: out.slice(at) };
+};
+
+/**
+ * An api.github.com URL as gh's endpoint argument, relative to the API root. gh fills `:owner`, `:repo`, `:branch` and
+ * `{...}` in an endpoint from the current directory's repository, so those characters go percent-encoded.
+ */
+const endpoint = (url: URL): string =>
+  `${url.pathname}${url.search}`.slice(1).replace(/[:{}]/g, encodeURIComponent);
 
 /**
  * A REST pull request (one read or one list item) in gh's shape. A list item has no `merged` field, so there a set
@@ -130,81 +176,49 @@ const toStatusContext = (v: unknown): GitHubRollupItem | undefined => {
 };
 
 /**
- * GitHub's REST API over the installation tokens `tokens` hands out. `fetch` is the transport (tests pass a fake) and
- * `timeoutMs` bounds each request; a timeout answers with code 124.
+ * GitHub's REST API over the gh CLI that `run` starts. `timeoutMs` bounds each request; a timeout answers with code
+ * 124.
  */
-export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fetch?: typeof fetch; readonly timeoutMs?: number }): GitHubApi => {
-  const send = deps.fetch ?? fetch;
+export const makeGitHubApi = (deps: { readonly run: Runner; readonly timeoutMs?: number }): GitHubApi => {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   /**
-   * The requests of one operation on `repo`, all under one token of `purpose`. When a read is refused with 401 (the
-   * token expired or was revoked meanwhile) the provider is asked once more and the request sent once more; a write is
-   * never sent twice.
+   * One request as one `gh api` call, the JSON body on its stdin. gh exits non-zero on a 304 and on every refusal but
+   * still prints the answer, so the printed status decides; a failed exit after a 2xx status means the answer was cut
+   * short.
    */
-  const session = (repo: string, purpose: GitHubTokenPurpose) => {
-    let token: string | undefined;
-    let refreshed = false;
-
-    const mint = async (): Promise<Failure | undefined> => {
-      const t = await deps.tokens(repo, purpose);
-      if (!t.ok) return refuse(`github token unavailable: ${t.error}`);
-      token = t.token;
-      return undefined;
-    };
-    const scrub = (text: string): string => token ? text.split(token).join("[token]") : text;
-
-    const attempt = async (method: string, url: string, body: unknown, ask: Ask): Promise<Answer> => {
-      const what = `github ${method} ${new URL(url).pathname}`;
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${token}`,
-        Accept: ask.accept ?? "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "Toodo-Dori",
-      };
-      if (body !== undefined) headers["Content-Type"] = "application/json";
-      if (ask.etag !== undefined) headers["If-None-Match"] = ask.etag;
-      let res: Response;
-      let text: string;
-      try {
-        res = await send(url, {
-          method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "error",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        text = await res.text();
-      } catch (e) {
-        if ((obj(e) ?? (e instanceof Error ? e : undefined))?.name === "TimeoutError") {
-          return refuse(`${what} timed out after ${timeoutMs} ms`, 124);
-        }
-        return refuse(scrub(`${what} failed: ${errLine(e, 160)}`));
-      }
-      if (ask.etag !== undefined && res.status === 304) return { ok: true, value: undefined, status: 304 };
-      if (!res.ok) return refuse(scrub(refusal(text, res.status)), 1, res.status);
-      const meta = { status: res.status, etag: res.headers.get("etag") ?? undefined, next: nextLink(res.headers.get("link")) };
-      if (ask.raw) return { ok: true, value: text, ...meta };
-      try {
-        return { ok: true, value: JSON.parse(text), ...meta };
-      } catch {
-        return refuse(scrub(`${what} answered no JSON: ${oneLine(text, 160) || "(empty)"}`), 0, res.status);
-      }
-    };
-
-    return async (method: string, url: string, body?: unknown, ask: Ask = {}): Promise<Answer> => {
-      if (token === undefined) {
-        const failed = await mint();
-        if (failed) return failed;
-      }
-      const first = await attempt(method, url, body, ask);
-      if (first.ok || first.status !== 401 || purpose !== "observe" || refreshed) return first;
-      refreshed = true;
-      const failed = await mint();
-      return failed ?? attempt(method, url, body, ask);
-    };
+  const call = async (method: string, address: string, body?: unknown, ask: Ask = {}): Promise<Answer> => {
+    const url = new URL(address);
+    const what = `github ${method} ${url.pathname}`;
+    const ran = await runGh(deps.run, [
+      "api", "--hostname", "github.com", "--include", "--method", method,
+      "-H", `Accept: ${ask.accept ?? "application/vnd.github+json"}`, "-H", "X-GitHub-Api-Version: 2022-11-28",
+      ...(ask.etag === undefined ? [] : ["-H", `If-None-Match: ${ask.etag}`]),
+      endpoint(url), ...(body === undefined ? [] : ["--input", "-"]),
+    ], { timeoutMs, raw: true, ...(body === undefined ? {} : { stdin: JSON.stringify(body) }) });
+    const res = parseIncluded(ran.out);
+    if (!res) {
+      if (ran.code === RUN_TIMEOUT_CODE) return refuse(`${what} timed out after ${timeoutMs} ms`, RUN_TIMEOUT_CODE);
+      const problem = ghProblem(ran);
+      return refuse(problem.reason === "unreachable" ? `${what} failed: ${problem.detail}` : `gh is not ready: ${problem.fix}`);
+    }
+    const { status, headers, body: text } = res;
+    if (ask.etag !== undefined && status === 304) return { ok: true, value: undefined, status };
+    if (status === 401) return refuse(`${refusal(text, status)}: ${ghSignInFix()}`, 1, status);
+    if (status < 200 || status > 299) return refuse(refusal(text, status), 1, status);
+    // gh exits 0 on a complete 2xx answer: a failure after the status line means the body was cut short.
+    if (ran.code !== 0) return refuse(`${what} failed: ${ghProblem(ran).detail}`);
+    const meta = { status, etag: headers.get("etag"), next: nextLink(headers.get("link")) };
+    if (ask.raw) return { ok: true, value: text, ...meta };
+    try {
+      return { ok: true, value: JSON.parse(text), ...meta };
+    } catch {
+      return refuse(`${what} answered no JSON: ${oneLine(text, 160) || "(empty)"}`, 0, status);
+    }
   };
-  type Call = ReturnType<typeof session>;
 
   /** The head commit's check runs (every page) and commit statuses, as gh's statusCheckRollup items. */
-  const rollup = async (call: Call, repo: string, sha: string): Promise<GitHubResult<readonly GitHubRollupItem[]>> => {
+  const rollup = async (repo: string, sha: string): Promise<GitHubResult<readonly GitHubRollupItem[]>> => {
     const items: GitHubRollupItem[] = [];
     let url: string | undefined = `${ORIGIN}/repos/${repo}/commits/${sha}/check-runs?per_page=100`;
     for (let page = 0; url !== undefined; page++) {
@@ -235,9 +249,9 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     return { ok: true, value: items };
   };
 
-  /** One observe-token GET of `path` under `repos/{repo}` read as JSON, or as text with `ask.raw`. */
+  /** One GET of `path` under `repos/{repo}` read as JSON, or as text with `ask.raw`. */
   const read = (repo: string, path: string, ask?: Ask): Promise<Answer> =>
-    session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}/${path}`, undefined, ask);
+    call("GET", `${ORIGIN}/repos/${repo}/${path}`, undefined, ask);
 
   /** The string at `pick(value)` of an answer, or a wrong-shape refusal naming `what`. */
   const text = (r: Answer, what: string, pick: (value: unknown) => unknown = (v) => v): GitHubResult<string> => {
@@ -258,14 +272,13 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     pull: async (repo, number, opts) => {
       const bad = badRepo(repo) ?? badNumber(number);
       if (bad) return bad;
-      const call = session(repo, "observe");
       const r = await call("GET", `${ORIGIN}/repos/${repo}/pulls/${number}`);
       if (!r.ok) return r;
       const pull = toPull(r.value);
       if (!pull) return wrongShape("pull request", r.value);
       if (!opts?.checks) return { ok: true, value: pull };
       if (badSha(pull.headRefOid)) return wrongShape("pull request head", pull.headRefOid);
-      const checks = await rollup(call, repo, pull.headRefOid);
+      const checks = await rollup(repo, pull.headRefOid);
       return checks.ok ? { ok: true, value: { ...pull, statusCheckRollup: checks.value } } : checks;
     },
 
@@ -278,7 +291,7 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
         state, head: `${repo.split("/")[0]}:${head}`, ...opts?.base === undefined ? {} : { base: opts.base },
         sort: "created", direction: "desc", per_page: String(perPage),
       });
-      const r = await session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}/pulls?${query}`);
+      const r = await call("GET", `${ORIGIN}/repos/${repo}/pulls?${query}`);
       if (!r.ok) return r;
       if (!Array.isArray(r.value)) return wrongShape("pull request list", r.value);
       const pulls: GitHubPull[] = [];
@@ -295,7 +308,7 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
       if (bad) return bad;
       const url = repoUrl(repo, path);
       if (!url) return refuse(`invalid path for ${repo}: ${oneLine(path, 160)}`);
-      const r = await session(repo, "observe")("GET", url.href, undefined, etag === undefined ? {} : { etag });
+      const r = await call("GET", url.href, undefined, etag === undefined ? {} : { etag });
       if (!r.ok) return r;
       if (r.status === 304) return { ok: true, value: { status: 304 } };
       if (r.next !== undefined && !r.next.startsWith(`${ORIGIN}/`)) {
@@ -340,7 +353,6 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     openPulls: async (repo) => {
       const bad = badRepo(repo);
       if (bad) return bad;
-      const call = session(repo, "observe");
       const pulls: GitHubPull[] = [];
       let url: string | undefined = `${ORIGIN}/repos/${repo}/pulls?state=open&per_page=100`;
       for (let page = 0; url !== undefined; page++) {
@@ -362,7 +374,7 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     },
 
     defaultBranch: async (repo) =>
-      badRepo(repo) ?? text(await session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}`), "repository", (v) => obj(v)?.default_branch),
+      badRepo(repo) ?? text(await call("GET", `${ORIGIN}/repos/${repo}`), "repository", (v) => obj(v)?.default_branch),
 
     hasActiveWorkflow: async (repo) => {
       const bad = badRepo(repo);
@@ -374,6 +386,30 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
       return { ok: true, value: workflows.some((w) => obj(w)?.state === "active") };
     },
 
+    hasOutsideChecks: async (repo, base, except) => {
+      const bad = badRepo(repo) ?? badRef(base) ?? badNumber(except);
+      if (bad) return bad;
+      const query = new URLSearchParams({ state: "all", base, sort: "created", direction: "desc", per_page: String(RECENT_PULLS + 1) });
+      const list = await read(repo, `pulls?${query}`);
+      if (!list.ok) return list;
+      if (!Array.isArray(list.value)) return wrongShape("pull request list", list.value);
+      const pulls = list.value.map(toPull);
+      for (const pull of pulls.filter((p) => p?.number !== except).slice(0, RECENT_PULLS)) {
+        if (!pull || badSha(pull.headRefOid)) return wrongShape("pull request list", list.value);
+        const r = await read(repo, `commits/${pull.headRefOid}/check-runs?per_page=100`);
+        if (!r.ok) return r;
+        const runs = obj(r.value)?.check_runs;
+        if (!Array.isArray(runs)) return wrongShape("check run list", r.value);
+        if (runs.some((run) => obj(obj(run)?.app)?.slug !== "github-actions")) return { ok: true, value: true };
+        const s = await read(repo, `commits/${pull.headRefOid}/status?per_page=1`);
+        if (!s.ok) return s;
+        const statuses = obj(s.value)?.statuses;
+        if (!Array.isArray(statuses)) return wrongShape("combined status", s.value);
+        if (statuses.length) return { ok: true, value: true };
+      }
+      return { ok: true, value: false };
+    },
+
     branchExists: async (repo, ref) => {
       const bad = badRepo(repo) ?? badRef(ref);
       if (bad) return bad;
@@ -383,21 +419,10 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
       return { ok: true, value: r.value.some((item) => obj(item)?.ref === `refs/heads/${ref}`) };
     },
 
-    createPull: async (repo, request) => {
-      const bad = badRepo(repo) ?? badRef(request.head) ?? badRef(request.base);
-      if (bad) return bad;
-      const r = await session(repo, "pr-create")("POST", `${ORIGIN}/repos/${repo}/pulls`, {
-        title: request.title, head: request.head, base: request.base, body: request.body,
-      });
-      if (!r.ok) return r;
-      const pull = toPull(r.value);
-      return pull ? { ok: true, value: pull } : wrongShape("pull request", r.value);
-    },
-
     mergePull: async (repo, number, sha) => {
       const bad = badRepo(repo) ?? badNumber(number) ?? badSha(sha);
       if (bad) return bad;
-      const r = await session(repo, "merge")("PUT", `${ORIGIN}/repos/${repo}/pulls/${number}/merge`, { merge_method: "merge", sha });
+      const r = await call("PUT", `${ORIGIN}/repos/${repo}/pulls/${number}/merge`, { merge_method: "merge", sha });
       if (!r.ok) return r;
       const m = obj(r.value);
       if (typeof m?.merged !== "boolean") return wrongShape("merge result", r.value);
@@ -408,7 +433,7 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     issueState: async (repo, number) => {
       const bad = badRepo(repo) ?? badNumber(number);
       if (bad) return bad;
-      const r = await session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}/issues/${number}`);
+      const r = await call("GET", `${ORIGIN}/repos/${repo}/issues/${number}`);
       if (!r.ok) return r;
       const state = issueOf(r.value);
       return state ? { ok: true, value: { state } } : wrongShape("issue", r.value);
@@ -417,7 +442,6 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     closeIssue: async (repo, number, comment) => {
       const bad = badRepo(repo) ?? badNumber(number);
       if (bad) return bad;
-      const call = session(repo, "issue-close");
       const issue = `${ORIGIN}/repos/${repo}/issues/${number}`;
       const read = await call("GET", issue);
       if (!read.ok) return read;

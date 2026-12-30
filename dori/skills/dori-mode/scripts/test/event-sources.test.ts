@@ -6,10 +6,10 @@ import { join } from "node:path";
 import * as quota from "../src/claude-quota.ts";
 import { eventClass, resolveEventPolicy } from "../src/event-policy.ts";
 import {
-  EMIT_DIR, EventSources, publicSpec, queueEmit, readSourceStatus, SOURCE_STATUS_FILE, SourceError, SourceSpecs, sourceViews, validateSpec,
+  EMIT_DIR, EventSources, publicSpec, queueEmit, queueReviewSummary, readSourceStatus, SOURCE_STATUS_FILE, SourceError, SourceSpecs, sourceViews, validateSpec,
 } from "../src/event-sources.ts";
 import type { Ran, Runner } from "../src/run.ts";
-import { collectStatus, renderStatus } from "../src/status.ts";
+import { collectStatus, statusText } from "../src/status.ts";
 import { supervise } from "../src/supervise-loop.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { Waits } from "../src/waits.ts";
@@ -69,6 +69,23 @@ test("dori emit: spooled events are journaled once per --id and delivered by the
   await f.sources.tick();
   expect(f.events().filter((event) => event.line.startsWith("DEPLOY "))).toHaveLength(2);
   expect(readSourceStatus(f.dir)?.sources.emit).toMatchObject({ type: "builtin", events: 2, duplicates: 1, lastKind: "DEPLOY", lastEventAt: T0 });
+});
+
+test("a review-summary order is one lead-urgent event, however often it is queued", async () => {
+  const f = fixture({});
+  const order = { period: "week", from: "2026-11-02", to: "2026-11-08", workspaceId: 3, requestedAt: 1_794_190_000 } as const;
+  queueReviewSummary(f.dir, order, T0);
+  queueReviewSummary(f.dir, order, T0 + 1);
+  queueReviewSummary(f.dir, { ...order, workspaceId: null }, T0 + 2);
+  await f.sources.tick();
+  expect(f.events().map((event) => event.id)).toEqual([
+    "review-summary:3:2026-11-02:2026-11-08:1794190000", "review-summary:all:2026-11-02:2026-11-08:1794190000",
+  ]);
+  const line = f.events()[0]!.line;
+  expect(line).toBe("REVIEW_SUMMARY_REQUESTED week 2026-11-02..2026-11-08 workspace=3 requested=1794190000: "
+    + "write the recap summary (references/lead-operations.md, Recap summaries)");
+  expect(eventClass(line)).toBe("lead-urgent");
+  expect(readdirSync(join(f.dir, EMIT_DIR))).toEqual([]);
 });
 
 test("duplicate-only source events leave the status file untouched and their counters persist with the next new event", async () => {
@@ -243,9 +260,9 @@ test("a failing source is isolated: the others keep delivering, it is reported o
   expect(failed[0]).toBe("SOURCE_FAILED bad poll: bad exited 2: boom: no such host; the other sources keep running (dori source list)");
   expect(failed[1]).toStartWith("SOURCE_FAILED missing file: ENOENT");
   const status = await collectStatus({ ...f.deps, run: async () => ok("active") });
-  const text = renderStatus(status);
-  expect(text).toContain("- 소스 bad 실패 (방금부터): bad exited 2: boom: no such host");
-  expect(text).toContain("- 이벤트 소스: github 이벤트 없음, sweeps 이벤트 없음, waits 이벤트 없음, emit 이벤트 없음, toodo 이벤트 없음, bad (poll) 이벤트 없음 실패, good (poll) GOOD 방금, missing (file) 이벤트 없음 실패");
+  const text = statusText(status);
+  expect(text).toContain("\n  source bad failing: 0m ago: bad exited 2: boom: no such host\n");
+  expect(text.split("\n")[0]).toContain("source failing: bad, missing");
   // Recovered: no longer failing, and its last error stays visible.
   broken = false;
   f.clock.at += 5_000;
@@ -265,7 +282,7 @@ test("built-ins record their events and errors through the registry; a source ca
   expect(view.find((s) => s.name === "github")).toMatchObject({ failing: true, lastError: "gh: rate limited" });
   // A built-in failure is shown, not journaled (it reports itself as before).
   expect(f.events().map((event) => event.line)).toEqual(["WAIT_DONE pr-1 merged"]);
-  for (const kind of ["INBOUND", "LANE_DONE_CLAIMED", "WAIT_DONE", "GH_PR", "SOURCE_FAILED", "lower"]) {
+  for (const kind of ["INBOUND", "LANE_DONE_CLAIMED", "WAIT_DONE", "GH_PR", "SOURCE_FAILED", "REVIEW_SUMMARY_REQUESTED", "lower"]) {
     expect(() => queueEmit(f.dir, kind, "x", T0)).toThrow(SourceError);
     expect(() => validateSpec({ name: "x", type: "file", kind, path: "/tmp/x", match: "." })).toThrow(SourceError);
   }

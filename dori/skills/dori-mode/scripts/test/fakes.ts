@@ -1,3 +1,5 @@
+import { fakeGitHubApi } from "./fake-github.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,10 +71,10 @@ export const journalBytes = (stateDir: string): string => [SQLITE_FILE, `${SQLIT
 
 export type World = {
   files?: LaneOutputFiles;
-  prState: string;
-  /** What `gh pr list` answers (a `pr <repo> <branch>` signal read); unset, it answers like `gh pr view`. */
-  prList?: unknown[];
-  issueState: string;
+  prState: GitHubPull["state"];
+  prList?: TestPull[];
+  githubReads: string[];
+  issueState: "OPEN" | "CLOSED";
   aheadCount: string;
   dirty: string;
   screen: string;
@@ -108,13 +110,23 @@ export type World = {
   answer?: CommandResults["lane.answer"] | LaneOpsError;
   /** The runners' live hellos announce lane-answer-v1 (a launch may make a conversation lane); absent: none does. */
   laneAnswer?: boolean;
+  /** The runners' live hellos announce lane-session-fork-v1 (a launch may continue a closed lane); absent: none. */
+  sessionFork?: boolean;
 };
 
 export type OpsEntry = { readonly op: keyof LaneOps; readonly key?: string; readonly args: unknown };
 
 export const WT = "/repo/.wt/demo-lane";
 
-export const newWorld = (): World => ({ prState: "MERGED", issueState: "CLOSED", aheadCount: "0", dirty: "", screen: "❯ ", panes: [], removed: [], calls: [], ops: [] });
+type TestPull = GitHubPull & { readonly statusCheckRollup?: readonly GitHubRollupItem[] };
+
+export const fakePull = (p: Partial<TestPull> = {}): TestPull => ({
+  number: 7, url: "https://github.com/acme/app/pull/7", state: "OPEN", isDraft: false, title: "t", body: "",
+  createdAt: "2026-11-01T00:00:00Z", headRefName: "", headRefOid: "", baseRefName: "", isCrossRepository: false,
+  mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", mergeCommit: null, ...p,
+});
+
+export const newWorld = (): World => ({ githubReads: [], prState: "MERGED", issueState: "CLOSED", aheadCount: "0", dirty: "", screen: "❯ ", panes: [], removed: [], calls: [], ops: [] });
 
 /**
  * The hc CLI over `w.panes` (runtime/hc.ts calls it as `hc --json <verb> ...`): `ls` lists every `hc:` pane as a live
@@ -156,7 +168,7 @@ const fakeHc = (w: World, argv: readonly string[]): Ran => {
 export const fakeRunner = (w: World): Runner => async (argv) => {
   w.calls.push([...argv]);
   const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
-  const [cmd, a1, a2] = argv;
+  const [cmd, a1] = argv;
   if (cmd === "hc") return fakeHc(w, argv.slice(1));
   if (cmd === "git" && argv.includes("worktree") && argv.includes("remove")) {
     const wt = argv.at(-1) ?? "";
@@ -169,9 +181,7 @@ export const fakeRunner = (w: World): Runner => async (argv) => {
   if (cmd === "git" && argv.includes("status")) return ok(w.dirty);
   if (cmd === "git" && argv.includes("rev-list")) return ok(w.aheadCount);
   if (cmd === "git") return ok();
-  if (cmd === "gh" && a1 === "pr" && a2 === "list" && w.prList) return ok(JSON.stringify(w.prList));
-  if (cmd === "gh" && a1 === "pr") return ok(JSON.stringify({ state: w.prState, mergeCommit: w.prState === "MERGED" ? { oid: "abc1234567890" } : null }));
-  if (cmd === "gh" && a1 === "issue") return ok(JSON.stringify({ state: w.issueState }));
+  if (cmd === "gh") throw new Error("unexpected gh invocation");
   if (cmd === "notify") return ok();
   if (cmd === "lane-sandbox" && a1 === "--check") return w.sandboxCheck ?? ok();
   return { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
@@ -231,6 +241,10 @@ export const withState = (root = tmpdir()): { dir: string; done: () => void } =>
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 };
 
+/** How LaneOps.webTerminal fails once the lane's runner found its terminal gone. */
+export const terminalGone = (key: string): LaneOpsError =>
+  new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_QUERY_FAILED q.lane.web-terminal RUNNER_WEB_TERMINAL_GONE ${key}`);
+
 /**
  * A LaneOps over the World: panes from w.panes, screens from w.screens/w.screen, send applies w.onEnterStatus and logs,
  * close drops the pane, git worktree-remove pushes w.removed, inspect derives git facts from w.dirty/w.aheadCount/w.removed
@@ -250,8 +264,14 @@ export const fakeLaneOps = (w: World): LaneOps => {
     files: async (lane) => { record("files", lane.key, {}); down(runnerOf(lane)); return w.files; },
     worktreeJob: (lane) => async (_argv, opts) => { record("worktreeJob", lane.key, { cwd: opts?.cwd }); down(runnerOf(lane)); return { code: 0, out: "", err: "" }; },
     dag: async (lane) => { record("dag", lane.key, {}); down(runnerOf(lane)); return undefined; },
+    sessions: async () => [],
+    outputs: async () => ({ files: [], more: false }),
+    output: async (lane, path) => { throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), `no output ${path}`); },
     conversation: async (lane) => { record("conversation", lane.key, {}); down(runnerOf(lane)); return { entries: [], more: false, state: null }; },
+    toolOutput: async (lane, entry, line) => { record("toolOutput", lane.key, { entry, line }); down(runnerOf(lane)); return { output: null }; },
     dir: async (lane, path) => { record("dir", lane.key, { path }); down(runnerOf(lane)); return { entries: [], more: false }; },
+    commands: async (lane) => { record("commands", lane.key, {}); down(runnerOf(lane)); return []; },
+    commandRun: async (lane, messageId) => { record("commandRun", lane.key, { messageId }); down(runnerOf(lane)); return { outcome: "running" }; },
     answer: async (lane, answer) => {
       record("answer", lane.key, answer); down(runnerOf(lane));
       if (w.answer instanceof LaneOpsError) throw w.answer;
@@ -359,8 +379,9 @@ export const fakeLaneOps = (w: World): LaneOps => {
     kill: async (machine, keys) => { record("kill", undefined, { machine, keys }); down(machineRunner(machine)); return []; },
     observe: async (lane) => { record("observe", lane.key, {}); down(runnerOf(lane)); return statusOf(lane); },
     turn: async (lane) => { record("turn", lane.key, {}); down(runnerOf(lane)); return w.turn; },
-    connected: () => !w.runnerDown,
+    connected: async () => !w.runnerDown,
     laneAnswerSupported: async () => !w.runnerDown && w.laneAnswer === true,
+    sessionForkSupported: async () => !w.runnerDown && w.sessionFork === true,
   };
 };
 
@@ -385,7 +406,7 @@ export const fakeLaneTaskWriter = (fail?: Error): { readonly writer: LaneTaskWri
     if (fail) throw fail;
     return { wrote: true, task: { id: args[0] as number, status: "in_progress", resolution: null, refs: [], notes: [], criteria: [] } };
   };
-  return { writer: { review: call("review"), pause: call("pause"), resume: call("resume"), backToInProgress: call("backToInProgress"), addProgressNote: call("addProgressNote") }, calls };
+  return { writer: { review: call("review"), pause: call("pause"), resume: call("resume"), withdrawResume: call("withdrawResume"), backToInProgress: call("backToInProgress"), addProgressNote: call("addProgressNote") }, calls };
 };
 
 /** A fixture patch split into its config part and its tunables part (keys of BUILT_IN). */
@@ -403,7 +424,23 @@ export const depsFor = (w: World, clock: Clock, stateDir: string, patch: Partial
   const config: DoriConfig = { ...TEST_CONFIG, stateDir, leadCwd: "/repo", worktreeRoot: "/data/repos/worktrees", leadPane: "hc:t1", ...split.config };
   const tunables = testTunables(split.tunables);
   // The local sandbox wrapper is installed unless a test says otherwise (override `which`).
-  return { run: fakeRunner(w), clock, registry: new Registry(stateDir), config, tunables, exists: (path) => !w.removed.includes(path), ops: fakeLaneOps(w),
+  const github = fakeGitHubApi({
+    pull: async (repo, number) => {
+      w.githubReads.push(`pull ${repo} ${number}`);
+      return { ok: true, value: w.prList?.find((p) => p.number === number) ?? fakePull({ number, url: `https://github.com/${repo}/pull/${number}`, state: w.prState,
+        mergeCommit: w.prState === "MERGED" ? { oid: "abc1234567890" } : null }) };
+    },
+    pullsByHead: async (repo, branch, state) => {
+      w.githubReads.push(`head ${repo} ${branch} ${state}`);
+      return { ok: true, value: (w.prList ?? []).filter((p) => p.headRefName === branch &&
+        (state === "all" || (state === "open") === (p.state === "OPEN"))) };
+    },
+    issueState: async (repo, number) => {
+      w.githubReads.push(`issue ${repo} ${number}`);
+      return { ok: true, value: { state: w.issueState } };
+    },
+  });
+  return { github, run: fakeRunner(w), clock, registry: new Registry(stateDir), config, tunables, exists: (path) => !w.removed.includes(path), ops: fakeLaneOps(w),
     newFileRunId: () => {
       const n = (fileRunCounters.get(w) ?? 0) + 1; fileRunCounters.set(w, n);
       return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { beforeAll, beforeEach, vi } from "vitest";
-import { Chat } from "@/components/chat-panel";
+import { Chat, ChatButton } from "@/components/chat-panel";
 import { commands, events, type ChatChannel, type ChatMessage, type ChatThread, type Task } from "@/lib/bindings";
 
 export const mocked = vi.mocked(commands);
@@ -55,7 +55,6 @@ export function thread(id: number, title: string, overrides: Partial<ChatThread>
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,
-    stickyNoteId: null,
     ...overrides,
   };
 }
@@ -81,9 +80,16 @@ export function serve(messages: ChatMessage[], channels = [channel(1, "general")
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: threads });
 }
 
-export function OpenableChat({ onShowTask }: { onShowTask: (id: number) => void }) {
+/** The chat and its button, as the sidebar shows it from `md` up. */
+function OpenableChat({ onShowTask }: { onShowTask: (id: number) => void }) {
   const [open, setOpen] = useState(false);
-  return <Chat open={open} onOpenChange={setOpen} onShowTask={onShowTask} />;
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <Chat open={open} onOpenChange={setOpen} onShowTask={onShowTask} returnFocus={() => button.current} />
+      <ChatButton ref={button} placement="sidebar" open={open} onOpenChange={setOpen} />
+    </>
+  );
 }
 
 export function renderChat(onShowTask: (id: number) => void = () => {}) {

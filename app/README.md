@@ -18,6 +18,13 @@ A link `https://<app>/#host=<hostId>` names the host, at the app of its channel 
 online, and a sign-in on toodo.dev opens the one of the account's primary machine: the host names its app to toodo.dev
 when its relay comes on, which it does by itself while the machine is signed in to toodo.dev.
 
+## Search engines
+
+The app's `index.html` carries `<meta name="robots" content="noindex">`, so search results show the home page,
+`toodo.dev`, and not the app. The Worker answers every path that names no file with that page, on `app.toodo.dev`,
+`dev.toodo.dev`, and any `<name>.toodo.dev` address that still reaches it. Don't block these addresses in a `robots.txt`: a crawler that
+may not fetch the page never reads its `noindex`.
+
 ## Android App Links and iOS Universal Links
 
 The Android and iOS apps (`mobile/android` and `mobile/ios`) handle links on both origins: the app takes the host
@@ -78,6 +85,13 @@ The bundle is signed: the Capgo CLI encrypts it with the private key of the `MOB
 secret, and the app only applies a bundle that the public key in `mobile/capacitor.config.json` (`publicKey`)
 verifies. Its `nativeVersion` (for `production`) is `mobile/package.json`'s version, which every store build that
 changes native code bumps, so an app on an older native build never receives a bundle built for a newer one.
+`mobile/native-version.json` records that version with a fingerprint of the native side (the tracked files of
+`mobile/android` and `mobile/ios`, `mobile/capacitor.config.json`, and the app's `package.json` and lockfile without
+their version). `npm run check-mobile-version` fails when either no longer matches, and the bundle script and the
+`Android` and `iOS` workflows run that check first, so a native change without a new version publishes no bundle
+and makes no store build. `npm run bump:mobile <major|minor|patch|X.Y.Z>` raises the version and records the new
+native side; `node scripts/mobile-version.mjs --record` records it without a new version, a deliberate decision for
+a native change that needs no new store build.
 
 The web app calls `notifyAppReady()` once it has rendered. A bundle that does not within `appReadyTimeout` (10
 seconds) is rolled back to the previous one and kept marked as failed (`autoDeleteFailed: false`): the Worker still

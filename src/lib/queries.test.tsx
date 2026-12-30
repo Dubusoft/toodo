@@ -1,34 +1,30 @@
 import { QueryClient, QueryClientProvider, type QueryKey } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 // First, so the queries below load the mocked bindings.
 import { mocked, mockedEvents } from "@/test/app";
-import type { ChatMessage, ChatPlace, ChatView } from "@/lib/bindings";
+import type { ChatMessage, ChatPlace, ChatView, TasksChanged, WorkspacesChanged } from "@/lib/bindings";
 import { appLanguageKey } from "@/lib/i18n";
-import { queryKeys, useAddGuideline, useChat, useChatChannels, useChatThreads, useServerEvents } from "@/lib/queries";
+import { queryKeys, useChat, useChatChannels, useChatThreads, useServerEvents } from "@/lib/queries";
+import { notify } from "@/lib/task-alerts";
+import { clientId } from "@/web/client-id";
 
-/** The lists of guidelines a client caches: the global one and two workspaces'. */
-const guidelineLists = [queryKeys.guidelines(null), queryKeys.guidelines(1), queryKeys.guidelines(2)];
-
-/** A client holding every list of `guidelineLists`, and which of them are invalidated now. */
-function guidelinesClient() {
-  const client = new QueryClient();
-  for (const key of guidelineLists) client.setQueryData(key, []);
-  const invalidated = () => guidelineLists.map((key) => client.getQueryState(key)?.isInvalidated);
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
-  return { invalidated, wrapper };
-}
+vi.mock("@/lib/task-alerts", async (original) => ({
+  ...(await original<typeof import("@/lib/task-alerts")>()),
+  notify: vi.fn(async () => {}),
+}));
 
 test("a tasks-changed event refetches the tasks, their links, the archive, and reviews", () => {
   const client = new QueryClient();
+  const week = { period: "week" as const, from: "2026-11-02" };
   const changed: QueryKey[] = [
     queryKeys.tasks,
     queryKeys.taskRelations,
     queryKeys.archive,
     queryKeys.review("2026-11-01", "2026-11-30"),
+    queryKeys.reviewSummary(week),
+    queryKeys.reviewSummaryStatus(week),
   ];
   const unchanged: QueryKey[] = [queryKeys.workspaces, queryKeys.reviewSnapshots, queryKeys.chat];
   client.setQueryData(queryKeys.tasks, { pages: [], pageParams: [] });
@@ -36,10 +32,9 @@ test("a tasks-changed event refetches the tasks, their links, the archive, and r
   for (const event of [
     mockedEvents.tasksChanged,
     mockedEvents.workspacesChanged,
-    mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
+    mockedEvents.reviewSummaryChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -57,6 +52,51 @@ test("a tasks-changed event refetches the tasks, their links, the archive, and r
   for (const key of unchanged) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(false);
 });
 
+test("a change made in an app loads the tasks again in the other apps only, without a notification", async () => {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  onTestFinished(() => hasFocus.mockRestore());
+  vi.mocked(notify).mockClear();
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.tasks, { pages: [], pageParams: [] });
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const changed = (payload: TasksChanged) =>
+    act(async () => mockedEvents.tasksChanged.listen.mock.lastCall?.[0]({ event: "tasks-changed", id: 1, payload }));
+
+  await changed({ workspaceId: null, client: clientId });
+  expect(client.getQueryState(queryKeys.tasks)?.isInvalidated).toBe(false);
+
+  await changed({ workspaceId: null, client: "another-app" });
+  expect(client.getQueryState(queryKeys.tasks)?.isInvalidated).toBe(true);
+  expect(notify).not.toHaveBeenCalled();
+
+  await changed({ workspaceId: 1 });
+  expect(notify).toHaveBeenCalledTimes(1);
+});
+
+test("workspaces changed in an app load again in the other apps only", () => {
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.workspaces, []);
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const changed = (payload: WorkspacesChanged) =>
+    mockedEvents.workspacesChanged.listen.mock.lastCall?.[0]({ event: "workspaces-changed", id: 1, payload });
+
+  changed({ client: clientId });
+  expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+
+  changed({ client: "another-app" });
+  expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(true);
+});
+
 test("a chat-changed event refetches the chat and nothing else", () => {
   const client = new QueryClient();
   client.setQueryData(queryKeys.chat, { pages: [], pageParams: [] });
@@ -64,10 +104,9 @@ test("a chat-changed event refetches the chat and nothing else", () => {
   for (const event of [
     mockedEvents.tasksChanged,
     mockedEvents.workspacesChanged,
-    mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
+    mockedEvents.reviewSummaryChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -81,6 +120,58 @@ test("a chat-changed event refetches the chat and nothing else", () => {
 
   expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(true);
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+});
+
+test("a review-summary-changed event refetches the summaries and what was asked of the lead, and nothing else", () => {
+  const client = new QueryClient();
+  const week = { period: "week" as const, from: "2026-11-02" };
+  const changed: QueryKey[] = [
+    queryKeys.reviewSummary(week),
+    queryKeys.reviewSummaryStatus(week),
+    queryKeys.reviewSummary({ ...week, workspaceId: 1 }),
+  ];
+  const unchanged: QueryKey[] = [queryKeys.review("2026-11-02", "2026-11-08"), queryKeys.reviewTimeZone, queryKeys.workspaces];
+  for (const key of [...changed, ...unchanged]) client.setQueryData(key, null);
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+
+  mockedEvents.reviewSummaryChanged.listen.mock.lastCall?.[0]({
+    event: "review-summary-changed",
+    id: 3,
+    payload: { workspaceId: null, from: "2026-11-02", to: "2026-11-08" },
+  });
+
+  for (const key of changed) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(true);
+  for (const key of unchanged) expect(client.getQueryState(key)?.isInvalidated, JSON.stringify(key)).toBe(false);
+});
+
+test("a change to the chat, and coming back, clear settled notifications", async () => {
+  localStorage.setItem("toodo-server-token", "device-token");
+  const getNotifications = vi.fn(async () => []);
+  Object.defineProperty(navigator, "serviceWorker", {
+    configurable: true,
+    value: { getRegistration: async () => ({ getNotifications }) },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(navigator, "serviceWorker");
+    localStorage.clear();
+  });
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient();
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+
+  mockedEvents.chatChanged.listen.mock.lastCall?.[0]({ event: "chat-changed", id: 1, payload: null });
+  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(1));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(getNotifications).toHaveBeenCalledTimes(2));
 });
 
 test.each([
@@ -107,7 +198,7 @@ test.each([
   ];
   const thread = {
     id: 5, channelId: 2, taskId: 7, title: "Ship", status: "open" as const, createdAt: 1, closedAt: null,
-    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, awaitingQuestion: null, stickyNoteId: null,
+    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, awaitingQuestion: null,
   };
   mocked.listChat.mockClear().mockResolvedValue({ status: "ok", data: page });
   mocked.markChatRead.mockClear();
@@ -144,83 +235,15 @@ test.each([
   expect(opened.result.current.isFetching).toBe(false);
 });
 
-test("a sticky-notes-changed event refetches the open and past notes and not the chat", () => {
-  const client = new QueryClient();
-  client.setQueryData(queryKeys.openStickyNotes, []);
-  client.setQueryData(queryKeys.closedStickyNotes, { pages: [], pageParams: [] });
-  client.setQueryData(queryKeys.chat, { pages: [], pageParams: [] });
-  for (const event of [
-    mockedEvents.tasksChanged,
-    mockedEvents.workspacesChanged,
-    mockedEvents.guidelinesChanged,
-    mockedEvents.chatChanged,
-    mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
-  ]) {
-    event.listen.mockResolvedValue(() => {});
-  }
-  renderHook(() => useServerEvents(), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
-  });
-
-  mockedEvents.stickyNotesChanged.listen.mock.lastCall?.[0]({ event: "sticky-notes-changed", id: 3, payload: null });
-
-  expect(client.getQueryState(queryKeys.openStickyNotes)?.isInvalidated).toBe(true);
-  expect(client.getQueryState(queryKeys.closedStickyNotes)?.isInvalidated).toBe(true);
-  expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(false);
-});
-
-test("a guidelines-changed event refetches its workspace's guidelines, and every list for a global one", () => {
-  const { invalidated, wrapper } = guidelinesClient();
-  for (const event of [
-    mockedEvents.tasksChanged,
-    mockedEvents.workspacesChanged,
-    mockedEvents.guidelinesChanged,
-    mockedEvents.chatChanged,
-    mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
-  ]) {
-    event.listen.mockResolvedValue(() => {});
-  }
-  renderHook(() => useServerEvents(), { wrapper });
-
-  const onGuidelinesChanged = mockedEvents.guidelinesChanged.listen.mock.lastCall?.[0];
-  onGuidelinesChanged?.({ event: "guidelines-changed", id: 1, payload: { workspaceId: 1 } });
-  expect(invalidated()).toEqual([false, true, false]);
-
-  onGuidelinesChanged?.({ event: "guidelines-changed", id: 2, payload: { workspaceId: null } });
-  expect(invalidated()).toEqual([true, true, true]);
-});
-
-test("a guideline added to a workspace refetches its list, and a global one every list", async () => {
-  const added = { kind: "rule" as const, effect: "unrated" as const, createdAt: 1700000000, updatedAt: 1700000000 };
-  mocked.addGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 1, workspaceId: 2, body: "Run the tests." } });
-  mocked.addGlobalGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 2, workspaceId: null, body: "Write English." } });
-  const { invalidated, wrapper } = guidelinesClient();
-  const { result } = renderHook(() => useAddGuideline(), { wrapper });
-
-  await result.current.mutateAsync({ workspaceId: 2, kind: "rule", body: "Run the tests." });
-  expect(mocked.addGuideline).toHaveBeenLastCalledWith({ workspaceId: 2, kind: "rule", body: "Run the tests." });
-  expect(mocked.addGlobalGuideline).not.toHaveBeenCalled();
-  expect(invalidated()).toEqual([false, false, true]);
-
-  await result.current.mutateAsync({ workspaceId: null, kind: "rule", body: "Write English." });
-  expect(mocked.addGlobalGuideline).toHaveBeenLastCalledWith({ kind: "rule", body: "Write English." });
-  expect(invalidated()).toEqual([true, true, true]);
-});
-
 test("an app-language-changed event takes each language set elsewhere", () => {
   const client = new QueryClient();
   client.setQueryData(appLanguageKey, null);
   for (const event of [
     mockedEvents.tasksChanged,
     mockedEvents.workspacesChanged,
-    mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
-    mockedEvents.stickyNotesChanged,
+    mockedEvents.reviewSummaryChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }

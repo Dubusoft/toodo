@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readAwaitingReply, recordAwaitingReply } from "../src/inbox.ts";
 import { LaunchError, validateThreadBinding } from "../src/launch.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { toodoChatMain } from "../src/toodo-chat-cli.ts";
@@ -94,6 +95,7 @@ const threadServer = () => {
     const payload = params.name === "list_threads" ? threads.map((t) => ({ ...t, awaitingAt: null }))
       : params.name === "get_task" ? tasks[params.arguments.id as number]
       : params.name === "reply_in_chat" ? { id: 99, author: "agent", channelId: 1, threadId: params.arguments.thread_id, body: params.arguments.body, attachments: [] }
+      : params.name === "set_typing" ? {}
       : undefined;
     if (payload === undefined) return new Response(`Unexpected MCP tool ${params.name}`, { status: 400 });
     return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
@@ -102,14 +104,18 @@ const threadServer = () => {
   return { tools, url: server.url.origin };
 };
 
-const sendTo = (url: string, to: string, handles?: string) => {
+const newState = () => {
   const state = withState();
   cleanup.push(state.done);
+  return state;
+};
+
+const sendTo = (url: string, to: string, handles?: string, { state = newState(), extra = [] as readonly string[] } = {}) => {
   const tokenFile = join(state.dir, "mcp-token");
   writeFileSync(tokenFile, "tok\n");
   const deps = depsFor(newWorld(), fakeClock(2_000), state.dir, {});
   const flow = { ...deps, tunables: { ...deps.tunables, toodoWriter: { url, tokenFile } } };
-  return toodoChatMain(["send", "--force"], {
+  return toodoChatMain(["send", "--force", ...extra], {
     flow,
     opt: (name) => ({ to, text: "검색 정렬을 확인해 주세요 (#11)", handles })[name as "to"],
     need: (name) => { throw Error(`unexpected option ${name}`); },
@@ -134,6 +140,20 @@ test("a done task's open thread takes only answers to the owner's messages", asy
   expect(await sendTo(s.url, "toodo:thread/42", "7")).toBe(0);
   expect(await sendTo(s.url, "toodo:thread/41")).toBe(0);
   expect(s.tools.filter((t) => t === "reply_in_chat")).toHaveLength(2);
+});
+
+test("a post with --more leaves the owner's messages there awaiting the answer and the typing dots on; the last one ends it", async () => {
+  const s = threadServer();
+  const state = newState();
+  recordAwaitingReply(state.dir, [{ ref: "toodo:thread/41", id: 7 }, { ref: "toodo:channel/1", id: 8 }], 1_000);
+  const awaiting = () => readAwaitingReply(state.dir).map((e) => e.id);
+  expect(await sendTo(s.url, "toodo:thread/41", "7", { state, extra: ["--more"] })).toBe(0);
+  expect(awaiting()).toEqual(["toodo-chat:7", "toodo-chat:8"]);
+  // The post stops the dots at the server, so they are set after it.
+  expect(s.tools.slice(-2)).toEqual(["reply_in_chat", "set_typing"]);
+  expect(await sendTo(s.url, "toodo:thread/41", "7", { state })).toBe(0);
+  expect(awaiting()).toEqual(["toodo-chat:8"]);
+  expect(s.tools.at(-1)).toBe("reply_in_chat");
 });
 
 test("a lane is bound only to an open thread of an unfinished task, or to its own task's thread", async () => {

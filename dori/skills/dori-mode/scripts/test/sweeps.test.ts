@@ -24,19 +24,19 @@ afterEach(() => state.done());
 
 const working: Lane = { key: "quiet-lane", title: "quiet", thread: "chat:team/9", pane: "w:p7", brief: "/b.md", done: "merged acme/app#1", openedAt: new Date(T0).toISOString(), lastReplyAt: T0 };
 
-test("a lane silent past the nudge time is nudged on its schedule, and a [REPORT] line on its screen is never posted for it", async () => {
+test("a lane silent past idleEscalateMin is escalated on its schedule, never typed into, and a [REPORT] line on its screen is never posted for it", async () => {
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "pi", agent_status: "idle" }];
   const deps = (ms: number) => depsFor(world, fakeClock(ms), state.dir, { hooks: { threadReply: ["notify", "{thread}", "{text}"] } });
   await deps(T0).registry.write(working);
   world.screen = "noise\n[REPORT] quiet-lane | milestone | tests green on /home/test/repo, PR open\n❯ ";
-  expect(await freshnessTick(deps(T0 + 9 * MIN))).toEqual([]);
-  expect((await freshnessTick(deps(T0 + 10 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
-  expect(await freshnessTick(deps(T0 + 11 * MIN))).toEqual([]);
-  expect(await freshnessTick(deps(T0 + 19 * MIN))).toEqual([]);
-  expect((await freshnessTick(deps(T0 + 20 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
-  expect(await freshnessTick(deps(T0 + 26 * MIN))).toEqual([]);
+  expect(await freshnessTick(deps(T0 + 29 * MIN))).toEqual([]);
+  expect((await freshnessTick(deps(T0 + 30 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
+  expect(await freshnessTick(deps(T0 + 31 * MIN))).toEqual([]);
+  expect(await freshnessTick(deps(T0 + 89 * MIN))).toEqual([]);
+  expect((await freshnessTick(deps(T0 + 90 * MIN))).map((a) => a.kind)).toEqual(["idle-escalate"]);
+  expect(await freshnessTick(deps(T0 + 96 * MIN))).toEqual([]);
   expect(world.calls.find((c) => c[0] === "notify")).toBeUndefined();
-  expect(sent(world)).toHaveLength(2);
+  expect(sent(world)).toEqual([]);
 });
 
 test("a stopped agent pane is reported once per hour and the lead pane is never reported", async () => {
@@ -275,6 +275,6 @@ test("the session id is read from --session, then a child's environment, then th
   expect((await resolveSession("hc:t1", "/repo", flagged, { run: fake({}), sessionsDir: "/s" })).via).toBe("argv");
   expect((await resolveSession("hc:t1", "/repo", table, { run: fake({ "ps eww -o pid=,command= -p 12": "12 bun mcp PI_SESSION_ID=01a11440-ee81-7f90-b2ed-dcc7d51a0adf X=1" }), sessionsDir: "/s" })).id).toBe("01a11440-ee81-7f90-b2ed-dcc7d51a0adf");
   const listDir = () => ["2026-01-01T09-00-00-000Z_01a10000-0000-7000-8000-000000000000.jsonl", "2026-01-01T12-00-02-113Z_01a11440-ee81-7f90-b2ed-dcc7d51a0adf.jsonl"];
-  const byStart = await resolveSession("hc:t1", "/repo", table, { run: fake({ "ps eww": "bun mcp X=1", "ps -o lstart=": "Thu Jan  1 12:00:01 2026 GMT" }), sessionsDir: "/s", listDir });
+  const byStart = await resolveSession("hc:t1", "/repo", table, { run: fake({ "ps eww": "bun mcp X=1", "env LC_ALL=C ps -o lstart=": "Thu Jan  1 12:00:01 2026 GMT" }), sessionsDir: "/s", listDir });
   expect(byStart).toEqual({ id: "01a11440-ee81-7f90-b2ed-dcc7d51a0adf", via: "start-time", pid: 11 });
 });

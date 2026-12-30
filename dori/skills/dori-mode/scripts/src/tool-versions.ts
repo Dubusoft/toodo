@@ -1,16 +1,25 @@
-// The versions of the tools a Dori host needs (hc, omo) and of git and gh (with gh's sign-in state), as Settings >
-// Dori shows them: read on the supervisor host by the supervisor and on a worker by its runner
-// (`q.machine.observe` with `tools`).
+// The versions of the tools a Dori host needs (hc, omo), and git and gh with their GitHub sign-ins, as Settings > Agent
+// shows them: read on the supervisor host by the supervisor and on a worker by its runner (`q.machine.observe` with
+// `tools`).
 import type { Runner } from "./run.ts";
+import { gitAuth } from "./runner/git-transport.ts";
+import { ghAuth } from "./runtime/gh.ts";
 import { hcVersion } from "./runtime/hc.ts";
 
 export type ToolVersions = { readonly hc: string | null; readonly omo: string | null };
 
-/** git and gh on a machine (src/lib/machines.ts MachineGit; not imported, to keep the web app's types out of the runner bundle). */
-export type GitTools = { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
+/**
+ * git on a machine (src/lib/machines.ts MachineGit; not imported, to keep the web app's types out of the runner
+ * bundle). `ghAuth`: whether gh is signed in to github.com, null when gh is missing or GitHub could not be asked.
+ * `pushAuth`: whether git has an https sign-in for github.com there, which the lanes push with; null when git is
+ * missing.
+ */
+type GitTools = {
+  readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null; readonly pushAuth: boolean | null;
+};
 
 /** omo's version (`omo 5.1.84 (engine: ...)` -> 5.1.84), or undefined when omo is not on the PATH or fails. */
-export const omoVersion = async (run: Runner): Promise<string | undefined> => {
+const omoVersion = async (run: Runner): Promise<string | undefined> => {
   const r = await run(["omo", "--version"]).catch(() => undefined);
   return r?.code === 0 ? /^omo (\S+)/.exec(r.out.trim())?.[1] : undefined;
 };
@@ -20,16 +29,33 @@ export const toolVersions = async (run: Runner): Promise<ToolVersions> => {
   return { hc: hc ?? null, omo: omo ?? null };
 };
 
-/** The version `<tool> --version` prints (`git version 2.39.5 (Apple Git-154)` -> 2.39.5), or null when it is missing or fails. */
-const versionOf = async (run: Runner, tool: "git" | "gh"): Promise<string | null> => {
-  const r = await run([tool, "--version"]).catch(() => undefined);
-  return r?.code === 0 ? /^(?:git|gh) version (\S+)/.exec(r.out.trim())?.[1] ?? null : null;
+/**
+ * git's version, as `git --version` prints it (`git version 2.39.5 (Apple Git-154)` -> 2.39.5), or null when git is
+ * missing or fails.
+ */
+const gitVersion = async (run: Runner): Promise<string | null> => {
+  const r = await run(["git", "--version"]).catch(() => undefined);
+  return r?.code === 0 ? (/^git version (\S+)/.exec(r.out.trim())?.[1] ?? null) : null;
 };
 
-/** git's and gh's versions and whether gh is signed in to GitHub (`gh auth status` exits 0; null when gh is not installed). */
+/** gh's version (`gh version 2.63.0 (2024-11-27)` -> 2.63.0), or null when gh is missing or fails. */
+export const ghVersion = async (run: Runner): Promise<string | null> => {
+  const r = await run(["gh", "--version"]).catch(() => undefined);
+  return r?.code === 0 ? (/^gh version (\S+)/.exec(r.out.trim())?.[1] ?? null) : null;
+};
+
+const ghSignedIn = async (run: Runner): Promise<boolean | null> => {
+  const auth = await ghAuth(run);
+  if (auth.ok) return true;
+  return auth.reason === "signed-out" ? false : null;
+};
+
+/** git and gh with their sign-ins. */
 export const gitTools = async (run: Runner): Promise<GitTools> => {
-  const [git, gh] = await Promise.all([versionOf(run, "git"), versionOf(run, "gh")]);
-  if (gh === null) return { git, gh, ghAuth: null };
-  const auth = await run(["gh", "auth", "status"]).catch(() => undefined);
-  return { git, gh, ghAuth: auth?.code === 0 };
+  const [git, gh] = await Promise.all([gitVersion(run), ghVersion(run)]);
+  const [signedIn, pushAuth] = await Promise.all([
+    gh === null ? null : ghSignedIn(run),
+    git === null ? null : gitAuth(run).then((auth) => auth.ok),
+  ]);
+  return { git, gh, ghAuth: signedIn, pushAuth };
 };

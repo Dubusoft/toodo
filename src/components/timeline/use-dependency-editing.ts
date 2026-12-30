@@ -6,7 +6,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { useAddDependency, useRemoveDependency } from "@/lib/queries";
 import { dependencyEditableStatuses, edgeId, type DependencyEdge } from "@/lib/task-graph";
 
-export type Dependency = { id: TaskId; dependsOn: TaskId };
+type Dependency = { id: TaskId; dependsOn: TaskId };
 
 /** A failed change to the dependency from `source` to `target`, with the error that failed it. */
 type DependencyError = {

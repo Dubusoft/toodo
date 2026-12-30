@@ -2,20 +2,29 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
 import {
+  CLIENT_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
   LANE_WATCH_SCROLL_MAX_LINES,
+  type LaneEnd,
+  type LaneEndCause,
+  type LaneEnded,
+  type LaneEndReply,
+  type LaneMachinesReply,
+  type LaneMachinesRequest,
   type LaneTerminalEvent,
   type LaneTerminalOutput,
   type LaneTerminalReply,
   type LaneTerminalRequest,
   type ManualLaneDiscardReply,
-  type ManualLaneEnd,
-  type ManualLaneEndReply,
   type ManualLaneStageReply,
+  type TaskLanesReply,
+  type TaskLanesRequest,
 } from "../../../src/lib/api.ts";
+import { type TaskId, taskId } from "../domain/model.ts";
 import { remoteClient } from "./auth.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
-import { type LaneBridge, manualLaneKey } from "./lane-terminal.ts";
+import { type LaneBridge } from "./lane-terminal.ts";
+import { manualLaneKey } from "./manual-lane.ts";
 import { createHandler } from "./server.ts";
 
 const REQUEST = "req-0001-abcdef";
@@ -24,22 +33,48 @@ class FakeLanes {
   stageReply: (task: number, requestId: string) => Promise<ManualLaneStageReply> =
     async (task, requestId) => ({ outcome: "staged", laneKey: manualLaneKey(task, requestId) });
   discardReply: ManualLaneDiscardReply = { outcome: "closed" };
-  endReply: (end: ManualLaneEnd) => Promise<ManualLaneEndReply> = async () => ({ outcome: "ended" });
+  /** The task the supervisor says ends with the next lane the owner ends. */
+  endedTask: number | null = null;
+  endReply: (end: LaneEnd) => Promise<LaneEndReply> = async ({ laneKey }) => {
+    this.ended({ laneKey, task: this.endedTask }, "owner");
+    return { outcome: "ended" };
+  };
   terminalReply: (request: LaneTerminalRequest) => LaneTerminalReply = (request) => (request.op === "check" ? { ok: true, gen: 3 } : { ok: true });
+  /** What the supervisor answers about a task's lanes, and what it was asked. */
+  taskReply: () => Promise<TaskLanesReply> = async () => ({ outcome: "none" });
+  readonly moved: TaskLanesRequest[] = [];
   readonly staged: number[] = [];
+  /** The workspaces a lane without a task was asked for in. */
+  readonly opened: number[] = [];
+  openReply: (workspace: number) => ManualLaneStageReply = (workspace) => ({ outcome: "staged", laneKey: `ws-${workspace}-0123456789` });
+  /** The machine each of `opened` was asked for on, `undefined` where Dori was to place it. */
+  readonly picked: (string | undefined)[] = [];
+  machinesReply: (request: LaneMachinesRequest) => Promise<LaneMachinesReply> = async ({ workspaces }) => ({
+    ok: true, workspaces: workspaces.map(({ id }) => ({ workspace: id, machine: "local", machines: [{ label: "local", blocked: null }] })),
+  });
   readonly discarded: string[] = [];
   readonly terminal: LaneTerminalRequest[] = [];
   readonly #listeners = new Set<(output: LaneTerminalOutput) => void>();
-  readonly #ended = new Set<(end: ManualLaneEnd, cause: "owner" | "exited") => void>();
+  readonly #ended = new Set<(ended: LaneEnded, cause: LaneEndCause) => void>();
 
   readonly bridge: LaneBridge = {
-    stage: (request) => {
+    stage: async (request) => {
+      if ("workspace" in request) {
+        this.opened.push(request.workspace);
+        this.picked.push(request.machine);
+        return this.openReply(request.workspace);
+      }
       this.staged.push(request.task);
       return this.stageReply(request.task, request.requestId);
     },
+    machines: (request) => this.machinesReply(request),
     discard: async (request) => {
       this.discarded.push(request.laneKey);
       return this.discardReply;
+    },
+    ofTask: (request) => {
+      this.moved.push(request);
+      return this.taskReply();
     },
     end: (request) => this.endReply(request),
     onEnded: (listener) => {
@@ -51,7 +86,10 @@ class FakeLanes {
       return this.terminalReply(request);
     },
     conversation: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" }),
+    commands: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot list commands" }),
+    toolOutput: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no tool output" }),
     dir: async () => ({ ok: false, code: "unavailable", error: "the terminal tests read no folder" }),
+    file: async () => ({ ok: false, code: "unavailable", error: "the terminal tests attach no file" }),
     send: async () => ({ ok: false, code: "unavailable", error: "the terminal tests send no message" }),
     answer: async () => ({ ok: false, code: "unavailable", error: "the terminal tests answer no prompt" }),
     onOutput: (listener) => {
@@ -64,8 +102,8 @@ class FakeLanes {
     for (const listener of this.#listeners) listener(output);
   }
 
-  exit(end: ManualLaneEnd): void {
-    for (const listener of this.#ended) listener(end, "exited");
+  ended(ended: LaneEnded, cause: LaneEndCause): void {
+    for (const listener of this.#ended) listener(ended, cause);
   }
 }
 
@@ -181,8 +219,13 @@ describe("manual start", () => {
     const server = await start(lanes.bridge);
     const task = await plannedTask(server.base);
     const key = manualLaneKey(task, REQUEST);
+    const events = server.base.services.events.stream(null);
+    events.ready();
 
-    const response = await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } });
+    const response = await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST }, headers: { [CLIENT_HEADER]: "app-1" } });
+    expect(events.ready().filter((event) => event.name === "tasks-changed").map((event) => JSON.parse(event.data))).toEqual([
+      { workspaceId: null, client: "app-1" },
+    ]);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const reply = (await response.json()) as { outcome: string; laneKey: string; task: { status: string; refs: string[] } };
     expect(reply).toMatchObject({ outcome: "started", laneKey: key, task: { status: "in_progress", refs: [`lane:${key}`] } });
@@ -240,7 +283,7 @@ describe("manual start", () => {
     expect(await noLane(task)).toEqual({ status: 503, code: undefined });
 
     await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: [] });
-    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+    await server.fetch("/api/rpc/pause_task", { body: { id: task } });
     lanes.stageReply = async (id, requestId) => ({ outcome: "staged", laneKey: manualLaneKey(id, requestId) });
     const key = manualLaneKey(task, "resume-attempt");
     expect(await (await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: "resume-attempt" } })).json()).toMatchObject({ outcome: "started", laneKey: key });
@@ -252,12 +295,12 @@ describe("manual start", () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
     const task = await plannedTask(server.base);
-    await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["sticky:9", `lane:wm-${task}-0123456789`] });
-    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+    await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["note:9", `lane:wm-${task}-0123456789`] });
+    await server.fetch("/api/rpc/pause_task", { body: { id: task } });
 
     const key = await started(server, task);
     expect(key).not.toBe(`wm-${task}-0123456789`);
-    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "in_progress", refs: ["sticky:9", `lane:${key}`] });
+    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "in_progress", refs: ["note:9", `lane:${key}`] });
   });
 
   test("leaves a paused task with an autopilot lane to that lane", async () => {
@@ -265,7 +308,7 @@ describe("manual start", () => {
     const server = await start(lanes.bridge);
     const task = await plannedTask(server.base);
     await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["lane:ap-9"] });
-    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+    await server.fetch("/api/rpc/pause_task", { body: { id: task } });
 
     expect((await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } })).status).toBe(409);
     expect(lanes.staged).toEqual([]);
@@ -290,46 +333,196 @@ describe("manual start", () => {
   });
 });
 
-describe("manual end", () => {
-  test("owner end closes active streams as ended and pauses the linked task, retaining its ref", async () => {
+describe("a lane without a task", () => {
+  const workspace = async (server: TestServer): Promise<number> =>
+    ((await server.send("POST", "/api/rpc/create_workspace", WEB, { workspace: { name: "notes", description: null, repository: null, machine: null } })).body as { id: number }).id;
+
+  test("opens in a workspace, takes a writer with no task linked, and leaves no task behind", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge);
+    const id = await workspace(server.base), key = `ws-${id}-0123456789`;
+    const response = await server.fetch(`/api/workspaces/${id}/lanes`, { body: { requestId: REQUEST } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ outcome: "started", laneKey: key });
+    expect([lanes.opened, lanes.staged]).toEqual([[id], []]);
+    const writer = await attach(server, key);
+    // A change of any task checks the open writers again (`LaneRoutes`).
+    await plannedTask(server.base);
+    lanes.emit({ type: "data", lease: writer.id, offset: 0, bytes: new Uint8Array([65]) });
+    expect(await writer.next()).toEqual({ type: "data", offset: 0, bytesB64: "QQ==" });
+    expect((await server.base.send("POST", "/api/rpc/list_tasks", WEB, { filter: { workspaceId: id } })).body).toEqual([]);
+  });
+
+  test("opens on the machine picked, after telling where each open workspace's lane goes", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge);
+    const id = await workspace(server.base), archived = await workspace(server.base);
+    await server.base.send("POST", "/api/rpc/delete_workspace", WEB, { id: archived });
+    const tell = () => server.fetch("/api/lane-machines", { method: "GET" });
+    const told = await tell();
+    expect([told.status, await told.json()]).toEqual([200, [{ workspace: id, machine: "local", machines: [{ label: "local", blocked: null }] }]]);
+    const open = async (machine?: unknown) => (await server.fetch(`/api/workspaces/${id}/lanes`, { body: { requestId: REQUEST, machine } })).status;
+    expect([await open("mac-mini"), await open(), await open("--machine x"), await open(7)]).toEqual([200, 200, 400, 400]);
+    expect(lanes.picked).toEqual(["mac-mini", undefined]);
+    lanes.machinesReply = async () => ({ ok: false, error: "the hub is unreadable" });
+    expect((await tell()).status).toBe(502);
+    lanes.machinesReply = () => Promise.reject(new Error("the supervisor is idle"));
+    expect((await tell()).status).toBe(503);
+  });
+
+  test("says why it did not open, and opens for its owner alone in a workspace that is there", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge);
+    const id = await workspace(server.base);
+    const open = (body: unknown = { requestId: REQUEST }, at = id, remote = false) => server.fetch(`/api/workspaces/${at}/lanes`, { body, remote });
+    lanes.openReply = () => ({ outcome: "failed", cause: "install", detail: "npm ci failed" });
+    const failed = await open();
+    expect([failed.status, await failed.json()]).toEqual([502, { code: "install-failed", message: "Toodo API: npm ci failed" }]);
+    lanes.openReply = () => ({ outcome: "failed", detail: "no sandbox" });
+    expect(await (await open()).json()).toEqual({ message: "Toodo API: no sandbox" });
+    lanes.openReply = () => ({ outcome: "held", detail: "no runner has room" });
+    expect(await (await open()).json()).toEqual({ outcome: "held", detail: "no runner has room" });
+    const asked = lanes.opened.length;
+    expect((await open({ requestId: "short" })).status).toBe(400);
+    expect((await open(undefined, 999)).status).toBe(404);
+    expect((await open(undefined, id, true)).status).toBe(403);
+    await server.base.send("POST", "/api/rpc/delete_workspace", WEB, { id });
+    expect((await open()).status).toBeGreaterThanOrEqual(404);
+    expect(lanes.opened).toHaveLength(asked);
+    const alone = await (await start(null)).fetch(`/api/workspaces/${id}/lanes`, { body: { requestId: REQUEST } });
+    expect([alone.status, await alone.json()]).toEqual([503, expect.objectContaining({ code: "no-supervisor" })]);
+  });
+});
+
+describe("lane end", () => {
+  const taskOf = async (server: LaneServer, id: number) => (await server.base.send("POST", "/api/rpc/get_task", WEB, { id })).body;
+  /** Links task `id` to autopilot lane `key`, flagged for autopilot, as an executor's launch does. */
+  const launched = async (server: LaneServer, id: number, key: string) => {
+    const { storage } = server.base.services;
+    storage.startTask(taskId(id), null, [`lane:${key}`]);
+    storage.updateTask({ ...storage.getTask(taskId(id))!, autopilotAt: 1 });
+  };
+
+  test("the owner's end closes the lane's streams as ended and pauses its task, retaining its ref", async () => {
     const lanes = new FakeLanes(), server = await start(lanes.bridge);
     const task = await plannedTask(server.base), key = await started(server, task);
+    lanes.endedTask = task;
     const writer = await attach(server, key), viewer = await watch(server, key);
-    expect((await server.fetch(`/api/lanes/${key}/end`, { remote: true, body: { task } })).status).toBe(403);
-    const response = await server.fetch(`/api/lanes/${key}/end`, { body: { task } });
+    expect((await server.fetch(`/api/lanes/${key}/end`, { remote: true })).status).toBe(403);
+    const response = await server.fetch(`/api/lanes/${key}/end`, {});
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ outcome: "ended" });
     expect(await writer.next()).toEqual({ type: "closed", reason: "ended" });
     expect(await viewer.next()).toEqual({ type: "closed", reason: "ended" });
-    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body)
-      .toMatchObject({ status: "planned", refs: [`lane:${key}`] });
-    expect(await (await server.fetch(`/api/lanes/${key}/end`, { body: { task } })).json()).toEqual({ outcome: "ended" });
+    expect(await taskOf(server, task)).toMatchObject({ status: "planned", refs: [`lane:${key}`] });
   });
 
-  test("neither an end reply nor an exit notification pauses a task that moved to another lane", async () => {
+  test("a read-only device ends no lane", async () => {
     const lanes = new FakeLanes(), server = await start(lanes.bridge);
-    const task = await plannedTask(server.base), key = await started(server, task);
-    const nextRequest = "req-0002-abcdef";
-    const nextKey = manualLaneKey(task, nextRequest);
-    lanes.endReply = async (end) => {
-      expect(end).toEqual({ task, laneKey: key });
-      await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
-      expect((await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: nextRequest } })).status).toBe(200);
-      lanes.exit(end);
-      return { outcome: "ended" };
+    const token = (await signInDevice(server.base, { label: "Reader", scope: "read" })).body.token as string;
+    lanes.endReply = async () => { throw new Error("asked"); };
+    expect((await server.fetch("/api/lanes/ap-1-1/end", { token })).status).toBe(403);
+  });
+
+  test("the owner's end takes an autopilot lane's task off autopilot, in progress, in review, paused, or on a wait", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge), { storage } = server.base.services;
+    const states: Record<string, (id: TaskId) => void> = {
+      working: () => {},
+      review: (id) => storage.setTaskStatus(id, "in_review"),
+      paused: (id) => storage.pauseTask(id, null),
+      waiting: (id) => storage.waitTask(id, storage.now() + 3600, null),
     };
-    expect((await server.fetch(`/api/lanes/${key}/end`, { body: { task } })).status).toBe(200);
-    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body)
-      .toMatchObject({ status: "in_progress", refs: [`lane:${nextKey}`] });
-    expect((await server.fetch(`/api/lanes/${key}/end`, { body: { task } })).status).toBe(409);
+    for (const [name, enter] of Object.entries(states)) {
+      const task = await plannedTask(server.base), key = `ap-${task}-1`;
+      await launched(server, task, key);
+      enter(taskId(task));
+      lanes.endedTask = task;
+      expect((await server.fetch(`/api/lanes/${key}/end`, {})).status).toBe(200);
+      expect({ name, task: await taskOf(server, task) }).toMatchObject({ name, task: { status: "planned", autopilot: false, wait: null, refs: [`lane:${key}`] } });
+    }
+  });
+
+  test("an end leaves alone a done task, one linked to another lane, and all tasks when the lane names none", async () => {
+    const lanes = new FakeLanes(), server = await start(lanes.bridge), { storage } = server.base.services;
+    const done = await plannedTask(server.base), other = await plannedTask(server.base);
+    await launched(server, done, "ap-1-1");
+    storage.completeTask(taskId(done), null, storage.getTask(taskId(done))!.refs);
+    await launched(server, other, "ap-2-2");
+    for (const [key, task] of [["ap-1-1", done], ["ap-2-1", other], ["ap-2-2", null]] as const) {
+      lanes.endedTask = task;
+      expect((await server.fetch(`/api/lanes/${key}/end`, {})).status).toBe(200);
+    }
+    expect(await taskOf(server, done)).toMatchObject({ status: "done", autopilot: true });
+    expect(await taskOf(server, other)).toMatchObject({ status: "in_progress", autopilot: true });
   });
 
   test("an exit notification pauses the linked task without an end request or terminal", async () => {
     const lanes = new FakeLanes(), server = await start(lanes.bridge);
     const task = await plannedTask(server.base), key = await started(server, task);
-    lanes.exit({ task, laneKey: key });
-    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body)
-      .toMatchObject({ status: "planned", refs: [`lane:${key}`] });
+    lanes.ended({ task, laneKey: key }, "exited");
+    expect(await taskOf(server, task)).toMatchObject({ status: "planned", refs: [`lane:${key}`] });
+  });
+});
+
+describe("pause and resume of a task with a lane", () => {
+  const rpc = async (server: LaneServer, command: string, args: unknown) => {
+    const response = await server.fetch(`/api/rpc/${command}`, { body: args });
+    return { status: response.status, body: (await response.json()) as { code?: string; status?: string; milestones?: { pauseCount: number } } };
+  };
+  /** A server with a task in progress in lane `ap-1-1`. */
+  const working = async (lanes: FakeLanes | null) => {
+    const server = await start(lanes?.bridge ?? null), task = await plannedTask(server.base);
+    server.base.services.storage.startTask(taskId(task), null, ["lane:ap-1-1"]);
+    return { server, task, status: () => server.base.services.storage.getTask(taskId(task))!.status };
+  };
+
+  test("a task pauses once, after its lane stopped", async () => {
+    const lanes = new FakeLanes(), { server, task, status } = await working(lanes);
+    lanes.taskReply = async () => {
+      expect(status()).toBe("in_progress");
+      return { outcome: "done" };
+    };
+    expect(await rpc(server, "pause_task", { id: task })).toMatchObject({ status: 200, body: { status: "planned", milestones: { pauseCount: 1 } } });
+    expect(lanes.moved).toEqual([{ op: "pause", task }]);
+  });
+
+  test.each([
+    ["laneUnreachable", async () => ({ outcome: "failed", cause: "unreachable", laneKey: "ap-1-1", detail: "disconnected" })],
+    ["laneNotPaused", async () => ({ outcome: "failed", cause: "unconfirmed", laneKey: "ap-1-1", detail: "no answer" })],
+    ["laneFinished", async () => ({ outcome: "finished", laneKey: "ap-1-1" })],
+    ["laneUnavailable", () => Promise.reject(new Error("the supervisor is restarting"))],
+  ] satisfies [string, () => Promise<TaskLanesReply>][])("a lane that did not stop leaves its task in progress and says why (%s), and a retry pauses it", async (code, reply) => {
+    const lanes = new FakeLanes(), { server, task, status } = await working(lanes);
+    lanes.taskReply = reply;
+    expect((await rpc(server, "pause_task", { id: task })).body).toMatchObject({ code });
+    expect(status()).toBe("in_progress");
+    lanes.taskReply = async () => ({ outcome: "done" });
+    expect((await rpc(server, "pause_task", { id: task })).body).toMatchObject({ status: "planned" });
+  });
+
+  test("without a supervisor only a task that names a lane cannot pause", async () => {
+    const { server, task, status } = await working(null);
+    expect((await rpc(server, "pause_task", { id: task })).body).toMatchObject({ code: "laneUnavailable" });
+    expect(status()).toBe("in_progress");
+    const alone = await plannedTask(server.base);
+    server.base.services.storage.startTask(taskId(alone), null, []);
+    expect((await rpc(server, "pause_task", { id: alone })).body).toMatchObject({ status: "planned" });
+  });
+
+  test("a paused task is in progress again only once its lane goes on; a first start asks for no lane", async () => {
+    const lanes = new FakeLanes(), { server, task, status } = await working(lanes);
+    server.base.services.storage.pauseTask(taskId(task), null);
+    const resume = () => rpc(server, "start_task", { id: task, reason: null, refs: null });
+    lanes.taskReply = async () => ({ outcome: "failed", cause: "unconfirmed", laneKey: "ap-1-1", detail: "held" });
+    expect((await resume()).body).toMatchObject({ code: "laneNotResumed" });
+    expect(status()).toBe("planned");
+    // The supervisor records the resume of a lane that went on.
+    lanes.taskReply = async () => {
+      server.base.services.storage.startTask(taskId(task), "Lane ap-1-1 resumed", []);
+      return { outcome: "done" };
+    };
+    expect((await resume()).body).toMatchObject({ status: "in_progress" });
+    expect(lanes.moved).toEqual([{ op: "resume", task }, { op: "resume", task }]);
+    const fresh = await plannedTask(server.base);
+    expect((await rpc(server, "start_task", { id: fresh, reason: null, refs: null })).body).toMatchObject({ status: "in_progress" });
+    expect(lanes.moved).toHaveLength(2);
   });
 });
 
@@ -459,7 +652,7 @@ describe("lane terminal", () => {
     expect(lanes.terminal.at(-1)).toEqual({ op: "close", lease: second.id });
 
     const third = await attach(server, key);
-    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+    await server.fetch("/api/rpc/pause_task", { body: { id: task } });
     expect(await third.next()).toEqual({ type: "closed", reason: "lane" });
     expect(lanes.terminal.at(-1)).toEqual({ op: "close", lease: third.id });
     expect((await server.fetch(`/api/lanes/${key}/terminal`, { body: { cols: 80, rows: 24 } })).status).toBe(404);
@@ -529,7 +722,7 @@ describe("lane terminal takeover", () => {
     const manual = await attach(server, await started(server, task));
     const takeover = await attach(server, "ap-2088-1");
 
-    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+    await server.fetch("/api/rpc/pause_task", { body: { id: task } });
     expect(await manual.next()).toEqual({ type: "closed", reason: "lane" });
     lanes.emit({ type: "data", lease: takeover.id, offset: 0, bytes: new TextEncoder().encode("$ ") });
     expect(await takeover.next()).toEqual({ type: "data", offset: 0, bytesB64: Buffer.from("$ ").toString("base64") });

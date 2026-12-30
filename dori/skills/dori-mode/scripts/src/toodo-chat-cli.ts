@@ -10,6 +10,7 @@ import { launchPromise, recordLaunchPromise } from "./launch-promise.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { banmalEndings, claimProblems, fileSecretProblems, labelFormProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
+import { unreadTaskClaims } from "./task-claims.ts";
 import { threadRefusal } from "./thread-guard.ts";
 import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
 
@@ -44,7 +45,7 @@ export const ackOwnerMessages = async (
   await chat.ack(pairs.map((p) => p.id));
   recordSeen(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)));
   recordAcked(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)), flow.clock.now());
-  recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now());
+  recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now(), process.env.PI_SESSION_ID);
   try {
     for (const place of places.values()) await chat.typing(place, true);
   } catch { console.error("ACK_TYPING_FAILED toodo: the typing dots could not be set; the messages are acked"); }
@@ -52,12 +53,27 @@ export const ackOwnerMessages = async (
 };
 
 /**
+ * Settles what awaits a reply at `place` once a post there is out. The answer's last post clears it. One with `more` to
+ * follow leaves it awaiting and shows the typing dots again, which the server stopped for the post.
+ */
+const settleAwaiting = async (flow: FlowDeps, chat: ToodoChat, place: ToodoPlace, answered: readonly number[], more: boolean): Promise<void> => {
+  if (!more) {
+    clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+    return;
+  }
+  try { await chat.typing(place, true); }
+  catch { console.error("SEND_TYPING_FAILED toodo: the typing dots could not be set; the message is posted, so do not send it again"); }
+};
+
+/**
  * `dori send|ack|handled|typing` on the Toodo chat, through toodo-server's MCP chat tools with the `mcp-token`:
- *   send toodo --to REF --text TEXT [--handles ID,...] [--file PATH ...] [--force]
+ *   send toodo --to REF --text TEXT [--handles ID,...] [--more] [--file PATH ...] [--force]
  *                                                        Dori's message at REF with the files attached (up to 10; then
  *                                                        --text may be left out); it marks the listed messages handled.
  *                                                        Refused with SEND_STALE (exit 3) while REF holds owner
  *                                                        messages the lead has not seen; --force skips that check.
+ *                                                        --more: another post at REF follows, so the owner's
+ *                                                        messages there stay unanswered and the typing dots stay on.
  *                                                        With --handles, warns SEND_TOODO_UNREAD (stderr, still
  *                                                        posted) when a reply naming a task (#N) went out and the
  *                                                        lead session read no Toodo task since those messages
@@ -71,7 +87,8 @@ export const ackOwnerMessages = async (
  *                                                        A text or file that holds a secret is refused (SEND_REFUSED)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF; until a send at REF (or handled) answers them,
- *                                                        launch and decision open are refused
+ *                                                        launch is refused and the supervisor keeps the dots on
+ *                                                        while the lead works
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
  *   typing REF [--off]                                   the typing dots at REF, where the reply goes
  * REF is `toodo:channel/<id>`, `toodo:thread/<id>` or `toodo` (the default room), as INBOUND lines name it.
@@ -80,7 +97,7 @@ export const toodoChatMain = async (
   [command = "", ...rest]: readonly string[],
   d: {
     readonly flow: FlowDeps; readonly die: (message: string, code?: number) => never; readonly opt: (name: string) => string | undefined;
-    readonly need: (name: string) => string; readonly values?: { readonly [name: string]: unknown };
+    readonly need: (name: string) => string;
   },
 ): Promise<number> => {
   const { flow, die } = d;
@@ -90,12 +107,13 @@ export const toodoChatMain = async (
       // A lead session that has not confirmed reading the current skill posts nothing (SKILL_UNREAD, exit 3).
       const { requireSkillRead } = await import("./read-receipts.ts");
       requireSkillRead(flow.config.stateDir, die);
-      const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--file PATH ...] | dori send --to <a lane's task thread> --text SUBJECT --owner TEXT|none --next TEXT|none [--lane KEY] [--next-by lead|lane|auto] [--reason TEXT] [--link URL]...";
+      const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--more] [--file PATH ...]";
       const place = parseToodoRef(d.opt("to") ?? "toodo");
       const handles = d.opt("handles");
       const answered = handles === undefined ? [] : ids(handles.split(",").map((v) => v.trim()), die, "--handles takes Toodo message ids separated by commas");
       // --file repeats, which the shared flags (one --file for decision) do not read: take every one from the arguments.
-      const own = parseArgs({ args: [...rest], allowPositionals: true, strict: false, options: { file: { type: "string", multiple: true }, force: { type: "boolean" } } }).values;
+      const own = parseArgs({ args: [...rest], allowPositionals: true, strict: false, options: { file: { type: "string", multiple: true }, force: { type: "boolean" }, more: { type: "boolean" } } }).values;
+      const more = own.more === true;
       const paths = own.file;
       const files = (Array.isArray(paths) ? paths : []).map((p) => (typeof p === "string" ? p.trim() : ""));
       if (files.some((p) => !p)) die("--file takes a file path");
@@ -125,7 +143,7 @@ export const toodoChatMain = async (
             throw new Error(`${e instanceof Error ? e.message : String(e)}; retry the exact original text and files: ${answerCommand(q)}`, { cause: e });
           }
           if (!sent) return die(`question ${q.message_id}: keyed reply is unavailable; restore effect_key, then repeat the exact original text and files: ${answerCommand(q)}`);
-          clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+          await settleAwaiting(flow, chat, place, answered, more);
           notePromise(flow, text, toodoRef(sent.place), sent.id);
           console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${sent.attachments.length ? ` files=${sent.attachments.join(",")}` : ""}${sent.replayed ? " replayed" : ""}`);
           return 0;
@@ -134,17 +152,12 @@ export const toodoChatMain = async (
         if (e instanceof OwnerQuestionRefused) return die(`SEND_REFUSED ${e.message}`);
         throw e;
       } finally { messages.close(); }
-      // A lane's task thread holds its results: a result goes through the owner post contract, free text only answers an owner message.
+      // The owner reads a lane's result on its task: a text in the lane's task thread only answers an owner message.
       const work = place.kind === "thread" ? await workThreadLanes(flow, chat, place) : [];
-      if (work.length && (d.opt("owner") !== undefined || d.opt("next") !== undefined)) {
-        const code = await sendResult(flow, chat, place, work, text, d);
-        clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
-        return code;
-      }
       const refused = await threadRefusal(chat, place, { answering: answered.length > 0 });
       if (refused) return die(`SEND_THREAD_CLOSED ${refused}`);
       if (work.length && !answered.length) {
-        return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}: post a result there with dori send --to ${toodoRef(place)} --text SUBJECT --owner TEXT|none --next TEXT|none (or dori reported <key>), or answer an owner message with --handles <id>`);
+        return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}, where the owner does not see a result: answer an owner message there with --handles <id>, or write to the chat with --to alerts`);
       }
       const leaks = [
         ...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...labelFormProblems(text), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
@@ -159,7 +172,13 @@ export const toodoChatMain = async (
           return 3;
         }
       }
-      // The lead's own session file (inherited from omo) tells whether it read Toodo since the handled messages arrived.
+      // The lead's own session file (inherited from omo) tells which tasks it read, and whether it read Toodo since the
+      // handled messages arrived.
+      const unreadTasks = unreadTaskClaims(text, process.env.PI_SESSION_FILE);
+      if (unreadTasks) {
+        console.log(unreadTasks);
+        return 3;
+      }
       const unread = sendToodoUnread(flow.config.stateDir, toodoRef(place), answered, text, process.env.PI_SESSION_FILE);
       const attachments: number[] = [];
       for (const f of read) attachments.push((await chat.upload(f)).id);
@@ -174,7 +193,7 @@ export const toodoChatMain = async (
       }
       warnTone(text);
       const sent = await chat.reply(place, text, answered, attachments);
-      clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+      await settleAwaiting(flow, chat, place, answered, more);
       notePromise(flow, text, toodoRef(sent.place), sent.id);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
       if (unread) console.error(unread);
@@ -226,36 +245,4 @@ const workThreadLanes = async (flow: FlowDeps, chat: ToodoChat, place: ToodoPlac
   const taskId = (await chat.threads()).find((t) => t.id === place.id)?.taskId;
   const lanes = await flow.registry.list();
   return lanes.filter((lane) => lane.thread === ref || (taskId !== undefined && lane.task !== undefined && lane.task === taskId));
-};
-
-/**
- * A result posted into a lane's task thread with `dori send`: the same owner post as `dori reported` (lane-state.ts
- * publishPersonPost), for the lane `--lane` names or the thread's only lane, and only when `place` is that lane's task thread.
- */
-const sendResult = async (
-  flow: FlowDeps, chat: ToodoChat, place: ToodoPlace, work: readonly Lane[], text: string,
-  d: { readonly die: (message: string, code?: number) => never; readonly opt: (name: string) => string | undefined; readonly values?: { readonly [name: string]: unknown } },
-): Promise<number> => {
-  const { die } = d;
-  const keys = [...new Set(work.map((l) => l.key))];
-  const named = d.opt("lane");
-  if (named === undefined && keys.length > 1) return die(`SEND_REFUSED ${toodoRef(place)} is the task thread of lanes ${keys.join(", ")}: name one with --lane KEY`);
-  const lane = named === undefined ? work[0] : work.find((l) => l.key === named);
-  if (!lane) return die(`SEND_REFUSED lane ${named} is not one of this thread's lanes (${keys.join(", ")}); name one with --lane KEY`);
-  if (lane.task === undefined || (await chat.taskThread(lane.task, lane.title)).id !== place.id) {
-    return die(`SEND_REFUSED ${toodoRef(place)} is not lane ${lane.key}'s task thread; send its result there`);
-  }
-  const { personPost, REPORTED_USAGE } = await import("./message-cli.ts");
-  const { publishPersonPost } = await import("./lane-state.ts");
-  const { OwnerPostRefused } = await import("./lane-toodo.ts");
-  if (d.opt("owner") === undefined || d.opt("next") === undefined || !text.trim()) return die("a result needs --text SUBJECT, --owner TEXT|none and --next TEXT|none");
-  try {
-    const published = await publishPersonPost(flow, lane, { ...personPost(d.values ?? {}, d.opt, die, REPORTED_USAGE), subject: text });
-    if (published.kind !== "posted") return die(`SEND_DUPLICATE_FACT ${lane.key}: this fact is already posted`);
-    console.log(`SENT ${published.message} ${published.target}`);
-    return 0;
-  } catch (e) {
-    if (e instanceof OwnerPostRefused) return die(`SEND_REFUSED ${lane.key}: ${e.message}; nothing posted`);
-    throw e;
-  }
 };

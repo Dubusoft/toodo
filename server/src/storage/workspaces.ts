@@ -3,6 +3,7 @@ import { taskId, workspaceId } from "../domain/model.ts";
 import type { Workspace, WorkspaceId } from "../domain/model.ts";
 import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
+import { closeDependencyBlockers } from "./task-events.ts";
 import { ensureAcyclic } from "./task-query.ts";
 import { LIVE_TASK } from "./task-sql.ts";
 
@@ -88,6 +89,7 @@ export function archiveWorkspace(storage: Storage, id: WorkspaceId): void {
       });
     }
     storage.db.run("UPDATE workspaces SET archived_at = ?2 WHERE id = ?1", [id, at]);
+    closeDependencyBlockers(storage.db, { archivedWorkspace: id }, at);
   }, "deferred");
 }
 

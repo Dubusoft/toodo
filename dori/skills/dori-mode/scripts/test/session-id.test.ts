@@ -7,10 +7,13 @@ const SESSION = "22222222-2222-4222-8222-222222222222";
 const STARTED = "Fri Jan 15 08:00:00 2027";
 const FILE = `2027-01-15T08-00-01-000Z_${SESSION}.jsonl`;
 
-/** hc reports the pane's shell 10; `ps -o lstart` answers the agent's start time and other ps calls print nothing. */
+/** hc reports shell 10; `ps -o lstart` uses Korean locale names unless prefixed by `env LC_ALL=C`. */
 const run: Runner = async (argv) => {
   if (argv[0] === "hc") return { code: 0, err: "", out: JSON.stringify({ address: "t1", state: "live", pid: 10 }) };
-  if (argv[0] === "ps" && argv[2] === "lstart=") return { code: 0, err: "", out: `${STARTED} UTC` };
+  const psAt = argv.indexOf("ps");
+  if (psAt >= 0 && argv[psAt + 1] === "-o" && argv[psAt + 2] === "lstart=") {
+    return { code: 0, err: "", out: psAt > 0 && argv[0] === "env" && argv[1] === "LC_ALL=C" ? `${STARTED} UTC` : "금  1월 15 08:00:00 2027" };
+  }
   return { code: 0, err: "", out: "" };
 };
 
@@ -22,6 +25,18 @@ const resolve = async (cmd: string) => {
   return { hit, listed };
 };
 
+test("on Windows a backslash-path omo.exe agent is found by its --session-id, and a miss runs no ps", async () => {
+  const calls: string[][] = [];
+  const win: Runner = async (argv, options) => { calls.push([...argv]); return run(argv, options); };
+  const resolveWin = (cmd: string) => resolveSession("hc:t1", "C:\\repo", [
+    { pid: 50, ppid: 10, cmd: "C:\\Users\\o\\omo\\omo.exe mcp serve" }, { pid: 101, ppid: 10, cmd },
+  ], { run: win, sessionsDir: "/s", platform: "win32" });
+  expect(await resolveWin(`"C:\\Users\\o\\AppData\\Local\\omo\\omo.exe" --session-id ${SESSION} --mode tui`))
+    .toEqual({ id: SESSION, via: "argv", pid: 101 });
+  expect(await resolveWin("C:\\Users\\o\\AppData\\Local\\omo\\omo.exe --mode tui")).toEqual({ id: "", via: "none", pid: 101 });
+  expect(calls.some((call) => call.includes("ps"))).toBe(false);
+});
+
 test("a lead launched with --session-dir reports that directory, and its start-time lookup lists it", async () => {
   const { hit } = await resolve(`omo --session-id ${SESSION} --session-dir /s/--new-lead--`);
   expect(hit).toEqual({ id: SESSION, via: "argv", pid: 101, dir: "/s/--new-lead--" });
@@ -29,6 +44,13 @@ test("a lead launched with --session-dir reports that directory, and its start-t
   const fallback = await resolve("omo --session-dir /s/--new-lead--");
   expect(fallback.hit).toEqual({ id: SESSION, via: "start-time", pid: 101, dir: "/s/--new-lead--" });
   expect(fallback.listed).toEqual(["/s/--new-lead--"]);
+});
+
+test("an agent that replaced its pane's shell is found as the pane's own process, and a shell that only names one is not", async () => {
+  const deps = { run, sessionsDir: "/s", listDir: () => [] };
+  const found = (cmd: string) => resolveSession("hc:t1", "/old/lead", [{ pid: 10, ppid: 1, cmd }], deps);
+  expect(await found(`/opt/omo --session-id ${SESSION}`)).toEqual({ id: SESSION, via: "argv", pid: 10 });
+  expect(await found(`/bin/sh -c exec /opt/omo --session-id ${SESSION}`)).toEqual({ id: "", via: "none" });
 });
 
 test("a child task session's shell is skipped and a later child's own session id resolves", async () => {
@@ -73,4 +95,9 @@ test("without --session-dir the session directory still comes from the cwd", asy
   expect(hit).toEqual({ id: SESSION, via: "start-time", pid: 101 });
   expect(listed).toEqual([sessionDirFor("/s", "/old/lead")]);
   expect(sessionDirOf(hit, "/s", "/old/lead")).toBe(sessionDirFor("/s", "/old/lead"));
+});
+
+test("a runner in a Korean locale still finds the session by its start time", async () => {
+  expect(Date.parse((await run(["ps", "-o", "lstart=", "-p", "101"])).out)).toBeNaN();
+  expect((await resolve("omo")).hit).toEqual({ id: SESSION, via: "start-time", pid: 101 });
 });

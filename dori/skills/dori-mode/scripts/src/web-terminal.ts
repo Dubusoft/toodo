@@ -14,13 +14,13 @@ import {
   HC_INITIAL_CREDIT, type HcAttachment, type HcObserver, type HcTerminalConnection, type HcWatchControl,
 } from "./runtime/hc-terminal.ts";
 
-export type WebTerminalDeps = {
+type WebTerminalDeps = {
   readonly registry: Registry;
   readonly ops: LaneOps;
   readonly hcMachine: (runner: string) => string | undefined;
   readonly connect: (machine: string | undefined) => Promise<HcTerminalConnection>;
   readonly post: (output: LaneTerminalOutput) => void;
-  readonly laneEnded: (laneKey: string, task: number) => Promise<boolean>;
+  readonly laneEnded: (laneKey: string) => Promise<boolean>;
   readonly now: () => number;
   // Where the takeover start and release lines go (the supervisor log by default).
   readonly log?: (line: string) => void;
@@ -225,7 +225,8 @@ export class WebTerminals {
     if (mode === "watch") return hcPane(lane.pane) ? lane : undefined;
     // Any other lane with an hc terminal can be taken over by the owner (Lane.ownerTakeover); never a review lane.
     if (lane.webManual !== true) return !lane.review && hcPane(lane.pane) ? lane : undefined;
-    return typeof lane.task === "number" && Number.isSafeInteger(lane.task) && lane.task > 0 ? lane : undefined;
+    const owned = lane.task ?? lane.workspace;
+    return typeof owned === "number" && Number.isSafeInteger(owned) && owned > 0 ? lane : undefined;
   }
 
   private async current(route: Route): Promise<Lane | undefined> {
@@ -578,8 +579,8 @@ export class WebTerminals {
 
   private async channelEnded(lease: Lease, fallback: "lost" | "lane" = "lost"): Promise<void> {
     if (!this.active(lease) || lease.checkingEnd) return;
-    const { key, task, webManual, pane } = lease.route.lane;
-    if (!webManual || task === undefined || !pane) {
+    const { key, webManual, pane } = lease.route.lane;
+    if (!webManual || !pane) {
       this.end(lease, fallback);
       return;
     }
@@ -590,7 +591,7 @@ export class WebTerminals {
         const lane = await this.current(lease.route);
         if (!lane) return false;
         try { await this.deps.ops.webTerminal(lane, pane); }
-        catch (e) { if (webTerminalGone(e, key)) return this.deps.laneEnded(key, task); }
+        catch (e) { if (webTerminalGone(e, key)) return this.deps.laneEnded(key); }
         return false;
       })().catch(() => false).finally(() => this.checkingLanes.delete(key));
       this.checkingLanes.set(key, checking);

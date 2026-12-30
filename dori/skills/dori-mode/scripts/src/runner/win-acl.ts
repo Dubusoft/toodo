@@ -9,16 +9,16 @@
 export type AclInfo = { readonly owner: string; readonly sddl: string; readonly reparseTag?: number };
 
 /** Why an SDDL fails the policy, with the `RUNNER_DIR_UNSAFE` detail (`owner=<sid>`, `allow=<sid>`, `dacl=...`). */
-export type AclVerdict = { readonly reason: "owner" | "acl"; readonly detail: string };
+type AclVerdict = { readonly reason: "owner" | "acl"; readonly detail: string };
 
-export const SYSTEM_SID = "S-1-5-18";
-export const ADMINISTRATORS_SID = "S-1-5-32-544";
-export const CREATOR_OWNER_SID = "S-1-3-0";
+const SYSTEM_SID = "S-1-5-18";
+const ADMINISTRATORS_SID = "S-1-5-32-544";
+const CREATOR_OWNER_SID = "S-1-3-0";
 /** The reparse tag of an AF_UNIX socket file. */
 export const IO_REPARSE_TAG_AF_UNIX = 0x80000023;
 
 /** Well-known SDDL SID aliases that do not depend on the domain or machine. */
-export const SID_ALIASES: Readonly<Record<string, string>> = {
+const SID_ALIASES: Readonly<Record<string, string>> = {
   WD: "S-1-1-0", CO: "S-1-3-0", CG: "S-1-3-1", OW: "S-1-3-4", NU: "S-1-5-2", IU: "S-1-5-4", SU: "S-1-5-6",
   AN: "S-1-5-7", ED: "S-1-5-9", PS: "S-1-5-10", AU: "S-1-5-11", RC: "S-1-5-12", WR: "S-1-5-33", SY: "S-1-5-18",
   LS: "S-1-5-19", NS: "S-1-5-20", BA: "S-1-5-32-544", BU: "S-1-5-32-545", BG: "S-1-5-32-546", PU: "S-1-5-32-547",
@@ -32,7 +32,7 @@ export const SID_ALIASES: Readonly<Record<string, string>> = {
 /** `alias` as a SID string; a SID or an unknown (domain-relative) alias is returned upper-cased as is. */
 export const resolveSid = (alias: string): string => SID_ALIASES[alias.toUpperCase()] ?? alias.toUpperCase();
 
-export type Ace = {
+type Ace = {
   /** `A` allow, `D` deny, `OA`/`OD` object, `XA`/`XD`/`ZA` callback, ... */
   readonly type: string;
   /** Inheritance flags such as `OI`, `CI`, `IO`, `ID`, `NP`. */
@@ -42,7 +42,7 @@ export type Ace = {
   readonly sid: string;
 };
 
-export type Dacl = {
+type Dacl = {
   /** `P` protected, `AI` auto-inherited, `AR` inheritance required. */
   readonly flags: readonly string[];
   /** A null DACL (`NO_ACCESS_CONTROL`): everyone has full access. */
@@ -50,7 +50,7 @@ export type Dacl = {
   readonly aces: readonly Ace[];
 };
 
-export type ParsedSddl = { readonly owner?: string; readonly group?: string; readonly dacl?: Dacl };
+type ParsedSddl = { readonly owner?: string; readonly group?: string; readonly dacl?: Dacl };
 
 /** Splits the top level of `sddl` into its `O:`, `G:`, `D:` and `S:` parts (markers inside ACE parentheses are not split). */
 const sections = (sddl: string): Map<string, string> => {
@@ -267,7 +267,7 @@ const whoamiUserSid = (): string => {
   return sid;
 };
 
-export type UserSidDeps = { readonly token?: () => string; readonly whoami?: () => string };
+type UserSidDeps = { readonly token?: () => string; readonly whoami?: () => string };
 
 let cachedSid: string | undefined;
 

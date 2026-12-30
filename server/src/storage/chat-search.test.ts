@@ -11,7 +11,7 @@ import { openMemoryDatabase } from "./testing.ts";
 const GENERAL: ChatPlace = { kind: "channel", id: FIRST_CHANNEL };
 
 function say(db: Database, place: ChatPlace, body: string, clientId: string): void {
-  postUserMessage(db, { place, body, clientId, attachments: [] }, 100);
+  postUserMessage(db, { place, body, clientId, attachments: [], replyTo: null }, 100);
 }
 
 function search(db: Database, query: string, place: ChatPlace | null = null): ChatHit[] {

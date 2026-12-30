@@ -1,7 +1,7 @@
 import { useI18n, useMessages } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
-import { lazy, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
-import { Inbox } from "lucide-react";
+import { lazy, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode, type Ref } from "react";
+import { ChevronRight, Inbox } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { Button } from "@/components/button";
 import type { SheetNavigation } from "@/components/task-details/navigation";
@@ -66,7 +66,7 @@ export function Markdown(props: ComponentProps<typeof LazyMarkdown>) {
   return Loaded ? <Loaded {...props} /> : <LazyMarkdown {...props} />;
 }
 
-export const taskTypes: TaskType[] = ["feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd"];
+const taskTypes: TaskType[] = ["feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd"];
 
 export function taskTypeOptions(m: Messages) {
   return taskTypes.map((value) => ({ value, label: m.tasks.types[value] }));
@@ -209,6 +209,53 @@ export function DetailField({ label, children }: { label: string; children: Reac
       <h4 className="font-medium text-muted-foreground">{label}</h4>
       {children}
     </section>
+  );
+}
+
+/** A main part of the details view, its heading standing out from the text and the `DetailField` labels in it. */
+export function DetailSection({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="flex flex-col gap-2 text-sm">
+      <h4 className="text-sm font-semibold max-md:text-base">{label}</h4>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * A record of the details view folded to one line, which names it and sums it up. What it holds stays in the page while
+ * folded, so find in page reaches it and a form open in it keeps what was written.
+ */
+export function DetailFold({
+  label,
+  name = label,
+  summary,
+  ref,
+  children,
+}: {
+  label: string;
+  /** Its accessible name, when that says more than `label`. */
+  name?: string;
+  summary: ReactNode;
+  /** The line itself, which takes the focus. */
+  ref?: Ref<HTMLElement>;
+  children: ReactNode;
+}) {
+  return (
+    <details aria-label={name} className="group/fold text-sm">
+      <summary
+        ref={ref}
+        className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-sm hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 [&::-webkit-details-marker]:hidden"
+      >
+        <ChevronRight
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open/fold:rotate-90 motion-reduce:transition-none"
+        />
+        <span className="shrink-0 font-semibold">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">{summary}</span>
+      </summary>
+      <div className="flex flex-col gap-2 pb-3 pt-1 pl-6">{children}</div>
+    </details>
   );
 }
 

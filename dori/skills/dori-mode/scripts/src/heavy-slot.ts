@@ -83,6 +83,19 @@ export const acquireSlot = async (deps: SlotDeps, label: string, pollMs = 15_000
 
 export const releaseSlot = (slot: string): void => rmSync(slot, { recursive: true, force: true });
 
+/**
+ * Frees the slots `pid` owns. A supervisor Worker calls it as it starts, before it takes any: a slot under its own pid
+ * was left by the Worker it replaced in the same process, and would otherwise look owned until that process ends.
+ */
+export const releaseOwnSlots = (deps: Pick<SlotDeps, "dir" | "slots" | "pid">): void => {
+  for (let n = 1; n <= deps.slots; n++) {
+    const slot = join(deps.dir, `slot.${n}`);
+    let owner: string;
+    try { owner = readFileSync(join(slot, "owner"), "utf8"); } catch { continue; }
+    if (owner.startsWith(`${deps.pid} `)) releaseSlot(slot);
+  }
+};
+
 const FILETIME_UNIX_EPOCH_MS = 11_644_473_600_000;
 
 let winCreated: ((pid: number) => number | undefined) | undefined;
@@ -116,7 +129,7 @@ const winCreatedMs = (pid: number): number | undefined => {
   }
 };
 
-export type AliveOptions = {
+type AliveOptions = {
   readonly platform?: string;
   readonly createdMs?: (pid: number) => number | undefined;
 };

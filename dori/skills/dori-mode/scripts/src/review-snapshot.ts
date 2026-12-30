@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Runner } from "./run.ts";
+import { addWorktree, type GitPort, localGit, readChanges } from "./runner/clean-git.ts";
 import { omoNoise } from "./runner/lane-git.ts";
 
 export type SnapshotInput = { readonly repoDir: string; readonly path: string; readonly headSha: string; readonly jobId: string };
@@ -44,7 +45,8 @@ const headOf = async (run: Runner, path: string): Promise<string | undefined> =>
  * `startedAt` is the ms stamp taken after the checkout, to hand to `checkReviewScope` as `since`.
  * Idempotent: a path that already is this repo's worktree at that head is locked (if needed) and reused.
  */
-export const prepareReviewSnapshot = async (run: Runner, input: SnapshotInput): Promise<SnapshotResult> => {
+export const prepareReviewSnapshot = async (port: GitPort, input: SnapshotInput): Promise<SnapshotResult> => {
+  const run = localGit(port.run);
   const { repoDir, path, headSha, jobId } = input;
   if (!SHA_RE.test(headSha)) return { ok: false, detail: `head sha is not 40 hex chars: ${headSha}` };
   const lock = ["git", "-C", repoDir, "worktree", "lock", "--reason", `review:${jobId}`, path];
@@ -58,7 +60,7 @@ export const prepareReviewSnapshot = async (run: Runner, input: SnapshotInput): 
     }
     return { ok: true, path, startedAt: Date.now() };
   }
-  const add = await run(["git", "-C", repoDir, "worktree", "add", "--detach", path, headSha]);
+  const add = await addWorktree(port, repoDir, path, headSha, 60_000);
   if (add.code !== 0) return { ok: false, detail: `worktree add failed: ${tail(add.err)}` };
   const l = await run(lock);
   if (l.code !== 0) return { ok: false, detail: `worktree lock failed: ${tail(l.err)}` };
@@ -83,17 +85,16 @@ const newerFiles = (root: string, dir: string, since: number, out: string[]): vo
  * modified after `since` (ignored files included). omo's own changes are exempt: a `.omo/omo.jsonc` that differs from
  * HEAD's only in its top-level `_migrations` key and `.omo/omo.jsonc.bak.*` backups (runner/lane-git.ts omoNoise).
  */
-export const checkReviewScope = async (run: Runner, input: ScopeInput): Promise<ScopeResult> => {
+export const checkReviewScope = async (port: GitPort, input: ScopeInput): Promise<ScopeResult> => {
+  const run = localGit(port.run);
   const { path, headSha, since } = input;
   const bad = (detail: string): ScopeResult => ({ ok: false, code: "scope_violation", detail });
   const head = await headOf(run, path);
   if (head !== headSha) return bad(`HEAD is ${head ?? "unreadable"}, expected ${headSha}`);
-  const st = await run(["git", "-C", path, "status", "--porcelain", "--untracked-files=all"]);
-  if (st.code !== 0) return bad(`git status failed: ${tail(st.err)}`);
-  // run() trims its output, so the first porcelain line can lose its leading status column: whether a non-empty status
-  // is only omo's own config migration and backups is decided by omoNoise's name-only reads instead of parsing it.
-  if (st.out !== "" && !(await omoNoise(run, path))) {
-    return bad(`worktree is not clean: ${st.out.split("\n").filter((l) => l.length > 0).slice(0, 5).join("; ")}`);
+  const st = await readChanges(port, path, "all");
+  if (!st.ok) return bad(`git status failed: ${tail(st.err)}`);
+  if (st.entries.length > 0 && !(await omoNoise(port, path))) {
+    return bad(`worktree is not clean: ${st.entries.slice(0, 5).map((e) => `${e.xy} ${e.path}`).join("; ")}`);
   }
   const newer: string[] = [];
   try { newerFiles(path, path, since, newer); } catch (e) { return bad(`mtime scan failed: ${(e as Error).message}`); }
@@ -103,7 +104,8 @@ export const checkReviewScope = async (run: Runner, input: ScopeInput): Promise<
 };
 
 /** Unlocks and force-removes the snapshot worktree; a path that is already gone is ok. */
-export const releaseReviewSnapshot = async (run: Runner, input: { readonly repoDir: string; readonly path: string }): Promise<ReleaseResult> => {
+export const releaseReviewSnapshot = async (port: GitPort, input: { readonly repoDir: string; readonly path: string }): Promise<ReleaseResult> => {
+  const run = localGit(port.run);
   const { repoDir, path } = input;
   if (!existsSync(path)) {
     await run(["git", "-C", repoDir, "worktree", "prune"]);

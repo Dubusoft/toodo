@@ -7,7 +7,7 @@ import { HC_INITIAL_CREDIT, type HcObserver } from "./runtime/hc-terminal.ts";
 
 type Size = { readonly cols: number; readonly rows: number };
 
-export const RUNNER_SCREEN_POLL_MS = 1000;
+const RUNNER_SCREEN_POLL_MS = 1000;
 
 const clampSize = (value: number): number => Math.min(Math.max(value, LANE_TERMINAL_MIN_SIZE), LANE_TERMINAL_MAX_SIZE);
 

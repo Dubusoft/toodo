@@ -56,18 +56,6 @@ test("Task IDs are not reused after deletion", () => {
   expect(second.id).toBeGreaterThan(first.id);
 });
 
-test("A linked issue is stored with the task until it is unlinked", () => {
-  const storage = memoryStorage();
-  const task = storage.createTask(newTask(workspace(storage), "Fix login"));
-  const issue = { number: 12, url: "https://github.com/acme/toodo/issues/12" };
-  expect(task.issue).toBeNull();
-  const linked = storage.setTaskIssue(task.id, issue);
-  expect(linked.issue).toEqual(issue);
-  expect(storage.getTask(task.id)).toEqual(linked);
-  expect(storage.setTaskIssue(task.id, null).issue).toBeNull();
-  expectFailure(() => storage.setTaskIssue(taskId(999), issue), { kind: "task_not_found", task: 999 });
-});
-
 test("Notes are kept in order with their time and deleted with their task", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);
@@ -75,10 +63,11 @@ test("Notes are kept in order with their time and deleted with their task", () =
   storage.setClock(() => 200);
   storage.addTaskNote(task, "progress", "Chose PKCE");
   storage.setClock(() => 300);
-  const noted = storage.addTaskNote(task, "blocker", "No test account");
+  const noted = storage.writeTaskNote(task, { kind: "blocker", body: "No test account", author: "agent" }).task;
+  const open = { decidedBy: null, closedAt: null, closedBy: null, closedNote: null };
   const expected = [
-    { kind: "progress", body: "Chose PKCE", at: 200 },
-    { kind: "blocker", body: "No test account", at: 300 },
+    { ...open, id: 1, author: "toodo", kind: "progress", body: "Chose PKCE", at: 200 },
+    { ...open, id: 2, author: "agent", kind: "blocker", body: "No test account", at: 300 },
   ] as const;
   expect(noted.notes).toEqual(expected);
   expect(storage.listAllTasks()[0].notes).toEqual(expected);

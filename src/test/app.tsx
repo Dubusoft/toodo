@@ -31,11 +31,6 @@ vi.mock("@/lib/bindings", () => ({
     updateWorkspace: vi.fn(),
     deleteWorkspace: vi.fn(),
     listArchive: vi.fn(),
-    listEffectiveGuidelines: vi.fn(),
-    addGuideline: vi.fn(),
-    addGlobalGuideline: vi.fn(),
-    updateGuideline: vi.fn(),
-    deleteGuideline: vi.fn(),
     listTasks: vi.fn(),
     createTask: vi.fn(),
     updateTask: vi.fn(),
@@ -44,6 +39,7 @@ vi.mock("@/lib/bindings", () => ({
     endWait: vi.fn(),
     setCompletionNote: vi.fn(),
     checkCriterion: vi.fn(),
+    closeNote: vi.fn(),
     deleteTask: vi.fn(),
     addDependency: vi.fn(),
     removeDependency: vi.fn(),
@@ -51,6 +47,7 @@ vi.mock("@/lib/bindings", () => ({
     addTaskRelation: vi.fn(),
     removeTaskRelation: vi.fn(),
     startTask: vi.fn(),
+    requestResume: vi.fn(),
     completeTask: vi.fn(),
     concludeTask: vi.fn(),
     reopenTask: vi.fn(),
@@ -65,10 +62,10 @@ vi.mock("@/lib/bindings", () => ({
     reviewReport: vi.fn(),
     getReviewTimeZone: vi.fn(),
     setReviewTimeZone: vi.fn(),
-    saveReviewSnapshot: vi.fn(),
     listReviewSnapshots: vi.fn(),
     getReviewSnapshot: vi.fn(),
     deleteReviewSnapshot: vi.fn(),
+    getReviewSummary: vi.fn(),
     listChat: vi.fn(),
     sendChatMessage: vi.fn(),
     markChatRead: vi.fn(),
@@ -76,22 +73,30 @@ vi.mock("@/lib/bindings", () => ({
     reorderChatChannels: vi.fn(),
     listChatThreads: vi.fn(),
     listTaskAttachments: vi.fn(),
-    listStickyNotes: vi.fn(),
-    createStickyNote: vi.fn(),
-    updateStickyNote: vi.fn(),
-    removeStickyNote: vi.fn(),
+    listTaskDocuments: vi.fn(),
+    getTaskDocument: vi.fn(),
   },
   events: {
     tasksChanged: { listen: vi.fn() },
     workspacesChanged: { listen: vi.fn() },
-    guidelinesChanged: { listen: vi.fn() },
     chatChanged: { listen: vi.fn() },
     chatTyping: { listen: vi.fn() },
     chatActivity: { listen: vi.fn() },
     appLanguageChanged: { listen: vi.fn() },
-    stickyNotesChanged: { listen: vi.fn() },
+    reviewSummaryChanged: { listen: vi.fn() },
   },
 }));
+
+// The app checks the server's version once signed in (`ServerCompatBanner`): the mocked server is one this build
+// supports, and the check sends no request of its own, even in a test that stores a token.
+vi.mock("@/platform/server-compat", async (original) => {
+  const actual = await original<typeof import("@/platform/server-compat")>();
+  const version = actual.MIN_SERVER_VERSION;
+  return {
+    ...actual,
+    checkServer: async () => ({ status: "compatible", version, features: actual.featuresOf(version) }),
+  };
+});
 
 export const mocked = vi.mocked(commands);
 export const mockedEvents = vi.mocked(events, { deep: true });
@@ -134,7 +139,6 @@ export function task(id: number, workspaceId: number, title: string, overrides: 
     description: "",
     status: "planned",
     dependsOn: [],
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],
@@ -146,6 +150,7 @@ export function task(id: number, workspaceId: number, title: string, overrides: 
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     timeline: [],
     milestones: {
       plannedAt: null,
@@ -268,6 +273,22 @@ export function chooseOption(combobox: HTMLElement, name: string | RegExp) {
   fireEvent.click(within(openOptions(combobox)).getByRole("option", { name }));
 }
 
+/** Types `query` into a `TaskPicker` and returns the numbers of the tasks it suggests, in order. */
+export function suggestedNumbers(picker: HTMLElement, query: string) {
+  fireEvent.change(picker, { target: { value: query } });
+  const listbox = picker.getAttribute("aria-controls");
+  if (listbox === null) return [];
+  return within(document.getElementById(listbox)!)
+    .getAllByRole("option")
+    .map((option) => Number(/#(\d+)/.exec(option.textContent)![1]));
+}
+
+/** Finds task `id` by its number in a `TaskPicker` and picks it with Enter. */
+export function pickTask(picker: HTMLElement, id: number) {
+  expect(suggestedNumbers(picker, String(id))[0]).toBe(id);
+  fireEvent.keyDown(picker, { key: "Enter" });
+}
+
 /** The app's one alert; Astryx keeps an assertive live region of its own in the page, left out here. */
 export function findAlert() {
   return waitFor(() => {
@@ -333,6 +354,7 @@ beforeEach(async () => {
   mocked.listArchive.mockResolvedValue({ status: "ok", data: { workspaces: [], tasks: [] } });
   mocked.getReviewTimeZone.mockResolvedValue({ status: "ok", data: { timeZone: machineZone, configured: null } });
   mocked.listReviewSnapshots.mockResolvedValue({ status: "ok", data: [] });
+  mocked.getReviewSummary.mockResolvedValue({ status: "ok", data: null });
   mocked.mcpServerInfo.mockResolvedValue({
     url: "http://127.0.0.1:47615/mcp",
     token: "secret",
@@ -345,13 +367,11 @@ beforeEach(async () => {
   mocked.getBackupStatus.mockResolvedValue({ lastFailure: null });
   mockedEvents.tasksChanged.listen.mockResolvedValue(() => {});
   mockedEvents.workspacesChanged.listen.mockResolvedValue(() => {});
-  mockedEvents.guidelinesChanged.listen.mockResolvedValue(() => {});
   mockedEvents.chatChanged.listen.mockResolvedValue(() => {});
   mockedEvents.chatTyping.listen.mockResolvedValue(() => {});
   mockedEvents.chatActivity.listen.mockResolvedValue(() => {});
   mockedEvents.appLanguageChanged.listen.mockResolvedValue(() => {});
-  mockedEvents.stickyNotesChanged.listen.mockResolvedValue(() => {});
-  mocked.listStickyNotes.mockResolvedValue({ status: "ok", data: [] });
+  mockedEvents.reviewSummaryChanged.listen.mockResolvedValue(() => {});
   mocked.listChat.mockResolvedValue({
     status: "ok",
     data: { agent: { name: "Agent", avatarUrl: null }, messages: [], hasEarlier: false, typingUntil: null, activity: null },
@@ -362,7 +382,7 @@ beforeEach(async () => {
   });
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [] });
   mocked.listTaskAttachments.mockResolvedValue({ status: "ok", data: [] });
+  mocked.listTaskDocuments.mockResolvedValue({ status: "ok", data: [] });
   mocked.markChatRead.mockResolvedValue({ status: "ok", data: null });
-  mocked.listEffectiveGuidelines.mockResolvedValue({ status: "ok", data: [] });
 });
 }

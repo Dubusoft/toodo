@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { type FSWatcher, statSync, watch } from "node:fs";
+import { statSync, watch } from "node:fs";
 import { basename, dirname } from "node:path";
 
-import { assignConfig, CONFIG_FILE_KEYS, type DoriConfig, leadLanguageInstruction, loadConfig } from "./config.ts";
+import { CONFIG_FILE_KEYS, type DoriConfig, leadLanguageInstruction, loadConfig } from "./config.ts";
 
 /*
  * Config hot reload. `watchConfigFiles` notices edits to a set of files (a directory watch per file, debounced, plus a
@@ -12,14 +12,25 @@ import { assignConfig, CONFIG_FILE_KEYS, type DoriConfig, leadLanguageInstructio
  */
 
 /** Edits closer together than this are one reload (an editor's write-and-rename, a burst of saves). */
-export const CONFIG_DEBOUNCE_MS = 500;
+const CONFIG_DEBOUNCE_MS = 500;
 /** The fallback check: a changed mtime, size or inode is noticed within this long even when no watch event arrives. */
-export const CONFIG_POLL_MS = 30_000;
+const CONFIG_POLL_MS = 30_000;
 
-export type ConfigWatchOptions = {
+/** Calls `changed` with the name of each changed entry of `dir` until the returned function is called. */
+type DirectoryWatch = (dir: string, changed: (name?: string | null) => void, failed: (e: unknown) => void) => () => void;
+
+const watchDirectory: DirectoryWatch = (dir, changed, failed) => {
+  const watcher = watch(dir, { persistent: false }, (_event, name) => { changed(name); });
+  watcher.on("error", failed);
+  return () => { watcher.close(); };
+};
+
+type ConfigWatchOptions = {
   readonly debounceMs?: number;
   readonly pollMs?: number;
   readonly log?: (line: string) => void;
+  /** The directory watch (default: fs.watch, which on macOS can miss a change; the periodic check then finds it). */
+  readonly subscribe?: DirectoryWatch;
 };
 
 /** `mtime:size:inode` of `path`, or `absent`. */
@@ -34,11 +45,14 @@ const signature = (path: string): string => {
 
 /**
  * Calls `reload` after any of `paths` changes, never two at once: a change during a reload runs one more reload after it.
+ * It also calls it once at the start, unless every path is absent: the caller read the files before this watch began, and
+ * an edit in between raises no event and is already in the first signatures.
  * A reload that throws is logged `CONFIG_WATCH_ERROR`. Returns the stop function.
  */
 export const watchConfigFiles = (paths: readonly string[], reload: () => Promise<unknown>, options: ConfigWatchOptions = {}): (() => void) => {
   const log = options.log ?? ((line: string) => { console.error(line); });
   const debounceMs = options.debounceMs ?? CONFIG_DEBOUNCE_MS;
+  const subscribe = options.subscribe ?? watchDirectory;
   let seen = paths.map(signature);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
@@ -63,26 +77,28 @@ export const watchConfigFiles = (paths: readonly string[], reload: () => Promise
     timer.unref?.();
   };
   // The directory is watched, not the file: editors and atomic writers replace the file, which ends a file watch.
-  const watchers: FSWatcher[] = [];
+  const stops: (() => void)[] = [];
   for (const dir of new Set(paths.map((path) => dirname(path)))) {
     const names = new Set(paths.filter((path) => dirname(path) === dir).map((path) => basename(path)));
-    try {
-      const watcher = watch(dir, { persistent: false }, (_event, name) => { if (!name || names.has(String(name))) schedule(); });
-      watcher.on("error", (e) => { log(`CONFIG_WATCH_FALLBACK ${dir}: ${e instanceof Error ? e.message : String(e)}; checking every ${Math.round((options.pollMs ?? CONFIG_POLL_MS) / 1_000)} s`); });
-      watchers.push(watcher);
-    } catch (e) {
+    const fallback = (e: unknown): void => {
       log(`CONFIG_WATCH_FALLBACK ${dir}: ${e instanceof Error ? e.message : String(e)}; checking every ${Math.round((options.pollMs ?? CONFIG_POLL_MS) / 1_000)} s`);
+    };
+    try {
+      stops.push(subscribe(dir, (name) => { if (!name || names.has(name)) schedule(); }, fallback));
+    } catch (e) {
+      fallback(e);
     }
   }
   const poll = setInterval(() => {
     if (paths.map(signature).some((s, i) => s !== seen[i])) schedule();
   }, options.pollMs ?? CONFIG_POLL_MS);
   poll.unref?.();
+  if (seen.some((s) => s !== "absent")) schedule();
   return () => {
     stopped = true;
     clearTimeout(timer);
     clearInterval(poll);
-    for (const watcher of watchers) watcher.close();
+    for (const stop of stops) stop();
   };
 };
 
@@ -94,11 +110,10 @@ export const replaceInPlace = <T extends object>(target: T, next: T): void => {
 };
 
 /**
- * config.json keys the running supervisor cannot take without a restart: where its state lives (`stateDir`), and
- * `githubApp`, which the Worker reads once at start to build the App token broker and to set the local runner's
- * environment (GITHUB_APP_ENV). Every other config.json key is read where it is used, so it applies live.
+ * config.json keys the running supervisor cannot take without a restart: where its state lives (`stateDir`). Every
+ * other config.json key is read where it is used, so it applies live.
  */
-export const RESTART_CONFIG_KEYS: readonly string[] = ["stateDir", "githubApp"];
+export const RESTART_CONFIG_KEYS: readonly string[] = ["stateDir"];
 
 const strings = (v: unknown): boolean => Array.isArray(v) && v.every((s) => typeof s === "string");
 
@@ -124,11 +139,11 @@ export type ConfigReload =
   | { readonly state: "invalid"; readonly detail: string }
   | { readonly state: "applied"; readonly live: readonly string[]; readonly restart: readonly string[] };
 
-export type ConfigReloaderDeps = {
+type ConfigReloaderDeps = {
   readonly path: string;
-  /** The config in use now (one of the objects `apply` updates). */
+  /** The config in use now (the object `apply` updates). */
   readonly current: () => DoriConfig;
-  /** Applies the changed live keys in place to every config object the supervisor holds. */
+  /** Applies the changed live keys in place to the config object the supervisor holds. */
   readonly apply: (patch: Partial<DoriConfig>) => void;
   /** Journals one lead event (digest by default: these kinds are not urgent). */
   readonly enqueue: (id: string, line: string) => void;
@@ -174,14 +189,9 @@ export const configReloader = (deps: ConfigReloaderDeps) => async (): Promise<Co
     deps.enqueue(`config-reloaded:${tag}`, line);
   }
   if (restart.length) {
-    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until it restarts (toodo restart)`;
+    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until the Toodo service restarts`;
     deps.log(line);
     deps.enqueue(`config-reload-restart:${tag}`, line);
   }
   return { state: "applied", live, restart };
-};
-
-/** Applies `patch` to each distinct config object in `targets`. */
-export const applyConfigPatch = (targets: readonly DoriConfig[], patch: Partial<DoriConfig>): void => {
-  for (const target of new Set(targets)) assignConfig(target, patch);
 };

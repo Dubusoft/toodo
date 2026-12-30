@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } 
 import { isAbsolute, join } from "node:path";
 
 import { replaceFileAtomic } from "./durable-write.ts";
+import { pidAlive } from "./heavy-slot.ts";
 import { SourceError, type SourceEnqueue, type SourceStatus, sourceText } from "./source-types.ts";
 import { type Operation, type OperationStore, OPEN_STATES, perform, plan, type ReadBack, settleOperation } from "./operations.ts";
 import type { Runner } from "./run.ts";
-import { machineLabel, remoteRunner } from "./remote-jobs.ts";
+import { JobInterrupted, machineLabel, remoteRunner } from "./remote-jobs.ts";
 import type { RunnerCall } from "./runner/call.ts";
 
 /*
@@ -21,6 +22,12 @@ import type { RunnerCall } from "./runner/call.ts";
  * journal: the result event is there -> verified; an emit job without it is emitted again (the event id dedupes it); a
  * command job without it is `ambiguous` and the lead gets one OPERATION_AMBIGUOUS, the command never runs again by itself.
  *
+ * A command job with `rerunInterrupted` runs a slot a restart cut short once more instead: the row goes back to
+ * `planned` marked `rerun`, and a marked row cut short again goes to the lead. The restart may be the supervisor's or that of the
+ * runner the command ran on. A run that outlived the supervisor is not cut short: a runner is asked for its answer
+ * again under the same cmdId, and a local command whose process survived is waited for, so two runs never overlap.
+ * This is about a run that started; `catchUp` below is about slots that never did.
+ *
  * Slots missed while the supervisor was down (more than one slot passed, or the due slot is older than
  * SCHEDULE_GRACE_MS) follow the job's `catchUp`: `once` runs the latest missed slot once, `skip` records it as skipped.
  * `dori schedule run-now` spools a request that runs as its own row (`now@<ISO>`) and leaves the schedule as it was.
@@ -29,15 +36,15 @@ import type { RunnerCall } from "./runner/call.ts";
  * or editing a job moves its `since` to that moment (schedule-admin.ts), so the slots it passed meanwhile never catch up.
  */
 
-export const SCHEDULE_TZ = "Asia/Seoul";
-export const SCHEDULE_MIN_EVERY_SEC = 60;
+const SCHEDULE_TZ = "Asia/Seoul";
+const SCHEDULE_MIN_EVERY_SEC = 60;
 /** A due slot older than this when first seen was missed (the supervisor was down or stalled): catchUp decides. */
-export const SCHEDULE_GRACE_MS = 5 * 60_000;
-export const SCHEDULE_TIMEOUT_SEC = 600;
-export const SCHEDULE_MAX_TIMEOUT_SEC = 3_600;
+const SCHEDULE_GRACE_MS = 5 * 60_000;
+const SCHEDULE_TIMEOUT_SEC = 600;
+const SCHEDULE_MAX_TIMEOUT_SEC = 3_600;
 export const SCHEDULE_ACTION = "schedule-run";
 export const SCHEDULE_FAILED = "SCHEDULE_FAILED";
-export const SCHEDULE_DESCRIPTION_MAX = 500;
+const SCHEDULE_DESCRIPTION_MAX = 500;
 export const RUN_NOW_DIR = "schedule-now";
 const MANUAL = "now@";
 
@@ -55,6 +62,8 @@ export type ScheduleSpec = {
   /** A command job's runner (`job.run`, in `cwd` on that machine); absent: the supervisor host. */
   readonly machine?: string;
   readonly catchUp: CatchUp;
+  /** A command job a restart cut short runs that slot once more by itself; absent: the lead is told and decides. */
+  readonly rerunInterrupted?: true;
   /** When the job was added (or last resumed or edited): no earlier slot ever runs, and every-N slots count from here. */
   readonly since: number;
   /** Disabled: no slot runs until it is resumed. */
@@ -154,7 +163,7 @@ export const nextSlot = (spec: ScheduleSpec, after: number): number | undefined 
 const MAX_COUNTED = 600_000;
 
 /** The newest slot in (after, now] and how many slots that range holds; undefined when none is due. */
-export const dueSlot = (spec: ScheduleSpec, after: number, now: number): { readonly slot: number; readonly count: number } | undefined => {
+const dueSlot = (spec: ScheduleSpec, after: number, now: number): { readonly slot: number; readonly count: number } | undefined => {
   const first = nextSlot(spec, after);
   if (first === undefined || first > now) return undefined;
   if (spec.everySec !== undefined) {
@@ -188,8 +197,8 @@ export const validateSchedule = (r: Record<string, unknown>, name: string, kind:
   if (command !== undefined && (!Array.isArray(command) || !command.length || command.some((part) => typeof part !== "string") || !(command[0] as string).trim())) {
     throw new SourceError(`schedule ${name}: command must be a non-empty argv array of strings`);
   }
-  if (command === undefined && (r.cwd !== undefined || r.heavy !== undefined || r.timeoutSec !== undefined)) {
-    throw new SourceError(`schedule ${name}: cwd, heavy and timeoutSec are for command jobs`);
+  if (command === undefined && (r.cwd !== undefined || r.heavy !== undefined || r.timeoutSec !== undefined || r.rerunInterrupted !== undefined)) {
+    throw new SourceError(`schedule ${name}: cwd, heavy, timeoutSec and rerunInterrupted are for command jobs`);
   }
   if (r.cwd !== undefined && (typeof r.cwd !== "string" || !isAbsolute(r.cwd))) throw new SourceError(`schedule ${name}: cwd must be an absolute path`);
   if (r.heavy !== undefined && r.heavy !== true) throw new SourceError(`schedule ${name}: heavy must be true or absent`);
@@ -203,6 +212,7 @@ export const validateSchedule = (r: Record<string, unknown>, name: string, kind:
   }
   const catchUp = r.catchUp === undefined ? "once" : r.catchUp;
   if (catchUp !== "once" && catchUp !== "skip") throw new SourceError(`schedule ${name}: catchUp must be once or skip`);
+  if (r.rerunInterrupted !== undefined && r.rerunInterrupted !== true) throw new SourceError(`schedule ${name}: rerunInterrupted must be true or absent`);
   if (typeof r.since !== "number" || !Number.isFinite(r.since)) throw new SourceError(`schedule ${name}: since must be a time in ms`);
   if (r.paused !== undefined && r.paused !== true) throw new SourceError(`schedule ${name}: paused must be true or absent`);
   if (r.description !== undefined && typeof r.description !== "string") throw new SourceError(`schedule ${name}: description must be text`);
@@ -218,7 +228,9 @@ export const validateSchedule = (r: Record<string, unknown>, name: string, kind:
     ...(r.heavy === true ? { heavy: true as const } : {}),
     ...(typeof timeout === "number" ? { timeoutSec: timeout } : {}),
     ...(machine ? { machine } : {}),
-    catchUp, since: r.since,
+    catchUp,
+    ...(r.rerunInterrupted === true ? { rerunInterrupted: true as const } : {}),
+    since: r.since,
     ...(r.paused === true ? { paused: true as const } : {}),
   };
   if (hasCron) parseCron(spec.cron ?? "");
@@ -227,7 +239,7 @@ export const validateSchedule = (r: Record<string, unknown>, name: string, kind:
 };
 
 /** "cron 0 9 * * * Asia/Seoul" or "every 3600s". */
-export const scheduleWhen = (spec: ScheduleSpec): string => spec.cron !== undefined ? `cron ${spec.cron} ${spec.tz}` : `every ${spec.everySec}s`;
+const scheduleWhen = (spec: ScheduleSpec): string => spec.cron !== undefined ? `cron ${spec.cron} ${spec.tz}` : `every ${spec.everySec}s`;
 
 /** `dori schedule run-now`: a request the supervisor runs as its own row on its next pass. */
 export const queueRunNow = (stateDir: string, name: string, now: number): void => {
@@ -240,7 +252,7 @@ export const queueRunNow = (stateDir: string, name: string, now: number): void =
 /** One job as `dori schedule list` and `dori status` show it. */
 export type ScheduleRow = {
   readonly name: string; readonly kind: string; readonly description?: string; readonly when: string; readonly catchUp: CatchUp;
-  readonly heavy?: true; readonly paused?: true;
+  readonly rerunInterrupted?: true; readonly heavy?: true; readonly paused?: true;
   readonly nextRunAt?: number; readonly lastRunAt?: number; readonly lastResult?: string; readonly waiting?: string;
   readonly machine?: string;
 };
@@ -249,6 +261,7 @@ export const scheduleRow = (spec: ScheduleSpec, status: Partial<SourceStatus> | 
   const next = spec.paused ? undefined : nextSlot(spec, Math.max(status?.lastSlot ?? 0, now));
   return {
     name: spec.name, kind: spec.kind, ...(spec.description ? { description: spec.description } : {}), when: scheduleWhen(spec), catchUp: spec.catchUp, ...(spec.heavy ? { heavy: true as const } : {}),
+    ...(spec.rerunInterrupted ? { rerunInterrupted: true as const } : {}),
     ...(spec.paused ? { paused: true as const } : {}),
     ...(next !== undefined ? { nextRunAt: next } : {}),
     ...(status?.lastRunAt !== undefined ? { lastRunAt: status.lastRunAt } : {}),
@@ -258,7 +271,7 @@ export const scheduleRow = (spec: ScheduleSpec, status: Partial<SourceStatus> | 
   };
 };
 
-export type SchedulePatch = Partial<Pick<SourceStatus, "lastSlot" | "lastRunAt" | "lastResult" | "waiting">>;
+type SchedulePatch = Partial<Pick<SourceStatus, "lastSlot" | "lastRunAt" | "lastResult" | "waiting">>;
 
 export type HeavySlots = { readonly take: (label: string) => Promise<string | undefined>; readonly release: (slot: string) => void };
 
@@ -268,10 +281,14 @@ export type ScheduleDeps = {
   /** True when the journal has (or had) event `id`: the read-back of a run. */
   readonly journaled: (id: string) => boolean;
   readonly heavy?: HeavySlots;
+  /** Aborts when the supervisor stops: a command that fails with it may have been killed by the same stop. */
+  readonly stop?: AbortSignal;
+  /** Whether a command an earlier supervisor started still runs (default heavy-slot.ts `pidAlive`). */
+  readonly alive?: (pid: number) => boolean;
 };
 
 /** What the source registry gives the runner: per-job journaling and status. */
-export type ScheduleHost = {
+type ScheduleHost = {
   readonly stateDir: string;
   readonly now: () => number;
   readonly run: Runner;
@@ -290,15 +307,23 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const isManual = (op: Operation): boolean => op.target.startsWith(MANUAL);
 /** A scheduled row's slot; NaN for a manual one. */
 const slotOf = (op: Operation): number => (isManual(op) ? Number.NaN : Date.parse(op.target));
-/** How many slots a row stands for when planned after the supervisor missed them; 0 for an on-time or manual row. */
-const missedOf = (op: Operation): number => {
-  const missed = (JSON.parse(op.data ?? "{}") as { missed?: unknown }).missed;
-  return typeof missed === "number" ? missed : 0;
+/** What a run row carries besides its state (Operation.data). */
+type RunData = {
+  readonly manual?: true;
+  /** How many slots the row stands for, when planned after the supervisor missed them. */
+  readonly missed?: number;
+  /** The local command's process, while the row is `attempted`. */
+  readonly pid?: number;
+  /** A restart cut the first run short and this is the one more: it is never repeated. */
+  readonly rerun?: true;
 };
+const dataOf = (op: Operation): RunData => JSON.parse(op.data ?? "{}") as RunData;
 
 export class Scheduler {
   private readonly running = new Set<string>();
   private readonly jobs = new Set<Promise<void>>();
+  /** Resolves when the next pass starts. */
+  private nextPass = Promise.withResolvers<void>();
 
   constructor(private readonly host: ScheduleHost, private readonly deps: ScheduleDeps) {}
 
@@ -308,6 +333,8 @@ export class Scheduler {
 
   /** One pass: run-now requests, due slots planned, and each job's oldest open row started unless one is running. */
   tick(specs: readonly ScheduleSpec[]): void {
+    this.nextPass.resolve();
+    this.nextPass = Promise.withResolvers<void>();
     const byName = new Map(specs.map((spec) => [spec.name, spec]));
     this.drainRunNow(byName);
     const now = this.host.now();
@@ -340,11 +367,12 @@ export class Scheduler {
 
   /**
    * Records a planned missed-slot row as skipped under catchUp skip. Decided from the stored row on every pass, not when
-   * planning it, so a row a stop left planned before this write is skipped on the next start instead of run.
+   * planning it, so a row a stop left planned before this write is skipped on the next start instead of run. A row
+   * planned again after a restart cut its run short did start, so catchUp has no say in it.
    */
   private skipMissed(spec: ScheduleSpec, op: Operation, now: number): Operation {
-    const missed = missedOf(op);
-    if (op.state !== "planned" || !missed || spec.catchUp === "once") return op;
+    const { missed, rerun } = dataOf(op);
+    if (op.state !== "planned" || !missed || rerun || spec.catchUp === "once") return op;
     this.host.update(spec.name, { lastResult: `skipped ${missed} missed` });
     return settleOperation(this.deps.operations, now, op.id, "verified", `skipped: ${missed} slot(s) missed while the supervisor was down (catchUp skip)`)!;
   }
@@ -387,6 +415,12 @@ export class Scheduler {
     const { command } = spec;
     const put = this.host.enqueueFor(spec.name);
     const resultId = `schedule:${spec.name}:${row.target}`;
+    const timeoutMs = (spec.timeoutSec ?? SCHEDULE_TIMEOUT_SEC) * 1_000;
+    const data = dataOf(row);
+    // A paused job runs no slot, so the lead hears of the one cut short instead.
+    const mayRerun = spec.rerunInterrupted === true && !data.rerun && (!spec.paused || isManual(row));
+    // The runner may have run on while the supervisor restarted: it is asked for the answer before anything is decided.
+    const asksRunner = spec.rerunInterrupted === true && spec.machine !== undefined && row.state === "attempted";
     let slot: string | undefined;
     // Only a row that may run its command takes a slot; an attempted one is reconciled by its read-back alone.
     if (command && spec.heavy && row.state === "planned") {
@@ -394,31 +428,73 @@ export class Scheduler {
       slot = await this.deps.heavy.take(`schedule:${spec.name}`);
       if (slot === undefined) { this.host.update(spec.name, { waiting: "heavy slot" }); return; }
     }
-    // A job on an offline machine stays planned and runs once its runner is back; a read-back needs no runner.
-    if (command && spec.machine && row.state === "planned" && !this.host.remote?.connected(spec.machine)) {
+    // A job on an offline machine stays as it is until its runner is back; a read-back that asks no runner needs none.
+    if (command && spec.machine && (row.state === "planned" || asksRunner) && !(await this.host.remote?.connected(spec.machine))) {
       this.host.update(spec.name, { waiting: `runner ${spec.machine} offline` });
       return;
     }
+    /** A restart cut this run short, as far as is known. */
+    let cut = row.state === "attempted" && !asksRunner;
+    if (cut && mayRerun && data.pid !== undefined && (this.deps.alive ?? pidAlive)(data.pid)) {
+      if (this.host.now() < row.updatedAt + timeoutMs) {
+        this.host.update(spec.name, { waiting: "leftover run" });
+        return;
+      }
+      // Past its timeout and still there: another run beside it could do harm, so the lead decides.
+      cut = false;
+    }
+    /** Runs the command as attempt `attempt` of the row and journals its result; a runner asked again repeats no run. */
+    const runCommand = async (argv: readonly string[], attempt: number): Promise<string> => {
+      const local = spec.machine === undefined;
+      const run = spec.machine === undefined ? this.host.run : this.remoteRun(spec.machine, spec.name, row.target, attempt);
+      const done = await run(argv, {
+        timeoutMs, ...(spec.cwd ? { cwd: spec.cwd } : {}), ...(local ? { onStart: (pid: number) => { this.recordPid(row.id, pid); } } : {}),
+      });
+      if (done.code !== 0 && !done.timedOut && local && spec.rerunInterrupted && await this.stopping()) {
+        throw new JobInterrupted(`the supervisor stopped as the command exited ${done.code}`);
+      }
+      const output = sourceText(done.code === 0 ? done.out : `${done.err} ${done.out}`) || "(no output)";
+      // A failed command is a run that happened: it is reported, and the slot is not tried again.
+      if (done.code === 0) put(resultId, `${spec.kind} ${spec.name}: ${output}`);
+      else put(resultId, `${SCHEDULE_FAILED} ${spec.name} exited ${done.code}${done.timedOut ? " (timed out)" : ""}: ${output}`);
+      return done.code === 0 ? "ok" : `failed exit ${done.code}`;
+    };
     try {
       let result = "";
-      const readBack: ReadBack = async () => (this.deps.journaled(resultId) ? "done" : command ? "unknown" : "not-done");
+      let asked = false;
+      const readBack: ReadBack = async () => {
+        if (this.deps.journaled(resultId)) return "done";
+        if (!command) return "not-done";
+        if (!asksRunner || asked) return "unknown";
+        asked = true;
+        try { result = await runCommand(command, row.attempts); return "done"; }
+        catch (e) { cut = e instanceof JobInterrupted; return "unknown"; }
+      };
       const { op, ran } = await perform(this.deps.operations, this.host.now, { lane: row.lane, action: row.action, target: row.target, ...(row.data ? { data: row.data } : {}) }, async () => {
         if (!command) {
           put(resultId, `${spec.kind} ${sourceText(spec.text ?? "")}`);
           result = "emitted";
           return { ok: true, detail: result };
         }
-        const run = spec.machine === undefined ? this.host.run : this.remoteRun(spec.machine, spec.name, row.target);
-        const done = await run(command, { timeoutMs: (spec.timeoutSec ?? SCHEDULE_TIMEOUT_SEC) * 1_000, ...(spec.cwd ? { cwd: spec.cwd } : {}) });
-        const output = sourceText(done.code === 0 ? done.out : `${done.err} ${done.out}`) || "(no output)";
-        // A failed command is a run that happened: it is reported, and the slot is not tried again.
-        if (done.code === 0) put(resultId, `${spec.kind} ${spec.name}: ${output}`);
-        else put(resultId, `${SCHEDULE_FAILED} ${spec.name} exited ${done.code}${done.timedOut ? " (timed out)" : ""}: ${output}`);
-        result = done.code === 0 ? "ok" : `failed exit ${done.code}`;
+        // perform counted this attempt before it called the effect.
+        try { result = await runCommand(command, this.deps.operations.get(row.id)?.attempts ?? row.attempts + 1); }
+        catch (e) { cut = e instanceof JobInterrupted; throw e; }
         return { ok: true, detail: result };
       }, readBack);
+      if (op.state === "ambiguous" && cut && mayRerun) {
+        const { pid: _, ...kept } = data;
+        this.deps.operations.put({
+          ...op, state: "planned", detail: "a restart cut the run short; running it once more",
+          data: JSON.stringify({ ...kept, rerun: true } satisfies RunData), updatedAt: this.host.now(),
+        });
+        this.host.log?.(`SCHEDULE_RERUN ${spec.name} a restart cut ${row.target} short, running it once more`);
+        this.host.update(spec.name, { waiting: undefined });
+        this.host.ok(spec.name);
+        return;
+      }
       if (op.state === "ambiguous") {
-        put(`schedule-ambiguous:${op.id}`, `OPERATION_AMBIGUOUS ${op.id} ${op.detail}; check whether ${spec.name} ran, then dori ops resolve ${op.id} --as verified|retry`);
+        // The attempt is in the id: a run the lead had retried and a restart cut short again is told again.
+        put(`schedule-ambiguous:${op.id}:${op.attempts}`, `OPERATION_AMBIGUOUS ${op.id} ${op.detail}${data.rerun ? "; it already ran again once after a restart" : ""}; check whether ${spec.name} ran, then dori ops resolve ${op.id} --as verified|retry`);
         result = "ambiguous";
       } else if (op.state === "failed") {
         throw new SourceError(`${op.id} failed: ${op.detail}`);
@@ -432,9 +508,31 @@ export class Scheduler {
     }
   }
 
-  private remoteRun(machine: string, name: string, target: string): Runner {
+  /** The cmdId follows from the row and the attempt, so a restarted supervisor can ask for the same run's answer. */
+  private remoteRun(machine: string, name: string, target: string, attempt: number): Runner {
     if (!this.host.remote) throw new SourceError("runner calls are not available");
-    return remoteRunner(this.host.remote, machine, { opKey: `schedule:${name}:${target}`, name });
+    const opKey = `schedule:${name}:${target}`;
+    return remoteRunner(this.host.remote, machine, { opKey, name, cmdId: `job.run:${opKey}:${attempt}` });
+  }
+
+  private recordPid(id: string, pid: number): void {
+    const op = this.deps.operations.get(id);
+    if (op) this.deps.operations.put({ ...op, data: JSON.stringify({ ...dataOf(op), pid } satisfies RunData) });
+  }
+
+  /**
+   * Whether the supervisor is stopping. systemd signals the supervisor and its commands together, and the command's
+   * exit may be seen first, so the answer waits for the stop or the next pass, whichever comes first.
+   */
+  private async stopping(): Promise<boolean> {
+    const { stop } = this.deps;
+    if (!stop || stop.aborted) return stop !== undefined;
+    const aborted = Promise.withResolvers<void>();
+    const onAbort = (): void => { aborted.resolve(); };
+    stop.addEventListener("abort", onAbort, { once: true });
+    await Promise.race([this.nextPass.promise, aborted.promise]);
+    stop.removeEventListener("abort", onAbort);
+    return stop.aborted;
   }
 
   /** Resolves when every job started so far has finished (tests and shutdown). */

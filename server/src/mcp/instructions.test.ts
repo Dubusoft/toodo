@@ -6,11 +6,12 @@ const fragment = async (name: string) => (await Bun.file(new URL(`${name}.md`, S
 
 test("The instructions and the skill share each fragment", async () => {
   for (const text of [SKILL, INSTRUCTIONS, CHAT_INSTRUCTIONS]) expect(text).not.toContain("{{");
-  for (const name of ["completion", "other-tasks", "task-description", "review-timing", "merge-policy", "guidelines"]) {
+  for (const name of ["completion", "fields", "notes", "other-tasks", "reading", "review-timing", "task-description"]) {
     const shared = await fragment(name);
     expect(SKILL).toContain(shared);
     expect(INSTRUCTIONS).toContain(shared);
   }
-  expect(CHAT_INSTRUCTIONS).toContain(await fragment("task-description"));
-  expect(CHAT_INSTRUCTIONS).toContain(await fragment("guidelines"));
+  for (const name of ["documents", "fields", "notes", "reading", "task-description"]) {
+    expect(CHAT_INSTRUCTIONS).toContain(await fragment(name));
+  }
 });

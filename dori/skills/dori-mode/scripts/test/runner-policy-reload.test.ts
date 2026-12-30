@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { watchConfigFiles } from "../src/config-watch.ts";
 import { runnerPolicy } from "../src/runner/local-policy.ts";
 import { checkCommand, POLICY_FILE } from "../src/runner/policy.ts";
 import { type PolicyReload, policyReloader } from "../src/runner/policy-reload.ts";
@@ -11,10 +10,11 @@ import { validateFrame, type RunnerEventBodies } from "../src/runner/protocol.ts
 import { workspaceReport } from "../src/runner/workspaces.ts";
 import { defaultConfig } from "../src/config.ts";
 
+/** A home that holds no Toodo root, so the worker loader never reads the real host's. */
+const NO_ROOT_HOME = "/nonexistent-home-for-test";
+
 const dirs: string[] = [];
-const stops: (() => void)[] = [];
 afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -29,21 +29,18 @@ const fixture = () => {
   const write = (value: unknown): void => { writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value)); };
   write({ agents: { default: ["omo"] }, allowedRoots: [a], detectWorkspaces: false });
   const cfg = defaultConfig(root);
-  const policy = structuredClone(runnerPolicy(runnerDir, true, cfg));
+  const policy = structuredClone(runnerPolicy(runnerDir, true, cfg, undefined, NO_ROOT_HOME));
   const published: RunnerEventBodies["runner.config"][] = [];
   const logs: string[] = [];
   const applied: string[] = [];
   const reload = policyReloader({
-    policy, load: async () => ({ policy: runnerPolicy(runnerDir, true, cfg) }),
+    policy, load: async () => ({ policy: runnerPolicy(runnerDir, true, cfg, undefined, NO_ROOT_HOME) }),
     applied: (before, after) => { applied.push(`${before.allowedRoots.length}->${after.allowedRoots.length}`); },
     publish: (body) => { published.push(body); }, log: (line) => { logs.push(line); },
   });
-  let next = Promise.withResolvers<PolicyReload>();
-  stops.push(watchConfigFiles([file], async () => { next.resolve(await reload()); }, { debounceMs: 10, pollMs: 60_000 }));
   const edited = async (value: unknown): Promise<PolicyReload> => {
-    next = Promise.withResolvers<PolicyReload>();
     write(value);
-    return next.promise;
+    return reload();
   };
   const start = (cwd?: string) => ({
     v: 1, runner: "r1", gen: 1, epoch: 1, cmdSeq: 1, type: "lane.start",

@@ -3,6 +3,7 @@ import { join, win32 } from "node:path";
 import type { Pane } from "../panes.ts";
 import type { Ran, Runner } from "../run.ts";
 import type { ProcessInfo } from "../runner/protocol.ts";
+import { ghExecutable } from "./gh.ts";
 import { HC_PANE_PREFIX, type OpenSpec, type OpenedSession, type SessionRuntime } from "./types.ts";
 
 /** The oldest hc the adapter is tested against; an older one is updated before a lane opens on it. */
@@ -88,8 +89,11 @@ export const hcExecutable = (
   return ["hc.exe", "herdr-core.exe"].map((name) => win32.join(dir, name)).find((path) => exists(path)) ?? "hc";
 };
 
-/** `argv` as it is spawned: an `hc` command runs hcExecutable, anything else as it is. */
-export const spawnArgv = (argv: readonly string[]): string[] => (argv[0] === "hc" ? [hcExecutable(), ...argv.slice(1)] : [...argv]);
+/** `argv` as it is spawned: an `hc` command runs hcExecutable, a `gh` command ghExecutable, anything else as it is. */
+export const spawnArgv = (argv: readonly string[]): string[] =>
+  argv[0] === "hc" ? [hcExecutable(), ...argv.slice(1)]
+  : argv[0] === "gh" ? [ghExecutable(), ...argv.slice(1)]
+  : [...argv];
 
 /**
  * Makes sure hc is on this host at HC_MIN_VERSION or later: a missing hc is installed with the release installer
@@ -187,8 +191,8 @@ const terminalName = (key: string): string | undefined =>
  * herdr-core (`hc`) behind the session runtime interface. A lane terminal runs the user's shell with no parent and no
  * notes (`--no-parent --no-notify`: the supervisor is the only thing that types into a lane), and the launch line is
  * typed into that shell. Nothing but the shell is on the terminal's command line, so `hc get`, `hc ls` and `ps` show no
- * lane variable; the lane's secrets reach it only inside the shell over the lane socket: GH_TOKEN and GITHUB_TOKEN
- * through `dori secret env` at launch, every other one through `dori secret exec` for a single child.
+ * lane variable; the lane's secrets reach it only inside the shell over the lane socket, each through
+ * `dori secret exec` for a single child.
  * On Windows the shell is Windows PowerShell, and the runner (a logon task in the user's desktop session) starts the
  * core itself: there `hc server status` never starts one.
  */

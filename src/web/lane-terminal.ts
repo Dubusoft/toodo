@@ -1,7 +1,8 @@
 /**
  * The web app's client of lanes' terminals: the manual lanes the owner starts from the web app, whose agent waits for
  * them, the owner's control of such a lane's terminal, and the watch-only view of any working lane's terminal. Start
- * asks the server to open a manual lane for a planned task (`POST /api/tasks/:id/manual-start`), and End lane to close
+ * asks the server to open a manual lane for a planned task (`POST /api/tasks/:id/manual-start`), Open lane one to work
+ * in a workspace without a task (`POST /api/workspaces/:id/lanes`), and End lane to close
  * one for good (`POST /api/lanes/:key/end`): its agent stops and its task pauses, its work kept. Taking control
  * reserves the terminal's one writer (`POST /api/lanes/:key/terminal`), and watching opens a viewer that never types
  * (`POST /api/lanes/:key/terminal/watch`); either lease's single-use ticket opens the terminal's output as server-sent
@@ -15,15 +16,20 @@ import {
   LANE_TERMINAL_TICKET_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
   LANE_WATCH_SCROLL_MAX_LINES,
+  type LaneEndReply,
   type LaneTerminalAction,
   type LaneTerminalEvent,
   type LaneTerminalLease,
   type LaneTerminalOpen,
-  type ManualLaneEndReply,
   type ManualLaneStartReply,
   type ManualLaneStartRequest,
   type TaskId,
+  type WorkspaceId,
+  type WorkspaceLaneMachines,
+  type WorkspaceLaneStartReply,
+  type WorkspaceLaneStartRequest,
 } from "@/lib/api";
+import { clientHeader } from "@/web/client-id";
 import { readServerSentEvents } from "@/web/event";
 import { ApiFailure, apiRequest } from "@/web/session";
 
@@ -37,7 +43,7 @@ const lanePath = (key: string) => `/api/lanes/${encodeURIComponent(key)}`;
 const terminalPath = (key: string) => `${lanePath(key)}/terminal`;
 
 function post(path: string, body: unknown): Promise<Response> {
-  return apiRequest(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return apiRequest(path, { method: "POST", headers: { ...clientHeader, "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
 /** Opens a lane for planned task `task` with its agent waiting for the owner; `requestId` names the attempt. */
@@ -47,11 +53,26 @@ export async function startManualLane(task: TaskId, requestId: string): Promise<
 }
 
 /**
- * Ends manual lane `laneKey` of task `task`: its agent stops, the task pauses if it is still in progress on the lane, and
- * the lane's worktree and branch stay. `ended` once the lane is closed, now or before; otherwise why it may not be.
+ * Opens a lane in workspace `workspace`, without a task, with its agent waiting for the owner: on `machine` alone, or
+ * where Dori places it with `null`.
  */
-export async function endManualLane(laneKey: string, task: number): Promise<ManualLaneEndReply> {
-  return (await (await post(`${lanePath(laneKey)}/end`, { task })).json()) as ManualLaneEndReply;
+export async function openWorkspaceLane(workspace: WorkspaceId, machine: string | null, requestId: string): Promise<WorkspaceLaneStartReply> {
+  const body: WorkspaceLaneStartRequest = { requestId, ...(machine === null ? {} : { machine }) };
+  return (await (await post(`/api/workspaces/${workspace}/lanes`, body)).json()) as WorkspaceLaneStartReply;
+}
+
+/** Where a lane without a task opens in each workspace, and which machines cannot open one. */
+export async function readLaneMachines(): Promise<WorkspaceLaneMachines[]> {
+  return (await (await apiRequest("/api/lane-machines")).json()) as WorkspaceLaneMachines[];
+}
+
+/**
+ * Ends lane `laneKey`: its agent stops, its task pauses, and its worktree, branch and pull request stay. `ended` once the
+ * lane is closed, now or before; otherwise why it may not be. Only a server that ends no lane but web-manual ones reads
+ * `task`, the lane's task.
+ */
+export async function endLane(laneKey: string, task: number | null): Promise<LaneEndReply> {
+  return (await (await post(`${lanePath(laneKey)}/end`, { task })).json()) as LaneEndReply;
 }
 
 /** Reserves the one writer of lane `key`'s terminal at `size`; the lease's ticket opens its stream, once and soon. */
@@ -89,7 +110,7 @@ export async function streamLaneTerminal(
   });
 }
 
-export async function sendLaneTerminalAction(key: string, lease: string, action: LaneTerminalAction): Promise<void> {
+async function sendLaneTerminalAction(key: string, lease: string, action: LaneTerminalAction): Promise<void> {
   await post(`${terminalPath(key)}/${encodeURIComponent(lease)}/actions`, action);
 }
 

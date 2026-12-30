@@ -59,7 +59,7 @@ const DORI_CONFIG_RECHECK_MS = 30_000;
 /**
  * The Dori config of the server's host, shared by every setting that shows a key of it. A setting
  * that mounts later reads the answer already given instead of asking again: asking again would
- * clear a refusal (a server without Dori) while it waits, and whether the Dori sections show
+ * clear a refusal (a server without Dori) while it waits, and whether the Agent section shows Dori
  * would flip with it. A failure other than that refusal is retried with backoff, then asked again
  * every 30 seconds until the server answers, so a passing error does not stay for the session.
  */
@@ -93,7 +93,7 @@ export type ChoiceOption = { readonly value: string; readonly label: string };
  * options do not name (set on the host) is offered as it is, so picking leaves nothing unseen;
  * an unset key no option stands for shows `placeholder`.
  */
-export function ChoiceSetting({
+function ChoiceSetting({
   entry,
   label,
   description,
@@ -152,10 +152,10 @@ export function ChoiceSetting({
 }
 
 /**
- * Dori's language, which Settings > General and the account menu both offer beside the App
- * language: the languages offered, the one saved, whether it can be changed here, and `choose` to save one. Null on a server without
- * Dori, which has no such setting. The app's screens follow it only while no App language is set,
- * so before the first change the App language is set to the one shown: the screens keep their
+ * The Agent language, the one Dori writes to the owner in, which Settings > General and the account menu both offer
+ * beside the App language: the languages offered, the one saved, whether it can be changed here, and `choose` to save
+ * one. Null on a server without Dori, which has no such setting. The app's screens follow it only while no App
+ * language is set, so before the first change the App language is set to the one shown: the screens keep their
  * language.
  */
 export function useDoriLanguageChoice() {
@@ -223,16 +223,14 @@ function EntryMeta({ entry }: { entry: DoriConfigEntry }) {
 
 /**
  * One config key with its value, editable when its access allows: `save` stores a new value ("" to
- * unset it) and answers with the notice to show. Dori's config and a runner's runner-config.json
- * both show their keys with it; `readOnlyNote` says where a key that is not editable is changed.
+ * unset it) and answers with the notice to show.
  * With `text` the key shows in those words, its name beside them; without it the key's name labels
  * the row and the host's text describes it.
  */
-export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
+function ConfigEntryRow({ entry, text, save: store }: {
   entry: DoriConfigEntry;
   text?: KeyText;
   save: (value: string) => Promise<string>;
-  readOnlyNote: string;
 }) {
   const m = useMessages();
   const [draft, setDraft] = useState(entry.value);
@@ -247,7 +245,7 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   const editable = entry.access === "edit";
   const changed = draft !== entry.value;
   const label = text?.label ?? entry.key;
-  const description = [text?.description ?? asSentence(entry.describe), editable ? hint(entry, m) : readOnlyNote].filter(Boolean).join(" ");
+  const description = [text?.description ?? asSentence(entry.describe), editable ? hint(entry, m) : m.settings.hostOnly].filter(Boolean).join(" ");
   const field = { label, description, value: draft, isReadOnly: !editable, isRequired: entry.required };
   // Lists and JSON wrap in a field as tall as their wrapped lines, up to 12, so a long value reads without scrolling.
   const minRows = entry.kind === "json" ? 3 : 2;
@@ -360,7 +358,7 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
       queryClient.setQueryData<DoriConfigView>(doriConfigKey, saved.view);
       return savedNotice(saved, m);
     };
-    return <ConfigEntryRow entry={entry} text={text} readOnlyNote={m.settings.hostOnly} save={save} />;
+    return <ConfigEntryRow entry={entry} text={text} save={save} />;
   }
   const label = text?.label ?? entry.key;
   const description = [text?.description ?? asSentence(entry.describe), entry.access === "edit" ? "" : m.settings.hostOnly]
@@ -375,17 +373,16 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
 }
 
 /**
- * The keys other settings show in plain words: the language in the account menu, the time zone in
- * General, how Dori works in the Dori section. The Dori config panel leaves them out.
+ * The keys the panel leaves out: the language and the time zone, which the account menu and General show in plain
+ * words.
  */
-export const DORI_KEYS_SHOWN_ELSEWHERE: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY, "autoReport"];
+const DORI_KEYS_LEFT_OUT: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY];
 
 /** The headed groups of the panel, each with its keys in the order shown. A key no group names goes last in the last one. */
 const GROUPS = {
   models: ["defaultModel", "leadModel", "leadThinking", "agentCommand", "leadArgs"],
   lanes: [
     "laneRules",
-    "reportQuietLanes",
     "laneConversation",
     "laneQuestionAckMs",
     "laneQuestionAnswerMs",
@@ -431,7 +428,7 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
   const config = useQuery({ queryKey: doriConfigKey, queryFn: fetchDoriConfig, enabled: active });
   const view = config.data;
   const entries = (view?.entries ?? [])
-    .filter((e) => !DORI_KEYS_SHOWN_ELSEWHERE.includes(e.key))
+    .filter((e) => !DORI_KEYS_LEFT_OUT.includes(e.key))
     .sort((a, b) => position(a.key) - position(b.key));
   const editable = entries.filter((e) => e.access === "edit");
   const hostOnly = entries.filter((e) => e.access !== "edit");
@@ -443,7 +440,7 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
     enabled: active && editable.some((e) => DORI_MODEL_KEYS.includes(e.key)),
   });
   return (
-    <section aria-label={m.settings.advanced.doriConfig} className="flex flex-col gap-4 text-sm">
+    <section aria-label={m.settings.doriConfig.title} className="flex flex-col gap-4 text-sm">
       {config.error && <p role="alert" className="break-words text-destructive">{config.error.message}</p>}
       {view && (
         <>
@@ -465,9 +462,9 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
           })}
           {hostOnly.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.advanced.hostOnlyKeys(hostOnly.length)}</summary>
+              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.doriConfig.hostOnlyKeys(hostOnly.length)}</summary>
               <div className="pt-3">
-                <EntryList label={m.settings.advanced.hostOnlyKeys(hostOnly.length)} entries={hostOnly} models={models} />
+                <EntryList label={m.settings.doriConfig.hostOnlyKeys(hostOnly.length)} entries={hostOnly} models={models} />
               </div>
             </details>
           )}

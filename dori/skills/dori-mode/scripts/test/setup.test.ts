@@ -53,6 +53,7 @@ const deps = (patch: Partial<SetupDeps> = {}): SetupDeps => ({
   unitDir: join(state.dir, "home", ".config", "systemd", "user"),
   templatesDir: TEMPLATES,
   bins: { dori: "/opt/bun/bin/dori", hc: "/opt/hc/bin/hc", shell: "/bin/zsh" },
+  githubSignIns: async () => [],
   ...patch,
 });
 
@@ -103,8 +104,8 @@ test("templates render with no placeholder left and no host-specific path, and a
   const values = { HOME: "/home/ana", PATH: "/usr/bin", SHELL: "/bin/zsh", DORI_BIN: "/x/dori", HC_BIN: "/x/hc", ENV_FILE: "/home/ana/.dori/env", CONFIG: "/home/ana/.dori/config.json", WORK_DIR: "/home/ana/code", BOOT_PREP: "/home/ana/.dori/dori-boot-prep.sh", FAILURE_NOTIFY: "/home/ana/.dori/dori-failure-notify.sh" };
   for (const name of readdirSync(TEMPLATES)) {
     const text = readFileSync(join(TEMPLATES, name), "utf8");
-    // The Linux lane sandbox names /data on purpose: a top-level host directory it describes as bound read-only.
-    expect(text).not.toMatch(name === "lane-sandbox.sh" ? /\/home\/ubuntu/ : /\/home\/ubuntu|\/data\b/);
+    // The Linux and macOS lane sandboxes name /data on purpose as a bound read-only directory.
+    expect(text).not.toMatch(name.startsWith("lane-sandbox") ? /\/home\/ubuntu/ : /\/home\/ubuntu|\/data\b/);
     const out = renderTemplate(text, values);
     expect(out).not.toContain("{{");
   }
@@ -684,6 +685,19 @@ test("the lead directory defaults to the Toodo root's lead/, which setup creates
     await Bun.write(d.configPath, JSON.stringify({ defaultModel: "a/b", stateDir: "~/.dori/state" }));
     expect(await runSetup(d, input)).toBe(0);
     expect(readJson(d.configPath)).toMatchObject({ schemaVersion: CONFIG_SCHEMA_VERSION, leadCwd: "~" });
+  }
+});
+
+test("setup and migrate warn about each missing GitHub sign-in with its fix and still succeed", async () => {
+  const d = deps({ githubSignIns: async () => [
+    { id: "gh", level: "FAIL", detail: "not installed", fix: "install gh" },
+    { id: "git push", level: "OK", detail: "https://github.com as ana" },
+  ] });
+  for (const input of [{}, { migrate: true }]) {
+    log = [];
+    expect(await runSetup(d, input)).toBe(0);
+    expect(log.filter((l) => l.startsWith("SETUP_WARN "))).toEqual(["SETUP_WARN gh: not installed\n     fix: install gh"]);
+    expect(log.at(-1)).toBe(input.migrate ? "SETUP_MIGRATE_DONE" : "SETUP_DONE");
   }
 });
 

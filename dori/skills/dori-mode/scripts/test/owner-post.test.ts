@@ -5,22 +5,19 @@ import { join } from "node:path";
 
 import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
-import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, labelFormProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
-import type { Lane } from "../src/registry.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, labelFormProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type ProblemCode, renderOwnerPost, stageText, SUMMARY_MAX, writtenIn } from "../src/owner-post.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { replaceKnownSecrets([]); for (const done of cleanups.splice(0)) done(); });
 
-const PR_OPEN: PostState = { stage: "pr-open", checks: "passed", task: "open" };
-const MERGED: PostState = { stage: "merged", task: "done" };
-
 const post = (over: Partial<OwnerPost> = {}): OwnerPost => ({
-  subject: "검색 결과 정렬을 고쳤습니다", form: "sentence", state: PR_OPEN, links: ["https://example.test/pull/1"], owner: null,
-  next: { by: "auto", what: "검토가 끝나면 병합합니다" }, ...over,
+  subject: "검색 결과 정렬을 고쳤습니다", stage: "pr-open", links: ["https://example.test/pull/1"], ...over,
 });
+/**
+ * A post whose lane wrote `text` as what it did: a slot in the lane's words, unlike the subject, the task's own title.
+ */
+const saying = (text: string): OwnerPost => post({ summary: { what: text, how: "검색을 고쳤습니다", result: "테스트가 통과합니다" } });
 
 /** The problem codes checkOwnerPost finds in `p`. */
 const codes = (p: OwnerPost, ctx: CheckContext = {}): ProblemCode[] => checkOwnerPost(p, ctx).map((problem) => problem.code);
@@ -47,38 +44,35 @@ test("hedged and plain texts are not claims", () => {
 
 const BANNED = ["사장님께 확인을 부탁드립니다", "브리프를 정리했습니다", "형 확인 부탁드립니다", "형님께 전했습니다", "김씨에게 전했습니다", "박 님 확인 부탁드립니다"];
 
-test("each default banned term is refused as BANNED_TERM in every post slot", () => {
+test("each default banned term is refused as BANNED_TERM in every slot of the lane's words", () => {
   for (const text of BANNED) {
-    expect(codes(post({ subject: text }))).toContain("BANNED_TERM");
-    expect(codes(post({ owner: text }))).toContain("BANNED_TERM");
-    expect(codes(post({ next: { by: "lead", what: text } }))).toContain("BANNED_TERM");
-    expect(codes(post({ summary: { what: text, how: "검색을 고쳤습니다", result: "테스트가 통과합니다" } }))).toContain("BANNED_TERM");
+    expect(codes(saying(text))).toContain("BANNED_TERM");
     expect(codes(post({ followUps: [{ what: "정렬을 더 고칩니다", why: text }] }))).toContain("BANNED_TERM");
   }
-  const [problem] = checkOwnerPost(post({ reason: "사장님 요청입니다" }));
-  expect(problem).toMatchObject({ slot: "reason", code: "BANNED_TERM" });
+  const [problem] = checkOwnerPost(saying("사장님 요청입니다"));
+  expect(problem).toMatchObject({ slot: "summary.what", code: "BANNED_TERM" });
   expect(problem?.detail).toContain("ownerBannedTerms");
 });
 
 test("words that only contain a banned syllable, ordinary text and a task's own title pass", () => {
   for (const text of ["형식을 바꿨습니다", "형태가 다릅니다", "유형별로 나눴습니다", "원형 그대로입니다", "1형 당뇨 자료입니다", "A형 구조입니다", "가게 주문 화면을 고쳤습니다", "고객님께 안내합니다"]) {
-    expect(codes(post({ subject: text }))).toEqual([]);
+    expect(codes(saying(text))).toEqual([]);
   }
-  expect(codes(post({ subject: "주간 브리프 자동화", form: "title" }))).toEqual([]);
+  expect(codes(post({ subject: "주간 브리프 자동화" }))).toEqual([]);
 });
 
 test("a configured list replaces the default, takes /regex/ entries, and an empty list turns the check off", () => {
   const ctx: CheckContext = { bannedTerms: ["Boss", "/대표\\s*님/"] };
-  expect(codes(post({ subject: "사장님 확인입니다" }), ctx)).toEqual([]);
-  expect(codes(post({ subject: "the boss asked for it" }), ctx)).toEqual(["BANNED_TERM"]);
-  expect(codes(post({ subject: "대표 님 확인입니다" }), ctx)).toEqual(["BANNED_TERM"]);
-  for (const text of BANNED) expect(codes(post({ subject: text }), { bannedTerms: [] })).toEqual([]);
+  expect(codes(saying("사장님 확인입니다"), ctx)).toEqual([]);
+  expect(codes(saying("the boss asked for it"), ctx)).toEqual(["BANNED_TERM"]);
+  expect(codes(saying("대표 님 확인입니다"), ctx)).toEqual(["BANNED_TERM"]);
+  for (const text of BANNED) expect(codes(saying(text), { bannedTerms: [] })).toEqual([]);
   expect(DEFAULT_OWNER_BANNED_TERMS).toContain("사장님");
 });
 
 test("a phrase that puts off an approved decision is refused as DEFERRED_DECISION", () => {
   for (const text of ["반대 없으시면 진행하겠습니다", "반대가 없으면 병합합니다", "반대하시는 분이 없으면 진행합니다", "이견이 없으시면 진행합니다", "말씀 없으시면 진행합니다", "I merge it unless you object", "If there are no objections I merge it", "If no objection, I merge it"]) {
-    expect(codes(post({ next: { by: "lead", what: text } }))).toEqual(["DEFERRED_DECISION"]);
+    expect(codes(saying(text))).toEqual(["DEFERRED_DECISION"]);
   }
 });
 
@@ -105,7 +99,7 @@ test("a missing subject is refused as EMPTY", () => {
 
 test("a slot spanning two lines is refused as MULTILINE", () => {
   expect(codes(post({ subject: "첫 줄입니다\n둘째 줄입니다" }))).toContain("MULTILINE");
-  expect(codes(post({ owner: "확인해 주세요\n그리고 답해 주세요" }))).toContain("MULTILINE");
+  expect(codes(saying("확인해 주세요\n그리고 답해 주세요"))).toContain("MULTILINE");
 });
 
 test("a literal backslash-n that would forge an owner line is refused as an escape and as a forged line", () => {
@@ -122,15 +116,12 @@ test("each execution detail in a slot is refused as EXEC_DETAIL", () => {
   const details = [
     "./scripts/x.sh up 으로 다시 띄웠습니다", "pytest -q 로 확인했습니다", "bun test x 로 확인했습니다",
     "lane-thread-inbound.ts 를 고쳤습니다", "/srv/app/data 경로를 비웠습니다", "~/notes 를 정리했습니다",
-    "a1b2c3d4e5 를 되돌렸습니다", "커밋 deadbeef 를 되돌렸습니다", "SEND_STALE 이 다시 났습니다", "UNREPORTED 가 남았습니다",
+    "a1b2c3d4e5 를 되돌렸습니다", "커밋 deadbeef 를 되돌렸습니다", "SEND_STALE 이 다시 났습니다", "UNRESOLVED 가 남았습니다",
     "ap-12-1 작업을 끝냈습니다", "mode=fast 로 바꿨습니다", "[report] 를 붙였습니다", "auto_report 를 껐습니다",
     "acme/app#12 를 닫았습니다", "autopilot/2640 을 지웠습니다",
   ];
   for (const subject of details) expect({ subject, codes: codes(post({ subject })) }).toEqual({ subject, codes: ["EXEC_DETAIL"] });
-  for (const slot of ["owner", "next"] as const) {
-    const p = slot === "owner" ? post({ owner: "pytest -q 를 돌려 주세요" }) : post({ next: { by: "lead", what: "pytest -q 를 돌립니다" } });
-    expect(codes(p)).toEqual(["EXEC_DETAIL"]);
-  }
+  expect(codes(saying("pytest -q 를 돌렸습니다"))).toEqual(["EXEC_DETAIL"]);
 });
 
 test("a commit or lane key known only from the context is refused when the context names it", () => {
@@ -149,13 +140,12 @@ test("a URL in a slot is refused as URL_IN_TEXT, and a link that is not https as
   expect(codes(post({ links: ["https://example.test/a https://example.test/b"] }))).toEqual(["BAD_LINK"]);
 });
 
-test("an unverified deployment claim is refused in the subject and in the to-do slots while the state is pr-open or merged", () => {
+test("an unverified deployment claim is refused in the subject and in the lane's words, while the PR is open or merged", () => {
   const claims = ["운영 서버에 반영됐습니다", "배포를 마쳤습니다", "출시 완료", "Rolled out to production", "users can now export", "이미 배포됐습니다"];
-  for (const state of [PR_OPEN, MERGED]) {
+  for (const stage of ["pr-open", "merged"] as const) {
     for (const claim of claims) {
-      expect({ claim, codes: codes(post({ state, subject: claim })) }).toEqual({ claim, codes: ["DEPLOY_CLAIM"] });
-      expect({ claim, codes: codes(post({ state, owner: claim })) }).toEqual({ claim, codes: ["DEPLOY_CLAIM"] });
-      expect({ claim, codes: codes(post({ state, next: { by: "lead", what: claim } })) }).toEqual({ claim, codes: ["DEPLOY_CLAIM"] });
+      expect({ claim, codes: codes(post({ stage, subject: claim })) }).toEqual({ claim, codes: ["DEPLOY_CLAIM"] });
+      expect({ claim, codes: codes({ ...saying(claim), stage }) }).toEqual({ claim, codes: ["DEPLOY_CLAIM"] });
     }
   }
 });
@@ -163,74 +153,39 @@ test("an unverified deployment claim is refused in the subject and in the to-do 
 test("plain sentences that only look like details or claims pass", () => {
   const plain = [
     "리뷰 지적 12건을 모두 반영했습니다", "Node.js 22로 올렸습니다", "git 기록을 정리했습니다", "병합한 뒤 배포해야 라이브에 반영됩니다",
-    "개발 환경에 배포됐는지 확인합니다", "autoReport 설정을 바꿨습니다",
+    "개발 환경에 배포됐는지 확인합니다", "leadModel 설정을 바꿨습니다",
   ];
   for (const text of plain) {
     expect({ text, codes: codes(post({ subject: text })) }).toEqual({ text, codes: [] });
-    expect({ text, codes: codes(post({ state: MERGED, owner: text, next: { by: "lead", what: text } })) }).toEqual({ text, codes: [] });
+    expect({ text, codes: codes({ ...saying(text), stage: "merged" }) }).toEqual({ text, codes: [] });
   }
 });
 
-test("an unknown state is refused as STATE_UNKNOWN", () => {
-  expect(codes(post({ state: { stage: "unknown", task: "unknown" } }))).toEqual(["STATE_UNKNOWN"]);
-});
-
-test("the rendered post opens with its conclusion, then the owner and next steps that have a value, then the links (Korean)", () => {
-  const title = renderOwnerPost(post({ subject: "로그인 버그", form: "title", next: { by: "auto", what: fixedNext("autoMerge", "Korean") } }), "Korean");
-  expect(title.split("\n")).toEqual([
+test("the rendered post opens with its conclusion, says what happens to an open PR, then the links (Korean)", () => {
+  expect(renderOwnerPost(post({ subject: "로그인 버그" }), "Korean").split("\n")).toEqual([
     "로그인 버그: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
     "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
     "https://example.test/pull/1",
   ]);
-  const sentence = renderOwnerPost(post({ owner: "화면을 한 번 봐 주세요", next: null, reason: "검색 순서가 뒤집혀 있었습니다", links: [] }), "Korean");
-  expect(sentence.split("\n")).toEqual([
-    "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "검색 순서가 뒤집혀 있었습니다",
-    "부탁드릴 일이 있습니다. 화면을 한 번 봐 주세요.",
-  ]);
-  expect(renderOwnerPost(post({ owner: null, next: null }), "Korean").split("\n")).toEqual([
-    "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "https://example.test/pull/1",
-  ]);
+  expect(renderOwnerPost(post({ subject: "로그인 버그", stage: "merged", links: [] }), "Korean")).toBe("로그인 버그: 병합했습니다.");
   const many = renderOwnerPost(post({ links: ["https://e.test/1", "https://e.test/2", "https://e.test/3", "https://e.test/4"] }), "Korean");
   expect(many.split("\n").at(-1)).toBe("https://e.test/1 https://e.test/2 https://e.test/3 외 1건");
 });
 
-test("the rendered post in English reads as sentences and leaves empty parts out", () => {
-  const text = renderOwnerPost(post({ subject: "Search order", form: "title", next: null }), "English");
-  expect(text.split("\n")).toEqual([
-    "Search order: The fix passed its checks. Not merged yet.",
-    "https://example.test/pull/1",
-  ]);
-  expect(renderOwnerPost(post({ owner: "Look at the screen.", next: null }), "English").split("\n")).toContain("There is one thing for you to do. Look at the screen.");
-  expect(renderOwnerPost(post({ subject: "Fixed the search order.", next: { by: "lead", what: "Check the task." } }), "English").split("\n").slice(0, 2)).toEqual([
-    "Fixed the search order. The fix passed its checks. Not merged yet.",
-    "The lead takes it from here. Check the task.",
-  ]);
+test("a merged lane reads as merged in every language", () => {
+  expect(["Korean", "Japanese", "Chinese", "English"].map((language) => stageText("merged", language))).toEqual(["병합했습니다.", "マージしました。", "已合并。", "Merged."]);
 });
 
-test("a merged post says only that it merged, plus the exception when its task could not be read back", () => {
-  for (const task of ["done", "open"] as const) {
-    const state: PostState = { stage: "merged", task };
-    expect(stateSentence(state, "Korean")).toBe("병합했습니다.");
-    expect(stateSentence(state, "Japanese")).toBe("マージしました。");
-    expect(stateSentence(state, "Chinese")).toBe("已合并。");
-    expect(stateSentence(state, "English")).toBe("Merged.");
-  }
-  expect(stateSentence(MERGED, "Korean")).toBe("병합했습니다.");
-  expect(stateSentence({ stage: "merged", task: "unknown" }, "English")).toBe("Merged. The task's completion could not be read back.");
+test("a done text counts as the owner's language by the share of its letters in that script, links and code aside", () => {
+  expect(writtenIn("로그인 버그를 고친 PR을 열었고 CI가 통과했습니다 https://github.com/acme/app/pull/1", "Korean")).toBe(true);
+  expect(writtenIn("Fixed the login bug; PR https://github.com/acme/app/pull/1 is green", "Korean")).toBe(false);
+  expect(writtenIn("https://github.com/acme/app/pull/1 `abc1234`", "Korean")).toBe(false);
+  expect(writtenIn("Fixed the login bug", undefined)).toBe(true);
+  expect(writtenIn("로그인 버그를 고쳤습니다", "English")).toBe(false);
+  expect(writtenIn("ログインのバグを直しました", "Japanese")).toBe(true);
+  expect(writtenIn("修复了登录错误", "Japanese")).toBe(false);
+  expect(writtenIn("修复了登录错误", "Chinese")).toBe(true);
 });
-
-test("an open lane's state is read from its own records: working, paused, or claimed without a PR", async () => {
-  const state = withState();
-  cleanups.push(state.done);
-  const deps = depsFor(newWorld(), fakeClock(0), state.dir);
-  const lane: Lane = { key: "ap-12-1", title: "t", thread: "toodo:task/12", brief: "/b.md", done: "x", openedAt: "2026-01-01T00:00:00.000Z" };
-  expect((await deriveLaneState(deps, lane)).state.stage).toBe("working");
-  expect((await deriveLaneState(deps, { ...lane, status: "paused" })).state.stage).toBe("paused");
-  expect((await deriveLaneState(deps, { ...lane, status: "done-claimed", claim: { at: "2026-01-01T01:00:00.000Z", evidence: "e" } })).state.stage).toBe("claimed");
-});
-
 
 const SUMMARY = { what: "검색 결과 정렬 순서를 고쳤습니다", how: "정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다", result: "목록이 최신순으로 나오는 것을 확인했습니다" };
 
@@ -242,7 +197,7 @@ test("a summary renders as one line of sentences (result, what, how) right after
     "목록이 최신순으로 나오는 것을 확인했습니다. 검색 결과 정렬 순서를 고쳤습니다. 정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다.",
     ...without.slice(1),
   ]);
-  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "검토가 끝나면 병합합니다.", "https://example.test/pull/1"]);
+  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.", "https://example.test/pull/1"]);
   expect(checkOwnerPost(post({ summary: SUMMARY }))).toEqual([]);
 });
 
@@ -331,10 +286,10 @@ test("a post's follow-ups are checked like slots: more than three is TOO_MANY, a
   expect(checkOwnerPost(post({ followUps: FOLLOW_UPS }))).toEqual([]);
   expect(codes(post({ followUps: [...FOLLOW_UPS, ...FOLLOW_UPS] }))).toEqual(["TOO_MANY"]);
   expect(checkOwnerPost(post({ followUps: [{ ...FOLLOW_UPS[0]!, why: "후속 작업 제안: 하나 더" }] })).map((p) => [p.slot, p.code])).toEqual([["followUp.1.why", "LABEL_FORGED"]]);
-  expect(codes(post({ owner: "Suggested follow-up work: more" }))).toContain("LABEL_FORGED");
+  expect(codes(saying("Suggested follow-up work: more"))).toContain("LABEL_FORGED");
 });
 
-test("follow-ups render under their intro line after the owner and next steps and before the links, in the owner's language", () => {
+test("follow-ups render under their intro line before the links, in the owner's language", () => {
   const without = renderOwnerPost(post(), "Korean").split("\n");
   expect(renderOwnerPost(post({ followUps: FOLLOW_UPS }), "Korean").split("\n")).toEqual([
     ...without.slice(0, -1),
@@ -357,15 +312,13 @@ const OLD_LABELS = [
 
 test("a full Korean post reads as sentences, line by line, with no slot label", () => {
   const lines = renderOwnerPost(post({
-    summary: SUMMARY, reason: "검색 순서가 뒤집혀 있었습니다", owner: "화면을 한 번 봐 주세요", next: { by: "lead", what: "작업 완료 기록을 확인해 주세요" },
+    subject: "검색 결과 정렬", summary: SUMMARY,
     followUps: FOLLOW_UPS, links: ["https://example.test/pull/1", "https://example.test/pull/2"],
   }), "Korean").split("\n");
   expect(lines).toEqual([
-    "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
+    "검색 결과 정렬: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
     "목록이 최신순으로 나오는 것을 확인했습니다. 검색 결과 정렬 순서를 고쳤습니다. 정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다.",
-    "검색 순서가 뒤집혀 있었습니다",
-    "부탁드릴 일이 있습니다. 화면을 한 번 봐 주세요.",
-    "이어서 리드가 맡습니다. 작업 완료 기록을 확인해 주세요.",
+    "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
     "이어서 하면 좋을 일을 제안합니다.",
     "1. 검색 결과에 페이지 나누기를 추가합니다. 결과가 많으면 목록이 너무 길어집니다.",
     "2. 정렬 기준을 사용자가 고르게 합니다. 오래된 순으로 보고 싶다는 요청이 있었습니다.",
@@ -376,17 +329,14 @@ test("a full Korean post reads as sentences, line by line, with no slot label", 
 
 test("a full English post reads as sentences, line by line, with no slot label", () => {
   const lines = renderOwnerPost(post({
-    subject: "Fixed the search order.",
+    subject: "Search order",
     summary: { what: "Fixed the sort order", how: "Sorted by newest first and checked the screen", result: "The list shows newest first" },
-    reason: "The order was reversed", owner: "Look at the screen", next: { by: "lead", what: "Check the task" },
     followUps: [{ what: "Add paging", why: "The list gets long" }], links: ["https://example.test/pull/1", "https://example.test/pull/2"],
   }), "English").split("\n");
   expect(lines).toEqual([
-    "Fixed the search order. The fix passed its checks. Not merged yet.",
+    "Search order: The fix passed its checks. Not merged yet.",
     "The list shows newest first. Fixed the sort order. Sorted by newest first and checked the screen.",
-    "The order was reversed",
-    "There is one thing for you to do. Look at the screen.",
-    "The lead takes it from here. Check the task.",
+    "The supervisor merges it once its review and merge conditions hold.",
     "Here is follow-up work worth doing next.",
     "1. Add paging. The list gets long.",
     "https://example.test/pull/1 https://example.test/pull/2",

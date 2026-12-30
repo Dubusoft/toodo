@@ -36,7 +36,6 @@ vi.mock("@/lib/bindings", () => ({
     deleteChatChannel: vi.fn(),
     deleteChatMessage: vi.fn(),
     createChatThread: vi.fn(),
-    updateChatThread: vi.fn(),
     listTasks: vi.fn(),
   },
   events: { chatTyping: { listen: vi.fn() }, chatActivity: { listen: vi.fn() } },
@@ -399,15 +398,14 @@ describe("Chat", () => {
     vi.useRealTimers();
 
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link", "Delete message"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Reply", "Delete message"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy" }));
     expect(writeText).toHaveBeenCalledWith("Rename the weekly report");
   });
 
-  it("copies a link that opens the chat at the agent's message, while a link in the message keeps the browser's own menu", async () => {
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  it("replies to the agent's message, quoted above the composer until sent, while a link in the message keeps the browser's own menu", async () => {
     serve([message(5, "agent", "Merged in [the PR](https://example.com/pr/1).")]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(6, "user", "Thanks") });
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
@@ -417,9 +415,50 @@ describe("Chat", () => {
 
     fireEvent.contextMenu(link.closest("article")!);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link"]);
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
-    expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}?chat=1&message=5`);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Reply"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Reply" }));
+    const quote = await screen.findByRole("group", { name: "Replying to" });
+    expect(quote).toHaveTextContent("HelperMerged in the PR.");
+    const input = await screen.findByRole("combobox");
+    fireEvent.input(input, { target: { textContent: "Thanks" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    expect(mocked.sendChatMessage.mock.calls[0][4]).toBe(5);
+    expect(screen.queryByRole("group", { name: "Replying to" })).not.toBeInTheDocument();
+  });
+
+  it("sends no reply once it is cancelled", async () => {
+    serve([message(5, "agent", "Which week?")]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(6, "user", "Hello") });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Message actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Reply" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel reply" }));
+    expect(screen.queryByRole("group", { name: "Replying to" })).not.toBeInTheDocument();
+    const input = await screen.findByRole("combobox");
+    fireEvent.input(input, { target: { textContent: "Hello" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    expect(mocked.sendChatMessage.mock.calls[0][4]).toBeNull();
+  });
+
+  it("shows the original in a reply, which a press on it highlights, or that it was deleted", async () => {
+    serve([
+      message(1, "agent", "Which week?"),
+      message(3, "user", "This one", { replyTo: { messageId: 1, original: { author: "agent", body: "Which week?" } } }),
+      message(4, "user", "And that", { replyTo: { messageId: 2, original: null } }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const row = (body: string) => screen.getByText(body).closest("article")!;
+
+    await screen.findByText("This one");
+    fireEvent.click(within(row("This one")).getByRole("button", { name: /Which week\?/ }));
+    await waitFor(() => expect(document.querySelector('[data-message-id="1"]')).toHaveAttribute("data-highlighted"));
+    expect(row("And that")).toHaveTextContent("The original message was deleted.");
   });
 
   it("offers no Delete on a message recording a choice", async () => {
@@ -437,7 +476,7 @@ describe("Chat", () => {
     expect(choice).not.toBeNull();
     fireEvent.contextMenu(choice!);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Reply"]);
   });
 
   it("keeps the confirmation open with the reason when the server refuses the deletion", async () => {
@@ -567,6 +606,39 @@ describe("Chat", () => {
     serve([message(1, "user", "Hello"), message(2, "agent", "Hi there")]);
     await act(() => queryClient.invalidateQueries());
     expect(await screen.findByText("Hi there")).toBeInTheDocument();
+    expect(screen.queryByText("Typing")).not.toBeInTheDocument();
+  });
+
+  it("shows the typing dots again under a reply when the agent goes on writing before it loads", async () => {
+    let announce: (event: { payload: ChatTyping }) => void = () => {};
+    mockedEvents.chatTyping.listen.mockImplementation(async (handler) => {
+      announce = handler as typeof announce;
+      return () => {};
+    });
+    serve([message(1, "user", "Hello")]);
+    const queryClient = renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findByText("Hello")).toBeInTheDocument();
+    const place = { channel: 1 };
+    const until = Math.floor(Date.now() / 1000) + 30;
+
+    act(() => announce({ payload: { place, until } }));
+    expect(await screen.findByText("Typing")).toBeInTheDocument();
+    // The first part's post stops the typing and the agent starts it again, both before one render.
+    act(() => {
+      announce({ payload: { place, until: null } });
+      announce({ payload: { place, until } });
+    });
+    serve([message(1, "user", "Hello"), message(2, "agent", "First part")]);
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText("First part")).toBeInTheDocument();
+    expect(screen.getByText("Typing")).toBeInTheDocument();
+
+    // The last part ends it.
+    act(() => announce({ payload: { place, until: null } }));
+    serve([message(1, "user", "Hello"), message(2, "agent", "First part"), message(3, "agent", "Last part")]);
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText("Last part")).toBeInTheDocument();
     expect(screen.queryByText("Typing")).not.toBeInTheDocument();
   });
 

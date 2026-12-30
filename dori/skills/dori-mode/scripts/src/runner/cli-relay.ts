@@ -20,15 +20,27 @@ export const CLI_SOCKET = "cli";
 /** `<runnerDir>/sock/cli`. */
 export const cliSocketPath = (runnerDir: string): string => join(runnerDir, RUNNER_PATHS.sock, CLI_SOCKET);
 
+type FeatureCheck = Extract<keyof RunnerCall, `${string}Supported`>;
 /**
- * The feature checks the relay answers from the supervisor's live view of the runner connections: a boolean each, and
- * never a sign that the runner was heard from.
+ * The op that asks each feature check of a `RunnerCall`, which the relay answers with a boolean from the supervisor's
+ * live view of the runner connections. A check added to `RunnerCall` does not compile until it has its op here.
  */
-const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stream", "lane-prompt-answer"] as const;
-type FeatureOp = typeof FEATURE_OPS[number];
-const isFeatureOp = (op: unknown): op is FeatureOp => FEATURE_OPS.some((feature) => feature === op);
+const FEATURE_OPS = {
+  laneAnswerSupported: "lane-answer",
+  laneConversationSupported: "lane-conversation",
+  laneConversationStreamSupported: "lane-conversation-stream",
+  laneConversationOlderSupported: "lane-conversation-older",
+  laneConversationForkSupported: "lane-conversation-fork",
+  laneToolOutputSupported: "lane-tool-output",
+  lanePromptAnswerSupported: "lane-prompt-answer",
+  laneDirSupported: "lane-dir",
+  laneCommandsSupported: "lane-commands",
+  laneSessionForkSupported: "lane-session-fork",
+} as const satisfies Record<FeatureCheck, string>;
+type FeatureOp = typeof FEATURE_OPS[FeatureCheck];
+const FEATURE_CHECKS = new Map<unknown, FeatureCheck>(Object.entries(FEATURE_OPS).map(([check, op]) => [op, check as FeatureCheck]));
 
-export type RelayRequest = {
+type RelayRequest = {
   readonly id: string;
   readonly op: "call" | "query" | "connected" | FeatureOp;
   readonly label: string;
@@ -36,7 +48,7 @@ export type RelayRequest = {
   readonly body?: Record<string, unknown>;
   readonly opts?: { readonly cmdId?: string; readonly timeoutMs?: number };
 };
-export type RelayReply =
+type RelayReply =
   | { readonly id: string; readonly ok: true; readonly value: unknown }
   | { readonly id: string; readonly ok: false; readonly code: "RUNNER_UNAVAILABLE" | "LANE_OP_FAILED"; readonly label: string; readonly why?: CallWhy; readonly detail: string };
 
@@ -52,17 +64,13 @@ const handle = async (request: unknown, calls: RunnerCall): Promise<RelayReply> 
   const raw = isObject(request) ? request : {};
   const id = typeof raw.id === "string" ? raw.id : "";
   const label = typeof raw.label === "string" ? raw.label : "";
-  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && !isFeatureOp(raw.op))) {
+  const check = FEATURE_CHECKS.get(raw.op);
+  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && !check)) {
     return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
   }
   try {
-    if (raw.op === "connected") return { id, ok: true, value: calls.connected(label) };
-    if (raw.op === "lane-answer") return { id, ok: true, value: (await calls.laneAnswerSupported?.(label)) ?? false };
-    if (raw.op === "lane-conversation") return { id, ok: true, value: (await calls.laneConversationSupported?.(label)) ?? false };
-    if (raw.op === "lane-conversation-stream") {
-      return { id, ok: true, value: (await calls.laneConversationStreamSupported?.(label)) ?? false };
-    }
-    if (raw.op === "lane-prompt-answer") return { id, ok: true, value: (await calls.lanePromptAnswerSupported?.(label)) ?? false };
+    if (raw.op === "connected") return { id, ok: true, value: await calls.connected(label) };
+    if (check) return { id, ok: true, value: (await calls[check]?.(label)) ?? false };
     if (typeof raw.type !== "string" || !isObject(raw.body)) return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
     const opts = isObject(raw.opts) ? raw.opts : {};
     const timeoutMs = isTimeout(opts.timeoutMs) ? opts.timeoutMs : undefined;
@@ -102,71 +110,76 @@ export const serveCliRelay = (listener: Listener, calls: RunnerCall, log: (line:
   };
 };
 
-export type CliRunnerCall = RunnerCall & {
-  /** Asks the supervisor whether `label` is connected and refreshes what `connected()` answers. */
-  refresh(label: string): Promise<boolean>;
-};
+export interface CliRunnerCall extends Required<RunnerCall> {
+  /** Asks the supervisor whether `label` is connected now; throws `RunnerUnavailable` when it cannot be asked. */
+  connected(label: string): Promise<boolean>;
+}
 
 const SUPERVISOR_DOWN = `the supervisor is not running (${process.platform === "win32" ? "toodo start" : "systemctl --user start dori-supervisor.service"})`;
 /** Slack added to the call's own timeout so the supervisor's timeout answer normally arrives first. */
 const CLIENT_SLACK_MS = 5_000;
 
+type RelayClientDeps = { readonly connect?: Connector; readonly timers?: Timers; readonly now?: () => number };
+
+/**
+ * One request on its own connection: the supervisor's reply, or `RunnerUnavailable` naming `label` when none arrives
+ * (`disconnected` before the request went out, `lost` after, `timeout`).
+ */
+const exchange = async (connect: Connector, timers: Timers, label: string, request: RelayRequest, timeoutMs: number): Promise<RelayReply> => {
+  let transport: Transport;
+  try {
+    transport = await connect();
+  } catch (error) {
+    throw new RunnerUnavailable(label, "disconnected", `${SUPERVISOR_DOWN}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  try {
+    return await new Promise<RelayReply>((resolve, reject) => {
+      const timer = timers.set(() => reject(new RunnerUnavailable(label, "timeout", `no relay answer for ${request.op} within ${timeoutMs} ms`)), timeoutMs);
+      const settle = (fn: () => void): void => { timers.clear(timer); fn(); };
+      transport.onLine((line) => {
+        let parsed: RelayReply;
+        try { parsed = JSON.parse(line) as RelayReply; } catch { return; }
+        if (parsed.id === request.id) settle(() => resolve(parsed));
+      });
+      let sent = false;
+      // Closed after the request went out, the supervisor may have passed it on: `lost`, never "nothing was sent".
+      transport.onClose(() => settle(() => reject(sent
+        ? new RunnerUnavailable(label, "lost", `relay connection closed after ${request.op} was sent; it may have reached the runner`)
+        : new RunnerUnavailable(label, "disconnected", `relay connection closed: ${SUPERVISOR_DOWN}`))));
+      try {
+        transport.send(`${JSON.stringify(request)}\n`);
+        sent = true;
+      } catch (error) {
+        settle(() => reject(new RunnerUnavailable(label, "disconnected", `${SUPERVISOR_DOWN}: ${error instanceof Error ? error.message : String(error)}`)));
+      }
+    });
+  } finally {
+    transport.close();
+  }
+};
+
 /**
  * CLI side: a `RunnerCall` over the relay socket, one connection per request. A socket that cannot be reached throws
- * `RunnerUnavailable(label, "disconnected", ...)`. `connected()` is synchronous in `RunnerCall`, so it answers the last
- * value this client learned (false before any exchange); `refresh()` asks.
+ * `RunnerUnavailable(label, "disconnected", ...)`. Nothing about a runner is remembered between requests: only the
+ * supervisor holds the live connections and their hellos, so each check of a connection or a feature asks it.
  */
-export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Connector; readonly timers?: Timers; readonly now?: () => number } = {}): CliRunnerCall => {
+export const cliRunnerCall = (socketPath: string, deps: RelayClientDeps = {}): CliRunnerCall => {
   const connect = deps.connect ?? connectUnix(socketPath);
   const timers = deps.timers ?? realTimers;
   const now = deps.now ?? Date.now;
-  const known = new Map<string, boolean>();
   let n = 0;
 
   const request = async (label: string, req: Omit<RelayRequest, "id" | "label">, timeoutMs: number): Promise<unknown> => {
     n += 1;
-    const id = `cli:${now()}:${n}`;
-    let transport: Transport;
-    try {
-      transport = await connect();
-    } catch (error) {
-      known.set(label, false);
-      throw new RunnerUnavailable(label, "disconnected", `${SUPERVISOR_DOWN}: ${error instanceof Error ? error.message : String(error)}`);
+    const reply = await exchange(connect, timers, label, { id: `cli:${now()}:${n}`, label, ...req }, timeoutMs);
+    if (reply.ok) return reply.value;
+    if (reply.code === "RUNNER_UNAVAILABLE") {
+      throw new RunnerUnavailable(label, reply.why ?? "disconnected", reply.detail.replace(/^RUNNER_UNAVAILABLE runner=\S+ \S+: /, ""));
     }
-    try {
-      const reply = await new Promise<RelayReply>((resolve, reject) => {
-        const timer = timers.set(() => reject(new RunnerUnavailable(label, "timeout", `no relay answer for ${req.op} within ${timeoutMs} ms`)), timeoutMs);
-        const settle = (fn: () => void): void => { timers.clear(timer); fn(); };
-        transport.onLine((line) => {
-          let parsed: RelayReply;
-          try { parsed = JSON.parse(line) as RelayReply; } catch { return; }
-          if (parsed.id === id) settle(() => resolve(parsed));
-        });
-        let sent = false;
-        // Closed after the request went out, the supervisor may have passed it on: `lost`, never "nothing was sent".
-        transport.onClose(() => settle(() => reject(sent
-          ? new RunnerUnavailable(label, "lost", `relay connection closed after ${req.op} was sent; it may have reached the runner`)
-          : new RunnerUnavailable(label, "disconnected", `relay connection closed: ${SUPERVISOR_DOWN}`))));
-        try {
-          transport.send(`${JSON.stringify({ id, label, ...req })}\n`);
-          sent = true;
-        } catch (error) {
-          settle(() => reject(new RunnerUnavailable(label, "disconnected", `${SUPERVISOR_DOWN}: ${error instanceof Error ? error.message : String(error)}`)));
-        }
-      });
-      if (reply.ok) {
-        if (req.op !== "connected" && !isFeatureOp(req.op)) known.set(label, true);
-        return reply.value;
-      }
-      if (reply.code === "RUNNER_UNAVAILABLE") {
-        if (reply.why === "disconnected") known.set(label, false);
-        throw new RunnerUnavailable(label, reply.why ?? "disconnected", reply.detail.replace(/^RUNNER_UNAVAILABLE runner=\S+ \S+: /, ""));
-      }
-      throw new QueryFailed(label, reply.detail);
-    } finally {
-      transport.close();
-    }
+    throw new QueryFailed(label, reply.detail);
   };
+  const supported = (check: FeatureCheck) => async (label: string): Promise<boolean> =>
+    (await request(label, { op: FEATURE_OPS[check] }, QUERY_TIMEOUT_MS)) === true;
 
   return {
     call: <T extends DurableCommandType>(label: string, type: T, body: Omit<SupervisorCommandBodies[T], "cmdId">, opts?: CallOptions) =>
@@ -176,16 +189,16 @@ export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Con
       request(label, { op: "query", type, body: body as Record<string, unknown>, opts },
         (opts?.timeoutMs ?? (type === "q.lane.conversation" && "after" in body ? LANE_CONVERSATION_HELD_TIMEOUT_MS : QUERY_TIMEOUTS[type] ?? QUERY_TIMEOUT_MS))
           + CLIENT_SLACK_MS) as Promise<QueryResults[T]>,
-    connected: (label) => known.get(label) ?? false,
-    // Asked of the supervisor each time: it alone holds the live connections and their hellos.
-    laneAnswerSupported: async (label) => (await request(label, { op: "lane-answer" }, QUERY_TIMEOUT_MS)) === true,
-    laneConversationSupported: async (label) => (await request(label, { op: "lane-conversation" }, QUERY_TIMEOUT_MS)) === true,
-    laneConversationStreamSupported: async (label) => (await request(label, { op: "lane-conversation-stream" }, QUERY_TIMEOUT_MS)) === true,
-    lanePromptAnswerSupported: async (label) => (await request(label, { op: "lane-prompt-answer" }, QUERY_TIMEOUT_MS)) === true,
-    refresh: async (label) => {
-      const value = (await request(label, { op: "connected" }, QUERY_TIMEOUT_MS)) === true;
-      known.set(label, value);
-      return value;
-    },
+    connected: async (label) => (await request(label, { op: "connected" }, QUERY_TIMEOUT_MS)) === true,
+    laneAnswerSupported: supported("laneAnswerSupported"),
+    laneConversationSupported: supported("laneConversationSupported"),
+    laneConversationStreamSupported: supported("laneConversationStreamSupported"),
+    laneConversationOlderSupported: supported("laneConversationOlderSupported"),
+    laneConversationForkSupported: supported("laneConversationForkSupported"),
+    laneToolOutputSupported: supported("laneToolOutputSupported"),
+    lanePromptAnswerSupported: supported("lanePromptAnswerSupported"),
+    laneDirSupported: supported("laneDirSupported"),
+    laneCommandsSupported: supported("laneCommandsSupported"),
+    laneSessionForkSupported: supported("laneSessionForkSupported"),
   };
 };

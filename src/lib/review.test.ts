@@ -1,21 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReviewEntry, Task, Workspace } from "@/lib/bindings";
+import type { ReviewEntry, Task } from "@/lib/bindings";
 import {
   addDays,
+  completedSections,
   dayIn,
+  entriesOf,
   filterEntries,
   formatDuration,
-  groupByOutcome,
+  noteLead,
   periodContaining,
   periodLabel,
   planVsActual,
   pullRequestRef,
+  remainingEntries,
   reviewLabels,
   shiftPeriod,
   startOfWeek,
   summarize,
+  summaryRequest,
+  summaryStatusRefresh,
+  topicGroups,
   weekStarting,
   yearInReview,
+  type ReviewPeriod,
 } from "@/lib/review";
 
 afterEach(() => {
@@ -46,7 +53,6 @@ function entry(
       description: "",
       status: "in_progress",
       dependsOn: [],
-      issue: null,
       estimate: null,
       dueDate: null,
       labels: [],
@@ -58,6 +64,7 @@ function entry(
       wait: null,
       autopilot: false,
       autopilotAt: null,
+      resumeRequestedAt: null,
       timeline: [],
       milestones: {
         plannedAt: null,
@@ -105,16 +112,6 @@ function snapshot(number: number): NonNullable<ReviewEntry["pullRequest"]> {
     firstReviewedAt: null,
   };
 }
-
-const toodo: Workspace = {
-  id: 1,
-  name: "toodo",
-  description: null,
-  repository: null,
-  machine: null,
-  archivedAt: null,
-};
-const herdr: Workspace = { ...toodo, id: 2, name: "herdr" };
 
 describe("startOfWeek", () => {
   it("finds the Monday of the week, Sunday included", () => {
@@ -198,22 +195,127 @@ describe("periodLabel", () => {
   });
 });
 
-describe("groupByOutcome", () => {
-  it("orders groups from most advanced and drops empty ones", () => {
-    const groups = groupByOutcome([entry(1, "planned"), entry(2, "completed"), entry(3, "planned")]);
+describe("completedSections", () => {
+  const at = local(2026, 5, 1);
+  const done = (id: number, overrides: Partial<Task> = {}, completedAt = at) =>
+    completed(id, completedAt, {}, overrides);
+  const shape = (entries: ReviewEntry[]) =>
+    completedSections(entries).map(({ section, tasks, threads }) => ({
+      section,
+      tasks,
+      threads: threads.map(({ entry, followUps }) => [entry.task.id, followUps.map(({ task }) => task.id)]),
+    }));
 
-    expect(groups.map((group) => [group.outcome, group.entries.map((e) => e.task.id)])).toEqual([
-      ["completed", [2]],
-      ["planned", [1, 3]],
+  it("sorts completed tasks into sections by type, a result that was not adopted last whatever its type", () => {
+    const types = ["chore", "test", "docs", "refactor", "rnd", "fix", "modify", "feat"] as const;
+    const entries = [
+      ...types.map((taskType, index) => done(index + 1, { taskType })),
+      done(9, { taskType: "feat", resolution: "not_adopted" }),
+      entry(10, "started"),
+    ];
+
+    expect(shape(entries).map(({ section, threads }) => [section, threads.map(([id]) => id)])).toEqual([
+      ["changed", [8, 7]],
+      ["fixed", [6]],
+      ["learned", [5]],
+      ["maintained", [4, 3, 2, 1]],
+      ["unchanged", [9]],
     ]);
+  });
+
+  it("folds a chain of follow-ups under its first task, in that task's section, each task once", () => {
+    const entries = [
+      done(3, { title: "Tidy up after #2", taskType: "chore" }),
+      done(2, { title: "Repair #1", taskType: "fix" }),
+      done(1),
+    ];
+
+    expect(shape(entries)).toEqual([{ section: "changed", tasks: 3, threads: [[1, [2, 3]]] }]);
+  });
+
+  it("passes over a task that was not adopted, which keeps no follow-ups", () => {
+    const entries = [
+      done(1),
+      done(2, { title: "Try another way for #1", resolution: "not_adopted" }),
+      done(3, { title: "Repair #2", taskType: "fix" }),
+      done(4, { resolution: "not_adopted" }),
+      done(5, { title: "Follow up on #4" }),
+    ];
+
+    expect(shape(entries)).toEqual([
+      { section: "changed", tasks: 3, threads: [[1, [3]], [5, []]] },
+      { section: "unchanged", tasks: 2, threads: [[4, []], [2, []]] },
+    ]);
+  });
+
+  it("follows the first number in the title that names a completed task with a lower number", () => {
+    const entries = [
+      done(1),
+      done(2),
+      done(3, { title: "Move #99 and #4 and #3 next to #2, not #1" }),
+      done(4, { title: "Wait for #7" }),
+      entry(7, "started"),
+    ];
+
+    expect(shape(entries)[0].threads).toEqual([[2, [3]], [4, []], [1, []]]);
+  });
+
+  it("orders threads by follow-ups, then latest completion, and follow-ups oldest first", () => {
+    const entries = [
+      done(1, {}, at),
+      done(2, {}, at + 2 * day),
+      done(3, {}, at + day),
+      done(4, { title: "More for #1" }, at + 4 * day),
+      done(5, { title: "Again #1" }, at + 3 * day),
+    ];
+
+    expect(shape(entries)[0].threads).toEqual([[1, [5, 4]], [2, []], [3, []]]);
+  });
+});
+
+describe("remainingEntries", () => {
+  it("keeps open work, leaving out completed, done, and archived tasks", () => {
+    const entries = [
+      entry(1, "started"),
+      completed(2, local(2026, 5, 1), {}),
+      entry(3, "worked_on", { status: "done" }),
+      { ...entry(4, "planned"), archived: true },
+      entry(5, "planned", { status: "planned" }),
+    ];
+
+    expect(remainingEntries(entries).map(({ task }) => task.id)).toEqual([1, 5]);
+  });
+});
+
+describe("noteLead", () => {
+  const lead = (completionNote: string | null) => noteLead({ id: 12, title: "Add search", completionNote });
+
+  it("takes the first sentence of the first line with text", () => {
+    expect(lead("\n  Search works now. It is fast.\nMore.")).toBe("Search works now.");
+    expect(lead("Does it work? Yes")).toBe("Does it work?");
+    expect(lead("Search works。Next")).toBe("Search works。");
+    expect(lead("Shipped in v1.2 now")).toBe("Shipped in v1.2 now");
+    expect(lead("1. Index the titles. 2. Rank them")).toBe("1. Index the titles.");
+  });
+
+  it("passes over a first line that only names the task and its result", () => {
+    expect(lead("Task #12: merged.\nTitles are searchable.")).toBe("Titles are searchable.");
+    expect(lead("Add search: done\nTitles are searchable.")).toBe("Titles are searchable.");
+    expect(lead("Task #12: merged.")).toBe("Task #12: merged.");
+    expect(lead("Task #13: merged.\nTitles are searchable.")).toBe("Task #13: merged.");
+  });
+
+  it("is null without a note", () => {
+    expect(lead(null)).toBeNull();
+    expect(lead(" \n ")).toBeNull();
   });
 });
 
 describe("summarize", () => {
   const year = periodContaining("year", "2026-06-01");
 
-  it("counts outcomes, commits, and completed tasks by type and workspace", () => {
-    const fix = completed(2, local(2026, 3, 5), {}, { taskType: "fix", workspaceId: 2 });
+  it("counts completed, not adopted, and remaining tasks, commits, and a year's completions by month", () => {
+    const dropped = completed(2, local(2026, 3, 5), {}, { resolution: "not_adopted" });
     const worked = entry(4, "worked_on");
     worked.commits = [
       { taskId: 4, sha: "a", message: "A", author: "Ada", committedAt: worked.at },
@@ -221,29 +323,18 @@ describe("summarize", () => {
     ];
     const summary = summarize(
       year,
-      [completed(1, local(2026, 3, 1), {}), fix, completed(3, local(2026, 10, 1), {}), worked, entry(5, "started")],
-      [toodo, herdr],
+      [completed(1, local(2026, 3, 1), {}), dropped, completed(3, local(2026, 10, 1), {}), worked, entry(5, "started")],
       zone,
     );
 
-    expect(summary.outcomes).toEqual([
-      { outcome: "completed", count: 3 },
-      { outcome: "started", count: 1 },
-      { outcome: "worked_on", count: 1 },
-    ]);
+    expect(summary.completed).toBe(3);
+    expect(summary.notAdopted).toBe(1);
+    expect(summary.remaining).toBe(2);
     expect(summary.commits).toBe(2);
-    expect(summary.completedByType).toEqual([
-      { taskType: "feat", count: 2 },
-      { taskType: "fix", count: 1 },
-    ]);
-    expect(summary.completedByWorkspace).toEqual([
-      { workspace: "toodo", count: 2 },
-      { workspace: "herdr", count: 1 },
-    ]);
-    expect(summary.completedPerMonth).toHaveLength(12);
-    expect(summary.completedPerMonth?.[2]).toEqual({ month: "2026-03", count: 2 });
-    expect(summary.completedPerMonth?.[9]).toEqual({ month: "2026-10", count: 1 });
-    expect(summary.completedPerMonth?.[11]).toEqual({ month: "2026-12", count: 0 });
+    expect(summary.parts?.map(({ completed }) => completed)).toEqual([0, 0, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0]);
+    expect(summary.parts?.[2]).toEqual({
+      period: periodContaining("month", "2026-03-01"), from: "2026-03-01", to: "2026-03-31", completed: 2,
+    });
   });
 
   it("takes medians over completed tasks that reached both milestones", () => {
@@ -258,7 +349,6 @@ describe("summarize", () => {
           milestones: { ...entry(4, "started").task.milestones, plannedAt: end - 100 * day, startedAt: end },
         }),
       ],
-      [toodo],
       zone,
     );
 
@@ -269,15 +359,25 @@ describe("summarize", () => {
   });
 
   it("leaves out durations without data and months for a period inside one month", () => {
-    const summary = summarize(periodContaining("month", "2026-10-01"), [entry(1, "started")], [toodo], zone);
+    const summary = summarize(periodContaining("month", "2026-10-01"), [entry(1, "started")], zone);
 
     expect(summary.leadTime).toBeNull();
-    expect(summary.completedByType).toEqual([]);
-    expect(summary.completedPerMonth).toBeNull();
-    expect(summarize({ kind: "custom", from: "2026-10-30", to: "2026-11-02" }, [], [], zone).completedPerMonth).toEqual([
-      { month: "2026-10", count: 0 },
-      { month: "2026-11", count: 0 },
-    ]);
+    expect(summary.completed).toBe(0);
+  });
+
+  it("counts a month, a quarter, and more than 31 days by week, and shorter periods not at all", () => {
+    const entries = [completed(1, local(2026, 11, 30), {}), completed(2, local(2026, 12, 2), {}), completed(3, local(2026, 12, 9), {})];
+    const parts = (period: ReviewPeriod) => summarize(period, entries, zone).parts;
+    const december = parts(periodContaining("month", "2026-12-05"));
+    expect(december).toHaveLength(5);
+    // The week in two months counts only the days, and tasks, of this one, and opens whole.
+    expect(december?.[0]).toEqual({ period: weekStarting("2026-11-30"), from: "2026-12-01", to: "2026-12-06", completed: 1 });
+    expect(december?.[4]).toEqual({ period: weekStarting("2026-12-28"), from: "2026-12-28", to: "2026-12-31", completed: 0 });
+    expect(parts(periodContaining("month", "2026-11-30"))?.at(-1)).toMatchObject({ from: "2026-11-30", to: "2026-11-30", completed: 1 });
+    expect(parts(periodContaining("quarter", "2026-12-05"))?.find(({ from }) => from === "2026-11-30")?.completed).toBe(2);
+    expect(parts(weekStarting("2026-11-30"))).toBeNull();
+    expect(parts({ kind: "custom", from: "2026-12-01", to: "2026-12-31" })).toBeNull();
+    expect(parts({ kind: "custom", from: "2026-12-01", to: "2027-01-01" })).toHaveLength(5);
   });
 
   it("leaves pauses out of the active time of completed tasks", () => {
@@ -293,21 +393,21 @@ describe("summarize", () => {
       ],
     });
 
-    const summary = summarize(year, [resumed], [toodo], zone);
+    const summary = summarize(year, [resumed], zone);
 
     expect(summary.cycleTime).toEqual({ median: 10 * day, tasks: 1 });
     expect(summary.activeTime).toEqual({ median: 3 * day, tasks: 1 });
   });
 
-  it("counts completions per month in the time zone the period was judged in", () => {
+  it("counts completions per week in the time zone the period was judged in", () => {
     const spring = { kind: "custom" as const, from: "2026-03-01", to: "2026-04-30" };
-    const lateOnMarch31 = completed(1, Date.UTC(2026, 2, 31, 20) / 1000, {});
+    const lateOnSunday = completed(1, Date.UTC(2026, 3, 5, 20) / 1000, {});
 
     const count = (timeZone: string) =>
-      summarize(spring, [lateOnMarch31], [toodo], timeZone).completedPerMonth?.find(({ count }) => count > 0)?.month;
+      summarize(spring, [lateOnSunday], timeZone).parts?.find(({ completed }) => completed > 0)?.from;
 
-    expect(count("UTC")).toBe("2026-03");
-    expect(count("Asia/Seoul")).toBe("2026-04");
+    expect(count("UTC")).toBe("2026-03-30");
+    expect(count("Asia/Seoul")).toBe("2026-04-06");
   });
 });
 
@@ -378,6 +478,14 @@ describe("planVsActual", () => {
     expect(planVsActual(weekEnd, [entry(5, "started")], reviewNow)).toBeNull();
   });
 
+  it("is null when an estimate or an open due date leaves nothing to compare", () => {
+    const entries = [
+      entry(1, "started", { estimate: { unit: "hours", amount: 2 }, dueDate: "2026-10-20" }),
+      completed(2, local(2026, 10, 13), {}, { estimate: { unit: "hours", amount: 1 } }),
+    ];
+
+    expect(planVsActual(weekEnd, entries, reviewNow)).toBeNull();
+  });
 });
 
 describe("yearInReview overruns", () => {
@@ -494,5 +602,73 @@ describe("filterEntries", () => {
 
   it("offers the labels of the reviewed tasks once each, sorted", () => {
     expect(reviewLabels(entries)).toEqual(["q4-goal", "search"]);
+  });
+});
+
+describe("summaryRequest", () => {
+  it("names the last day only for a custom period and the workspace only when one is chosen", () => {
+    expect(summaryRequest(weekStarting("2026-12-21"), null)).toEqual({ period: "week", from: "2026-12-21" });
+    expect(summaryRequest({ kind: "custom", from: "2026-12-01", to: "2026-12-10" }, 2)).toEqual({
+      period: "custom",
+      from: "2026-12-01",
+      to: "2026-12-10",
+      workspaceId: 2,
+    });
+  });
+});
+
+describe("summaryStatusRefresh", () => {
+  const writing = (secondsLeft: number) => ({
+    connected: true,
+    pending: { requestedAt: 1_800_000_000, state: "writing" as const, secondsLeft },
+  });
+
+  it("reads the status every 30 seconds while nothing is being written, or once a request failed", () => {
+    expect(summaryStatusRefresh(undefined)).toBe(30_000);
+    expect(summaryStatusRefresh({ connected: false, pending: null })).toBe(30_000);
+    expect(
+      summaryStatusRefresh({ connected: true, pending: { requestedAt: 1_800_000_000, state: "failed", secondsLeft: 0 } }),
+    ).toBe(30_000);
+    expect(summaryStatusRefresh(writing(600))).toBe(30_000);
+  });
+
+  it("reads it a second after a request runs out on the server's clock, when that comes sooner", () => {
+    expect(summaryStatusRefresh(writing(12))).toBe(13_000);
+    expect(summaryStatusRefresh(writing(0))).toBe(1_000);
+  });
+});
+
+describe("entriesOf", () => {
+  it("finds the tasks in the order named, each once, leaving out those the recap no longer shows", () => {
+    const entries = [entry(1, "completed"), entry(2, "started"), entry(3, "completed")];
+    expect(entriesOf([3, 9, 1, 3], entries).map(({ task }) => task.id)).toEqual([3, 1]);
+    expect(entriesOf([], entries)).toEqual([]);
+  });
+});
+
+describe("topicGroups", () => {
+  it("groups the completed tasks by topic in the order of the entries, skips empty topics, and puts the rest last", () => {
+    const entries = [
+      entry(1, "completed"),
+      entry(2, "completed"),
+      entry(3, "started"),
+      entry(4, "completed"),
+      entry(5, "completed"),
+    ];
+    const groups = topicGroups(entries, [
+      { name: "Sign-in", taskIds: [4, 1] },
+      { name: "Planning", taskIds: [3] },
+      { name: "Export", taskIds: [2] },
+    ]);
+    expect(groups.map(({ name, entries }) => [name, entries.map(({ task }) => task.id)])).toEqual([
+      ["Sign-in", [1, 4]],
+      ["Export", [2]],
+      [null, [5]],
+    ]);
+  });
+
+  it("leaves out the other group when every completed task has a topic", () => {
+    const groups = topicGroups([entry(1, "completed"), entry(2, "planned")], [{ name: "Sign-in", taskIds: [1] }]);
+    expect(groups.map(({ name }) => name)).toEqual(["Sign-in"]);
   });
 });

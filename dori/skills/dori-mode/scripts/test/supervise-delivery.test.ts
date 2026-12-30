@@ -216,7 +216,7 @@ test("a kind's class comes from config: engine-only stays journaled and never re
 test("a warm wake records its trigger kinds and is closed with the lead's model calls when the next wake starts", async () => {
   const f = fixture();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudged", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("opened", "OWNER_DECISION_OPENED d1 lane question");
   supervisor.enqueue("owner", "INBOUND 1 1 hello");
   const woke = f.clock.now();
   await supervisor.flush();
@@ -240,7 +240,7 @@ test("a cold start is a wake on the new session; a digest-only batch past digest
   const f = fixture({ digestMaxDelayMin: 60 });
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("nudged", "OWNER_DECISION_OPENED d1 lane question");
+  supervisor.enqueue("opened", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   const start = f.clock.now();
   await supervisor.flush();

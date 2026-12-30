@@ -7,7 +7,7 @@ import { replaceFileAtomic } from "./durable-write.ts";
 
 /**
  * The operational rollback switch of the supervisor's automatic merges (`dori merge pause|resume|status`). While the
- * pause file exists CI follow-up makes no `gh pr merge` at all (ci-follow.ts, right before the merge, after the full
+ * pause file exists CI follow-up makes no merge request (ci-follow.ts, right before the merge, after the full
  * gate), review jobs and receipts go on, lanes waiting on a merge stay held (supervise-loop.ts withReviewHold) and the
  * author lane's status message carries `merge paused: <reason>` (review-status.ts). Every reader reads the file fresh,
  * so a CLI change takes effect on the supervisor's next pass without a restart. Resuming only removes the file: the next
@@ -20,7 +20,7 @@ export const MERGE_PAUSE_FILE = "review-merge-pause.json";
 
 export const mergePausePath = (stateDir: string): string => join(stateDir, MERGE_PAUSE_FILE);
 
-export type MergePause = { readonly reason: string; readonly since: string; readonly who: string };
+type MergePause = { readonly reason: string; readonly since: string; readonly who: string };
 
 /** The pause in force, or undefined. A file that cannot be read or parsed still pauses: a brake fails closed. */
 export const readMergePause = (stateDir: string): MergePause | undefined => {
@@ -58,7 +58,7 @@ const pauseDetail = (pause: MergePause): string => `${mergePausedText(pause)} (s
 export const mergePauseHolds = (stateDir: string, lane: Lane): boolean =>
   readMergePause(stateDir) !== undefined && (lane.claim?.pulls?.length ?? 0) > 0;
 
-export type MergePauseDeps = {
+type MergePauseDeps = {
   readonly stateDir: string;
   readonly now: () => number;
   /** Who runs the command (recorded as `who`). */
@@ -67,7 +67,7 @@ export type MergePauseDeps = {
   readonly err: (line: string) => void;
 };
 
-export const MERGE_USAGE = [
+const MERGE_USAGE = [
   "usage: dori merge pause --reason TEXT",
   "       dori merge resume",
   "       dori merge status",

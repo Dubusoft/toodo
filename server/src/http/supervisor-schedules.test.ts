@@ -42,11 +42,15 @@ describe("scheduled jobs", () => {
     expect(refused.body.error).toContain("never fires");
     const described = await server.send("POST", "/api/supervisor/schedules", WEB, { op: "edit", name: "gmail-digest", description: "Morning digest" });
     expect(described.status).toBe(200);
+    await server.send("POST", "/api/supervisor/schedules", WEB, { op: "edit", name: "gmail-digest", rerunInterrupted: false });
+    await server.send("POST", "/api/supervisor/schedules", WEB, { op: "edit", name: "gmail-digest", timing: { everySec: 60 }, rerunInterrupted: true });
     expect(seen).toEqual([
       { op: "list" },
       { op: "pause", name: "gmail-digest" },
       { op: "edit", name: "gmail-digest", timing: { cron: "0 0 31 2 *" } },
       { op: "edit", name: "gmail-digest", description: "Morning digest" },
+      { op: "edit", name: "gmail-digest", rerunInterrupted: false },
+      { op: "edit", name: "gmail-digest", timing: { everySec: 60 }, rerunInterrupted: true },
     ]);
   });
 
@@ -59,6 +63,8 @@ describe("scheduled jobs", () => {
       { op: "edit", name: "x", timing: { cron: "0 6 * * *", everySec: 60 } },
       { op: "edit", name: "x" },
       { op: "edit", name: "x", description: 3 },
+      { op: "edit", name: "x", rerunInterrupted: "on" },
+      { op: "edit", name: "x", tz: "UTC", rerunInterrupted: true },
       { op: "edit", name: "x", tz: "UTC", description: "d" },
       { op: "add", job: { name: "x", kind: "X", cron: "0 6 * * *", text: "t", description: ["d"] } },
       { op: "add", job: { name: "x", kind: "X", cron: "0 6 * * *", catchUp: "sometimes" } },

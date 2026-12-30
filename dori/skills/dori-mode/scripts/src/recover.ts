@@ -4,9 +4,11 @@ import { Database, SQLiteError } from "bun:sqlite";
 
 import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
-import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
-import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
-import { runnerJournalHead } from "./runner/lanes-hub.ts";
+import { GitHubAuthError } from "./github-types.ts";
+import { closeLane, closeRunning, endContinuation, finishSupervisorClose, type FlowDeps, finishedReason, pushFollowUps } from "./done-flow.ts";
+import { LaunchError, launchLane, prepareLeadLaneBrief, ProfileRefusal, recoveryFields, restoreFileProposal, SandboxRefusal, startAgainFailedNotice, startupLine } from "./launch.ts";
+import { profileRecoveryNotice, runnerProfileRefusal } from "./launch-profile.ts";
+import { laneUnknown, runnerJournalHead } from "./runner/lanes-hub.ts";
 import { resumeArgv } from "./runner/lane-control.ts";
 import { argvModel } from "./runner/lane-launch.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
@@ -53,7 +55,8 @@ const EXPLAINED_HOLDS: ReadonlySet<string> = new Set(["goal-paused", "goal-compl
  * (after its pane was seen working, or never read yet) its runner's record of the last stopped turn is read
  * (`lane.observe`); a turn that was aborted (by the user, the system or a failed provider call) with no continuation
  * pending and no hold that explains it is `LANE_TURN_INTERRUPTED`, once per stop, so the lead sees it before any
- * recovery. A finished turn, a goal continuation or watch on duty, and a runner that records no turns say nothing.
+ * recovery. A failed call the lane's session already told of (LANE_MODEL_STOPPED), a finished turn, a goal
+ * continuation or watch on duty, and a runner that records no turns say nothing.
  */
 const turnInterrupted = async (deps: FlowDeps, lane: RecoveryLane, pane: Pane, enqueue: RecoveryEnqueue | undefined): Promise<string[]> => {
   if (pane.agent_status === "working") {
@@ -68,7 +71,8 @@ const turnInterrupted = async (deps: FlowDeps, lane: RecoveryLane, pane: Pane, e
     if (!(error instanceof LaneOpsError) || runnerDown(error)) throw error;
   }
   const id = turn ? `${turn.gen}:${turn.stop}` : "-";
-  const event = turn && turn.cause !== "finished" && !turn.continuation && !EXPLAINED_HOLDS.has(turn.hold) && id !== lane.turnStopRead
+  const event = turn && turn.cause !== "finished" && !turn.continuation && !EXPLAINED_HOLDS.has(turn.hold)
+    && !(lane.modelStop && turn.cause === "provider-failed") && id !== lane.turnStopRead
     ? `LANE_TURN_INTERRUPTED ${lane.key} ${pane.pane_id} gen=${turn.gen} stop=${turn.stop} cause=${turn.cause} hold=${turn.hold} its agent is alive but its last turn stopped with nothing pending to continue it; not relaunched or retried: read its pane, then send it a message to continue, or dori pause and dori resume ${lane.key} (resume confirms a turn runs)`
     : undefined;
   // Enqueued before the read is saved: a crash retries the same durable journal id.
@@ -144,7 +148,7 @@ const providerOf = (model: string): string | undefined => model.includes("/") ? 
 const bareOf = (model: string): string => model.slice(model.indexOf("/") + 1);
 
 /** Same model, where a side that names no provider (`claude-sonnet-5-5`) matches on the bare name. */
-export const sameModel = (live: string, expected: string): boolean =>
+const sameModel = (live: string, expected: string): boolean =>
   live === expected || ((!providerOf(live) || !providerOf(expected)) && bareOf(live) === bareOf(expected));
 
 /**
@@ -152,7 +156,7 @@ export const sameModel = (live: string, expected: string): boolean =>
  * `… claude-opus-5-5 • effort low`, or without the provider tag when the pane is narrow (`claude-sonnet-5-5:medium`).
  * A provider tag, when shown, must be the expected model's provider.
  */
-export const barShowsModel = (screen: string, expected: string): boolean => {
+const barShowsModel = (screen: string, expected: string): boolean => {
   const provider = providerOf(expected);
   const name = bareOf(expected).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const shown = new RegExp(`(?:^|\\s)(?:\\(([^()@\\s]+)@[^()\\s]*\\)\\s+)?${name}(?=:|\\s|$)`);
@@ -182,10 +186,15 @@ const finishRecovery = async (deps: FlowDeps, lane: Lane, reason: string): Promi
   return [`LANE_RECOVERED ${lane.key} ${lane.pane} ${reason}`, ...left];
 };
 
-type Relaunched = { readonly lane: Lane; readonly startup?: string; readonly ok: boolean; readonly resumed: boolean; readonly notes?: readonly string[] };
+type Relaunched = { readonly lane: Lane; readonly startup?: string; readonly ok: boolean; readonly resumed: boolean; readonly notes?: readonly string[];
+  /** The runner did not know the lane, so it was started anew. */
+  readonly anew?: true };
+
+/** The new start of a lane its runner does not know failed, and nothing runs: the lead hears of it urgently. */
+class StartAgainFailed extends Error {}
 
 /** The runner knows no lane `key` (a lane it never started, or one closed for a replacement that did not start). */
-const unknownToRunner = (error: unknown): boolean => error instanceof LaneOpsError && error.code === "LANE_OP_FAILED" && error.detail.includes("RUNNER_LANE_UNKNOWN");
+const unknownToRunner = (error: unknown): boolean => error instanceof LaneOpsError && error.code === "LANE_OP_FAILED" && laneUnknown(error.detail);
 
 /** Starts the lane again from its brief through its runner (`lane.start`, launchLane with the stored record). */
 const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, session: string | undefined): Promise<Relaunched> => {
@@ -231,7 +240,15 @@ const runnerRecover = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, s
       await restoreFileProposal(deps, lane.key, prepared.files.run.id, prior);
       const fresh = await deps.registry.read(lane.key);
       if (!fresh) throw new LaunchError(`lane ${lane.key} disappeared during recovery`);
-      return startAgain(deps, lane, fresh, session);
+      try {
+        return { ...await startAgain(deps, lane, fresh, session), anew: true };
+      } catch (failure) {
+        // Refusals and a runner that is down have their own notices. While the run is pending the start may have
+        // happened: the runner's answer decides, and the hub reports it.
+        if (failure instanceof ProfileRefusal || failure instanceof SandboxRefusal || runnerDown(failure)
+          || (await deps.registry.read(lane.key))?.pendingFileRun) throw failure;
+        throw new StartAgainFailed(errText(failure), { cause: failure });
+      }
     }
     if (error instanceof LaneOpsError && (error.code === "LANE_OP_FAILED" || error.code === "RUNNER_OUTDATED"
       || (error.code === "RUNNER_UNAVAILABLE" && error.detail.startsWith("disconnected"))))
@@ -256,7 +273,7 @@ const runnerRecover = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, s
   return { lane: next, startup, ok: r.startup?.verdict === "ok", resumed: r.resumed, notes: prepared.notes };
 };
 
-const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, view: SweepView): Promise<string[]> => {
+const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, view: SweepView, byKey: boolean): Promise<string[]> => {
   if (statusOf(lane) !== "working") return [];
   const old = lane.pane ? await view.find(lane) : undefined;
   let reason = "missing-pane";
@@ -293,37 +310,48 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   // An unresolved proposal may still start. Its journal/result must settle before a new recovery.
   if (current.pendingFileRun) return [];
   // A lane whose work is finished (Done signals hold, PR merged) is never relaunched: close it, or leave it for the close.
-  const finished = await finishedReason(deps, current);
+  let finished;
+  try { finished = await finishedReason(deps, current); }
+  catch (e) {
+    if (!(e instanceof GitHubAuthError)) throw e;
+    return [`LANE_RECOVERY_HELD ${lane.key} ${e.message}`];
+  }
   if (finished) {
     const closed = await closeLane(deps, current, `recovery: ${finished}; not relaunched`, { finishTask: Boolean(deps.finishTask) });
-    const event = `LANE_RECOVERY_SKIPPED ${lane.key} ${lane.pane ?? "-"} ${reason}: ${finished}; ${closed.closed ? "lane closed" : `not relaunched, left for dori close (${closed.lines.at(-1) ?? "refused"})`}`;
+    const event = `LANE_RECOVERY_SKIPPED ${lane.key} ${lane.pane ?? "-"} ${reason}: ${finished}; ${closed.closed ? "lane closed" : `not relaunched, left for the supervisor's next pass (${closed.lines.at(-1) ?? "refused"})`}`;
     // A refused close leaves the lane for the next sweep: the same lane, generation and reason is said once.
     const events: string[] = [];
     const emit: RecoveryEnqueue = enqueue ?? (async (line) => { events.push(line); });
     const skipped = () => emit(event, `recovery-skipped:${JSON.stringify([lane.key, lane.openedAt, current.lastRecoveryAt ?? null, reason, finished, closed.closed])}`);
     if (!closed.closed) await skipped();
-    else await finishSupervisorClose(deps, current, closed.lines, async (_, finish, outcomes) => {
+    else await finishSupervisorClose(deps, current, closed.lines, async (ended, finish, outcomes) => {
       await skipped();
+      await endContinuation(deps, ended, emit);
       for (const line of outcomes) await emit(line, laneOutcomeEventId(lane.key));
-      for (const line of finish?.lines ?? []) await emit(line, `task-finish:${lane.key}:${lane.openedAt}`);
+      for (const [i, line] of (finish?.lines ?? []).entries()) await emit(line, `task-finish:${lane.key}:${lane.openedAt}${i ? `:${i}` : ""}`);
+      await pushFollowUps(deps, emit, ended, finish);
     });
     return events;
   }
   const noticeId = (kind: string, detail = ""): string =>
     `recovery:${JSON.stringify([lane.key, lane.openedAt, lane.pane, lane.model, current.recoveryAttempts ?? 0, current.lastRecoveryAt, kind, detail])}`;
+  // Stopped before its attempts ran out (stopOnMissingProfile): only a recovery asked for by key tries again.
+  if (current.recoveryExhausted && !byKey) return [];
   if ((current.recoveryAttempts ?? 0) >= RECOVERY_LIMIT) {
     // Freshness skips a recoveryPending lane, so this is the only word the lead gets: sent once, status/doctor keep showing it.
     if (current.recoveryExhausted) return [];
-    const event = `LANE_RECOVERY_EXHAUSTED ${lane.key} ${lane.pane ?? "-"} ${reason} after ${current.recoveryAttempts ?? 0} recovery attempts; lane is not relaunched or nudged again, inspect it or dori close ${lane.key}`;
+    const event = `LANE_RECOVERY_EXHAUSTED ${lane.key} ${lane.pane ?? "-"} ${reason} after ${current.recoveryAttempts ?? 0} recovery attempts; lane is not relaunched again, inspect it or dori close ${lane.key} --cancelled --reason TEXT`;
     // Enqueued before the flag is saved: a crash retries the same durable journal id.
     if (enqueue) await enqueue(event, noticeId("exhausted"));
     await deps.registry.patch<RecoveryLane>(lane.key, { recoveryPending: true, recoveryExhausted: true });
     return enqueue ? [] : [event];
   }
   const now = deps.clock.now();
-  // Resume the lane's own session when the registry has one, so it continues its work instead of restarting from the brief.
+  // Resume the lane's registered session, else the omo session its runner saw the agent run (runner lanes never set
+  // `session`), so it continues its work instead of restarting from the brief.
   // A web-manual lane never resumes one: it comes back idle, waiting for its owner.
-  const session = !current.webManual && current.recoveryResumeFailed !== current.session && resumeArgv(deps.config.agentCommand, current.session) ? current.session : undefined;
+  const candidate = current.session || current.omoSession;
+  const session = !current.webManual && current.recoveryResumeFailed !== candidate && resumeArgv(deps.config.agentCommand, candidate) ? candidate : undefined;
   const prepared = await prepareLeadLaneBrief(deps, current, undefined, true);
   const cmdId = `recover:${lane.key}:${now}`;
   checkLaneFilesBody(lane.key, { cmdId, key: lane.key, briefText: prepared.briefText, files: prepared.files, ...(session ? { session } : {}) });
@@ -358,9 +386,10 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   const unsandboxed = [...(relaunched.notes ?? []), ...await postSkippedNotices(deps, lane, skipped)];
   if (!relaunched.ok) {
     const startup = relaunched.startup ?? `STARTUP_UNCONFIRMED ${lane.key} -`;
-    if (!session) return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed`, ...unsandboxed];
-    await deps.registry.patch<RecoveryLane>(lane.key, { session: undefined, sessionVia: undefined, recoveryResumeFailed: current.session });
-    return [startup, `LANE_RECOVERY_ERROR ${lane.key} replacement-unconfirmed; session ${current.session} not resumed, the next attempt starts from the brief`, ...unsandboxed];
+    const failed = `LANE_RECOVERY_ERROR ${lane.key} ${relaunched.anew && startup.startsWith("STARTUP_ERROR ") ? "start-failed: " : ""}replacement-unconfirmed`;
+    if (!session) return [startup, failed, ...unsandboxed];
+    await deps.registry.patch<RecoveryLane>(lane.key, { session: undefined, sessionVia: undefined, recoveryResumeFailed: session });
+    return [startup, `${failed}; session ${session} not resumed, the next attempt starts from the brief`, ...unsandboxed];
   }
   const why = relaunched.startup ? (relaunched.resumed ? `${reason} session-resumed` : reason) : `${reason} runner-alive`;
   return [...await finishRecovery(deps, relaunched.lane, why), ...(relaunched.startup ? [relaunched.startup] : []), ...unsandboxed];
@@ -373,11 +402,26 @@ const runnerDown = (error: unknown): error is LaneOpsError =>
 const runnerHeld = (lane: Lane, runner: string): string =>
   `LANE_RECOVERY_HELD ${lane.key} runner=${runner.replace(/\s/g, "_")} is not connected; recovery resumes once it says hello`;
 
+/**
+ * A runner that lacks the lane's agent profile refuses every relaunch until its runner-config.json changes, so the first
+ * refusal ends the recovery. The lead hears of it once; the owner gets no sandbox notice. Any other error is rethrown.
+ */
+const stopOnMissingProfile = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, error: unknown): Promise<string[]> => {
+  const refusal = error instanceof ProfileRefusal ? error : runnerProfileRefusal(lane, error);
+  const current = refusal && await deps.registry.read(lane.key);
+  if (!refusal || !current) throw error;
+  const { id, line } = profileRecoveryNotice(current, refusal);
+  // Enqueued before the flag is saved: a crash retries the same durable journal id.
+  if (enqueue) await enqueue(line, id);
+  await deps.registry.patch<RecoveryLane>(lane.key, { recoveryPending: true, recoveryExhausted: true });
+  return enqueue ? [] : [line];
+};
+
 const relaunchLane = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue | undefined, view: SweepView, byKey: boolean): Promise<string[]> =>
   withRecoveryLock(deps, lane.key, async () => {
     const current = await deps.registry.read(lane.key);
     if (!current || current.pane !== lane.pane || current.model !== lane.model) return [];
-    try { return await recoverOne(deps, current, enqueue, view); }
+    try { return await recoverOne(deps, current, enqueue, view, byKey).catch((error: unknown) => stopOnMissingProfile(deps, current, enqueue, error)); }
     catch (error) {
       // A runner that dropped mid-recovery is the liveness monitor's to report; the lane is tried again once it is back.
       if (runnerDown(error)) return byKey ? [runnerHeld(lane, error.label)] : [];
@@ -386,6 +430,11 @@ const relaunchLane = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue
       if (error instanceof SandboxRefusal) {
         const event = `LANE_RECOVERY_ERROR ${lane.key} ${error.code.toLowerCase().replace("_", "-")}: ${error.message}`;
         return [event, ...await postSandboxNotice(deps, current, error.message)];
+      }
+      if (error instanceof StartAgainFailed) {
+        const { id, line } = startAgainFailedNotice(await deps.registry.read(lane.key) ?? current, error.message);
+        if (enqueue) await enqueue(line, id);
+        return enqueue ? [] : [line];
       }
       return [`LANE_RECOVERY_ERROR ${lane.key} ${errText(error)}`];
     }
@@ -403,7 +452,7 @@ export const recoverLanes = async (deps: FlowDeps, key?: string, enqueue?: Recov
   const events: string[] = [];
   for (const lane of lanes) {
     const runner = lane.runner ?? machineRunner(lane.machine);
-    if (!deps.ops.connected(lane.machine)) {
+    if (!(await deps.ops.connected(lane.machine))) {
       if (key && statusOf(lane) === "working") events.push(runnerHeld(lane, runner));
       continue;
     }

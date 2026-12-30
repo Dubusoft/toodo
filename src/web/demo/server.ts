@@ -15,21 +15,15 @@ import type {
   Criterion,
   CriterionId,
   CriterionInput,
-  Guideline,
-  GuidelineId,
-  GuidelineUpdate,
+  DocumentId,
   ManualLaneStartReply,
-  NewGlobalGuideline,
-  NewGuideline,
-  NewStickyNote,
   NewTask,
   NewWorkspace,
   ReviewEntry,
   ReviewOutcome,
-  StickyNote,
-  StickyNoteEdit,
-  StickyNoteFilter,
   Task,
+  TaskDocumentHit,
+  TaskDocumentPart,
   TaskEdit,
   TaskId,
   TaskListFilter,
@@ -39,12 +33,16 @@ import type {
   Workspace,
   WorkspaceId,
 } from "@/lib/api";
+import { plainMarkdown } from "@/lib/markdown-text";
 import { sampleData, type DemoData } from "@/web/demo/data";
 import { milestonesOf } from "@/web/demo/milestones";
 import type { Server } from "@/web/server";
 
 /** How often the event stream sends a keep-alive, as the server does: `event.ts` drops a stream quiet for 45 s. */
 const KEEP_ALIVE_MS = 15_000;
+
+/** How much of a document one `get_task_document` reads at most, as on the server. */
+const DOCUMENT_PART = 16_000;
 
 class Refused extends Error {
   constructor(readonly error: CommandError) {
@@ -96,15 +94,13 @@ type Args = Record<string, unknown>;
 /** The demo's data and the commands over it, with `now` the time a change is recorded at. */
 function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: Args) => unknown> {
   const archivedTasks = new Set<TaskId>();
-  const stickyNotes: StickyNote[] = [];
   let language: AppLanguage | null = null;
   const next = {
     workspace: Math.max(...data.workspaces.map((workspace) => workspace.id)) + 1,
     task: Math.max(...data.tasks.map((task) => task.id)) + 1,
     criterion: Math.max(0, ...data.tasks.flatMap((task) => task.criteria.map((criterion) => criterion.id))) + 1,
-    guideline: Math.max(0, ...data.guidelines.map((guideline) => guideline.id)) + 1,
+    note: Math.max(0, ...data.tasks.flatMap((task) => task.notes.map((note) => note.id ?? 0))) + 1,
     message: Math.max(0, ...data.messages.map((message) => message.id)) + 1,
-    stickyNote: 1,
   };
 
   const workspace = (id: WorkspaceId): Workspace =>
@@ -122,10 +118,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     if (!isLive(found)) refuse("notFound", "taskNotFound", `task ${id} not found`);
     return found;
   };
-  const guideline = (id: GuidelineId): Guideline =>
-    data.guidelines.find((candidate) => candidate.id === id) ?? refuse("notFound", "guidelineNotFound", `guideline ${id} not found`);
-  const stickyNote = (id: number): StickyNote =>
-    stickyNotes.find((candidate) => candidate.id === id) ?? refuse("notFound", "stickyNoteNotFound", `sticky note ${id} not found`);
+  const documentsOf = (id: TaskId) => data.documents.filter((candidate) => candidate.document.taskId === id);
 
   const settled = (dependency: Task) => dependency.status === "done" && dependency.resolution !== "not_adopted";
   const ready = (target: Task) => target.dependsOn.every((id) => settled(anyTask(id)));
@@ -134,6 +127,9 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     target.status = status;
     target.timeline.push({ status, at: now(), reopened, reason: reason?.trim() || null });
     target.milestones = milestonesOf(target.timeline);
+    if (status === "in_progress" || status === "done") {
+      for (const note of target.notes) if (note.kind === "blocker") note.closedAt ??= now();
+    }
     return target;
   };
   const expect = (target: Task, allowed: readonly TaskStatus[], action: string) => {
@@ -201,7 +197,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
 
   const chatAt = (place: ChatPlace) => (message: ChatMessage) =>
     place.channel !== undefined ? message.channelId === place.channel && message.threadId === null : message.threadId === place.thread;
-  const openNote = (note: StickyNote) => note.status === "posted" || note.status === "taken" || note.status === "asking";
 
   const commands: Record<string, (args: Args) => unknown> = {
     app_info: () => ({ name: "toodo", version: "demo" }),
@@ -255,56 +250,51 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       tasks: data.tasks.filter((candidate) => archivedTasks.has(candidate.id) && workspace(candidate.workspaceId).archivedAt === null),
     }),
 
-    list_guidelines: (args) => {
-      const { workspaceId } = args as { workspaceId: WorkspaceId };
-      return data.guidelines.filter((candidate) => candidate.workspaceId === workspaceId);
-    },
-    list_effective_guidelines: (args) => {
-      const { workspaceId } = args as { workspaceId: WorkspaceId | null };
-      const order = (candidate: Guideline) =>
-        (candidate.kind === "rule" ? 0 : 2) + (candidate.workspaceId === null ? 0 : 1);
-      return data.guidelines
-        .filter((candidate) => candidate.workspaceId === null || candidate.workspaceId === workspaceId)
-        .sort((a, b) => order(a) - order(b) || a.id - b.id);
-    },
-    add_guideline: (args) => {
-      const { guideline: fields } = args as { guideline: NewGuideline };
-      liveWorkspace(fields.workspaceId);
-      const added: Guideline = { id: next.guideline++, workspaceId: fields.workspaceId, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
-      data.guidelines.push(added);
-      return added;
-    },
-    add_global_guideline: (args) => {
-      const { guideline: fields } = args as { guideline: NewGlobalGuideline };
-      const added: Guideline = { id: next.guideline++, workspaceId: null, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
-      data.guidelines.push(added);
-      return added;
-    },
-    update_guideline: (args) => {
-      const { guideline: fields } = args as { guideline: GuidelineUpdate };
-      const stored = guideline(fields.id);
-      // A rule is never rated; a memory keeps its effect unless a new one is given.
-      const effect = fields.kind === "rule" ? "unrated" : (fields.effect ?? stored.effect);
-      return Object.assign(stored, { kind: fields.kind, effect, body: fields.body.trim(), updatedAt: now() });
-    },
-    delete_guideline: (args) => {
-      const deleted = guideline((args as { id: GuidelineId }).id);
-      data.guidelines = data.guidelines.filter((candidate) => candidate !== deleted);
-      return deleted;
-    },
-
     list_tasks: (args) => listTasks((args as { filter: TaskListFilter | null }).filter),
     search_tasks: (args) => {
-      const { query, limit } = args as { query: string; limit: number | null };
+      const { query, limit, documents } = args as { query: string; limit: number | null; documents?: boolean | null };
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
       if (words.length === 0) return [];
-      const found = data.tasks.filter(isLive).filter((candidate) => {
-        const text = `${candidate.title} ${candidate.description}`.toLowerCase();
-        return words.every((word) => text.includes(word));
+      // As on the server, a task is found by the text of its documents too.
+      const found = data.tasks.filter(isLive).flatMap((candidate): { id: TaskId; hit: TaskId | TaskDocumentHit }[] => {
+        const own = [candidate.title, candidate.description].join(" ").toLowerCase();
+        const missing = words.filter((word) => !own.includes(word));
+        if (missing.length === 0) return [{ id: candidate.id, hit: candidate.id }];
+        for (const { document, body } of documentsOf(candidate.id)) {
+          const text = plainMarkdown(body).replace(/\s+/g, " ").trim();
+          const lower = text.toLowerCase();
+          if (!missing.every((word) => lower.includes(word))) continue;
+          const start = Math.max(0, lower.indexOf(missing[0]!) - 50);
+          const passage = `${start > 0 ? "…" : ""}${text.slice(start, start + 120)}${start + 120 < text.length ? "…" : ""}`;
+          return [{ id: candidate.id, hit: documents ? { document, passage } : candidate.id }];
+        }
+        return [];
       });
-      return found.map((candidate) => candidate.id).sort((a, b) => b - a).slice(0, limit ?? 20);
+      return found.sort((a, b) => b.id - a.id).slice(0, limit ?? 20).map(({ hit }) => hit);
     },
-    get_task: (args) => task((args as { id: TaskId }).id),
+    get_task: (args) => {
+      const found = task((args as { id: TaskId }).id);
+      return { ...found, documents: documentsOf(found.id).map(({ document }) => document) };
+    },
+    list_task_documents: (args) => documentsOf(task((args as { taskId: TaskId }).taskId).id).map(({ document }) => document),
+    get_task_document: (args) => {
+      const { id, offset, limit } = args as { id: DocumentId; offset: number | null; limit: number | null };
+      const found =
+        data.documents.find((candidate) => candidate.document.id === id) ?? refuse("notFound", "notFound", `document ${id} not found`);
+      task(found.document.taskId);
+      const start = offset ?? 0;
+      const size = limit ?? DOCUMENT_PART;
+      if (start < 0) refuse("invalidInput", "invalidInput", "start at offset 0 or use nextOffset from the previous part");
+      if (size < 1) refuse("invalidInput", "invalidInput", `set limit to a number of characters from 1 to ${DOCUMENT_PART}`);
+      // In Unicode code points, as the server counts, so a part never splits one.
+      const points = [...found.body];
+      const end = start + Math.min(size, DOCUMENT_PART);
+      return {
+        document: found.document,
+        text: points.slice(start, end).join(""),
+        nextOffset: end < points.length ? end : null,
+      } satisfies TaskDocumentPart;
+    },
     create_task: (args) => {
       const { task: fields } = args as { task: NewTask };
       liveWorkspace(fields.workspaceId);
@@ -320,7 +310,6 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         status: "planned",
         resolution: null,
         dependsOn: [],
-        issue: null,
         estimate: fields.estimate,
         dueDate: fields.dueDate?.trim() || null,
         labels: [...new Set(fields.labels ?? [])].sort(),
@@ -333,6 +322,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         wait: null,
         autopilot: fields.autopilot ?? false,
         autopilotAt: fields.autopilot ? now() : null,
+        resumeRequestedAt: null,
       };
       data.tasks.push(created);
       return created;
@@ -376,6 +366,14 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       addRefs(target, refs);
       return move(target, "in_progress", reason);
     },
+    // The demo has no lanes, so a resumed autopilot task goes on at once.
+    request_resume: (args) => {
+      const target = task((args as { id: TaskId }).id);
+      expect(target, ["planned"], "resume");
+      if (!ready(target)) refuse("rejected", "dependenciesNotDone", `task ${target.id} waits on tasks that are not done`);
+      target.wait = null;
+      return move(target, "in_progress", null);
+    },
     pause_task: (args) => {
       const target = task((args as { id: TaskId }).id);
       expect(target, ["in_progress", "in_review"], "pause");
@@ -413,6 +411,15 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       }
       return target;
     },
+    close_note: (args) => {
+      const { taskId, noteId, note } = args as { taskId: TaskId; noteId: number; note: string | null };
+      const target = task(taskId);
+      const open =
+        target.notes.find(({ id, kind, closedAt }) => id === noteId && kind !== "progress" && closedAt === null) ??
+        refuse("rejected", "rejected", `task ${taskId} has no open note ${noteId}`);
+      Object.assign(open, { closedAt: now(), closedNote: note?.trim() || null });
+      return target;
+    },
     complete_task: (args) => {
       const { id, note, refs } = args as { id: TaskId; note: string | null; refs: string[] | null };
       const target = task(id);
@@ -445,7 +452,17 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
       const { id, reason } = args as { id: TaskId; reason: string };
       const target = task(id);
       expect(target, ["done"], "reopen");
-      target.notes.push({ kind: "progress", body: reason.trim(), at: now() });
+      target.notes.push({
+        id: next.note++,
+        kind: "progress",
+        body: reason.trim(),
+        at: now(),
+        author: "toodo",
+        decidedBy: null,
+        closedAt: null,
+        closedBy: null,
+        closedNote: null,
+      });
       target.resolution = null;
       target.completionNote = null;
       return move(target, "planned", reason, true);
@@ -558,10 +575,16 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         .map((message) => ({ message, channelName: data.channels.find((channel) => channel.id === message.channelId)?.name ?? "", threadTitle: null }));
     },
     send_chat_message: (args) => {
-      const { place, body, clientId } = args as { place: ChatPlace; body: string; clientId: string };
+      const { place, body, clientId, replyTo } = args as {
+        place: ChatPlace;
+        body: string;
+        clientId: string;
+        replyTo: number | null;
+      };
       if (place.channel === undefined) refuse("notFound", "chatThreadNotFound", `thread ${place.thread} not found`);
       const sent = data.messages.find((message) => message.clientId === clientId);
       if (sent !== undefined) return sent;
+      const original = data.messages.find((message) => message.id === replyTo);
       const message: ChatMessage = {
         id: next.message++,
         clientId,
@@ -584,52 +607,14 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         form: null,
         formOf: null,
         choiceOf: null,
+        replyTo:
+          original === undefined
+            ? null
+            : { messageId: original.id, original: { author: original.author, body: original.body } },
         attachments: [],
       };
       data.messages.push(message);
       return message;
-    },
-
-    list_sticky_notes: (args) => {
-      const { filter } = args as { filter: StickyNoteFilter };
-      if (filter.open) return stickyNotes.filter(openNote);
-      return stickyNotes
-        .filter((note) => !openNote(note) && (filter.before == null || note.id < filter.before))
-        .sort((a, b) => b.id - a.id);
-    },
-    create_sticky_note: (args) => {
-      const { note: fields } = args as { note: NewStickyNote };
-      const created: StickyNote = {
-        id: next.stickyNote++,
-        workspaceId: fields.workspaceId,
-        body: fields.body.trim(),
-        status: "posted",
-        threadId: null,
-        question: null,
-        answer: null,
-        answeredAt: null,
-        taskIds: [],
-        createdAt: now(),
-        takenAt: null,
-        closedAt: null,
-        closeNote: null,
-        overdue: false,
-        autopilot: fields.autopilot ?? true,
-      };
-      stickyNotes.push(created);
-      return created;
-    },
-    update_sticky_note: (args) => {
-      const { id, edit } = args as { id: number; edit: StickyNoteEdit };
-      const note = stickyNote(id);
-      if (!openNote(note)) refuse("rejected", "stickyNoteClosed", `sticky note ${id} is closed`);
-      return Object.assign(note, { workspaceId: edit.workspaceId, body: edit.body.trim(), autopilot: edit.autopilot ?? note.autopilot });
-    },
-    hold_sticky_note: (args) => stickyNote((args as { id: number }).id),
-    remove_sticky_note: (args) => {
-      const note = stickyNote((args as { id: number }).id);
-      if (!openNote(note)) refuse("rejected", "stickyNoteClosed", `sticky note ${note.id} is closed`);
-      return Object.assign(note, { status: "dismissed", closedAt: now() });
     },
   };
   return new Map(Object.entries(commands));

@@ -15,7 +15,7 @@ import type { Check } from "./signals.ts";
 /** A remote call waits this much longer than the work itself: the round trip to the runner and back. */
 export const REMOTE_MARGIN_MS = 20_000;
 /** How much longer than the command's own timeout a `job.run` call waits for its `cmd.result`. */
-export const REMOTE_JOB_MARGIN_MS = 30_000;
+const REMOTE_JOB_MARGIN_MS = 30_000;
 
 /**
  * The runner label a wait or source names, undefined for the supervisor host (absent or `local`); throws `invalid`
@@ -29,20 +29,28 @@ export const machineLabel = (value: unknown, invalid: (why: string) => Error): s
 
 const refusal = (r: CallResult<unknown>, malformed: boolean): string => malformed ? `malformed cmd.result (${r.detail})` : `${r.state}: ${r.detail}`;
 
+/** A restart cut a started command short: it is gone, and whether it did its work is unknown. */
+export class JobInterrupted extends Error {}
+
 /**
  * A Runner that runs each command on runner `label` with `job.run`. The command needs `cwd` (a directory on that
- * machine); a refused or failed `cmd.result` throws `RUNNER_JOB_REFUSED runner=<label>: <detail>`, and a runner that
- * is not connected (or does not answer in time) throws RunnerUnavailable.
+ * machine); a refused or failed `cmd.result` throws `RUNNER_JOB_REFUSED runner=<label>: <detail>` (as JobInterrupted
+ * when the runner restarted during the run: only then is a `job.run` ambiguous, durability.ts), and a runner that is
+ * not connected (or does not answer in time) throws RunnerUnavailable. With `cmdId`, a second call for the same id gets the
+ * first one's answer; the runner runs the command only if it never received that id.
  */
-export const remoteRunner = (call: RunnerCall, label: string, job: { readonly opKey: string; readonly name: string }): Runner =>
+export const remoteRunner = (call: RunnerCall, label: string, job: { readonly opKey: string; readonly name: string; readonly cmdId?: string }): Runner =>
   async (argv, opts = {}): Promise<Ran> => {
     if (!opts.cwd) throw new Error(`RUNNER_JOB_REFUSED runner=${label}: a job on a machine needs cwd`);
     const timeoutSec = Math.max(1, Math.ceil((opts.timeoutMs ?? 0) / 1000));
     const r = await call.call(label, "job.run", {
       opKey: job.opKey, name: job.name, command: [...argv], cwd: opts.cwd, timeoutSec, heavy: false,
-    }, { timeoutMs: timeoutSec * 1000 + REMOTE_JOB_MARGIN_MS });
+    }, { timeoutMs: timeoutSec * 1000 + REMOTE_JOB_MARGIN_MS, ...(job.cmdId !== undefined ? { cmdId: job.cmdId } : {}) });
     const ok = r.state === "verified" && RESULT_GUARDS["job.run"](r.result);
-    if (!ok) throw new Error(`RUNNER_JOB_REFUSED runner=${label}: ${refusal(r, r.state === "verified")}`);
+    if (!ok) {
+      const why = `RUNNER_JOB_REFUSED runner=${label}: ${refusal(r, r.state === "verified")}`;
+      throw r.state === "ambiguous" ? new JobInterrupted(why) : new Error(why);
+    }
     const done = r.result;
     return { code: done.exitCode, out: done.output, err: done.err, ...(done.timedOut ? { timedOut: true } : {}) };
   };

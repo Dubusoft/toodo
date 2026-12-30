@@ -23,7 +23,7 @@ export const MAX_DEVICES = 50;
  * ahead of the gateway's clock and is accepted until the skew behind it. */
 const NONCE_KEEP_MS = 2 * MAX_CLOCK_SKEW_SECONDS * 1000;
 /** How long a delivered `PushMessage.id` makes a repeat of it a no-op. */
-export const MESSAGE_KEEP_MS = 10 * 60 * 1000;
+const MESSAGE_KEEP_MS = 10 * 60 * 1000;
 const HANDLE_BYTES = 16;
 
 /**

@@ -7,16 +7,18 @@ import { join, win32 } from "node:path";
 import type { Ran } from "../src/run.ts";
 import { laneCliMain } from "../src/runner/lane-cli.ts";
 import { laneDagFile } from "../src/lane-dag.ts";
-import { agentArgv, outsideDenyRules } from "../src/runner/lane-launch.ts";
+import { agentArgv, laneSecretPaths, unsandboxedRules } from "../src/runner/lane-launch.ts";
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
 import { questionKey, screenQuestion } from "../src/ask-user.ts";
-import type { RunnerPolicy } from "../src/runner/policy.ts";
+import { laneRoot, type RunnerPolicy } from "../src/runner/policy.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import {
-  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, PROTO, type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
+  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, LANE_QUESTION_TIMEOUT_FEATURE, LANE_MODEL_STOP_FEATURE, LANE_SESSION_FEATURE, PROTO,
+  type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
 } from "../src/runner/protocol.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
@@ -32,6 +34,13 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 const QUESTION = ["work output", "? Question pending (1 unanswered) · 30m", "  deploy - Which region?", "  [ seoul ]  [ tokyo ]  [ own answer… ]", ""].join("\n");
 const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
+const SESSION_A = "5e55a000-0000-4000-8000-00000000000a";
+const SESSION_B = "5e55b000-0000-4000-8000-00000000000b";
+/** Writes omo session `id`'s file into omo's directory for `cwd` under `sessionsDir`, as omo does for a session. */
+const writeSession = (sessionsDir: string, cwd: string, id: string, text = "{}\n"): void => {
+  mkdirSync(sessionDirFor(sessionsDir, cwd), { recursive: true });
+  writeFileSync(join(sessionDirFor(sessionsDir, cwd), `2026-12-24T00-00-00-000Z_${id}.jsonl`), text);
+};
 const START = { cmdId: "c1", key: "lane-a", briefText: "# brief\n", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0, files: FILES };
 
 /** A RunnerLanes over a scripted hc (runner-hc-world.ts): `world` decides each hc answer, every call is recorded. */
@@ -45,8 +54,9 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
   const calls: string[][] = [];
   const published: [RunnerEventType, unknown][] = [];
   let tokens = 0;
+  const sessionsDir = join(runnerDir, "..", "sessions");
   const make = () => new RunnerLanes({
-    runnerDir, clock: fakeClock(T0), token: () => `tok-${++tokens}`, realpath: (p: string) => p,
+    runnerDir, sessionsDir, clock: fakeClock(T0), token: () => `tok-${++tokens}`, realpath: (p: string) => p,
     policy: { agents: { omo: ["omo", "--model", "{model}", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] },
     publish: (type, body) => { published.push([type, body]); },
     ...over,
@@ -56,7 +66,7 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
         if (control.checkThrows) throw new Error("probe failed");
         return { code: control.checkCode, out: control.checkOut, err: control.checkCode ? "probe unavailable" : "" } as Ran;
       }
-      if (argv[0] === "hc" && argv[2] === "send" && (argv[5] ?? "").startsWith("export ")) {
+      if (launchLines([argv]).length !== 0) {
         control.beforeRun();
         if (control.runThrows) throw new Error("lost run reply");
       }
@@ -66,7 +76,7 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
       return hcAnswer(world, argv) ?? ({ code: 0, out: "", err: "" } as Ran);
     },
   });
-  return { runnerDir, world, calls, published, lanes: make(), make, control };
+  return { runnerDir, sessionsDir, world, calls, published, lanes: make(), make, control };
 };
 
 test("a reused pane id after a server restart cannot be observed, steered or closed as the old lane", async () => {
@@ -120,6 +130,15 @@ test("input and output are installed before pane run; fresh dead recovery replac
   expect([paths.input, paths.output, paths.stage, t.lanes.briefPath("lane-a")].map(existsSync)).toEqual([false, false, false, false]);
 });
 
+test("a close that keeps the output leaves what the lane wrote and removes its inputs", async () => {
+  const t = setup(), paths = laneFilePaths(t.runnerDir, "lane-a");
+  await t.lanes.start({ ...START, files: FILES });
+  writeFileSync(join(paths.output, "report.md"), "half done");
+  await t.lanes.close("lane-a", true);
+  expect(readFileSync(join(paths.output, "report.md"), "utf8")).toBe("half done");
+  expect([paths.input, t.lanes.briefPath("lane-a")].map(existsSync)).toEqual([false, false]);
+});
+
 test("missing input, recover half-pairs and stale dead recovery refuse before writes or pane closure", async () => {
   const t = setup();
   await expect(t.lanes.start({ ...START, files: undefined })).rejects.toThrow("LANE_FILES_INPUT_REQUIRED");
@@ -165,9 +184,40 @@ test("definite initial failures remove all private files; ambiguous pane run pre
     expect(existsSync(t.lanes.briefPath("lane-a"))).toBe(ambiguous);
     expect(existsSync(join(t.runnerDir, "briefs/lane-a.1.token"))).toBe(ambiguous);
     expect(existsSync(paths.stage)).toBe(false);
-    expect(t.lanes.records()).toEqual({});
+    if (ambiguous) {
+      expect(t.lanes.records()["lane-a"]).toMatchObject({ launching: {}, pane: "hc:t1", gen: 1 });
+      expect(t.lanes.tokenFor("lane-a", "tok-1")).toBe(true);
+    } else expect(t.lanes.records()).toEqual({});
   }
 });
+
+test("a refused relaunch restores the previous record and retires only the rejected token", async () => {
+  const t = setup();
+  await t.lanes.start(START);
+  const previous = t.lanes.records();
+  t.world.sendCode = 1;
+  await expect(t.lanes.recover(START.key, undefined, "fresh", FILES)).rejects.toThrow("hc send failed");
+  expect(t.make().records()).toEqual(previous);
+  expect(t.lanes.tokenFor(START.key, readFileSync(t.lanes.tokenPath(START.key), "utf8"))).toBe(true);
+  expect(existsSync(join(t.runnerDir, "briefs/lane-a.2.token"))).toBe(false);
+  expect(closes(t.calls)).toEqual(["hc:t2"]);
+});
+
+for (const failure of ["hc unavailable", "pane remains"]) {
+  test(`a launch stays managed when absence cannot be confirmed: ${failure}`, async () => {
+    const t = setup();
+    t.control.runThrows = true;
+    await expect(t.lanes.start(START)).rejects.toThrow("lost run reply");
+    t.world.panes = [{ pane_id: "hc:t1" }];
+    if (failure === "hc unavailable") t.world.instance = undefined;
+    const lanes = t.make();
+    await lanes.reconcileLaunches([{ type: "lane.start", key: START.key }]);
+    expect(lanes.records()[START.key]?.launching).toBeUndefined();
+    expect(lanes.tokenFor(START.key, "tok-1")).toBe(true);
+    expect(closes(t.calls)).toEqual(failure === "hc unavailable" ? [] : ["hc:t1"]);
+    expect(opens(t.calls)).toBe(1);
+  });
+}
 
 test("recovery relaunches a lane whose old pane id now belongs to another live agent without closing that agent", async () => {
   const t = setup({ policy: { agents: { omo: ["omo", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] } });
@@ -175,7 +225,8 @@ test("recovery relaunches a lane whose old pane id now belongs to another live a
   t.world.instance = "core-2";
   t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "working" }];
   const before = t.calls.length;
-  expect((await t.lanes.recover("lane-a", "session-a", "# fresh brief\n", FILES)).result).toMatchObject({ pane: "hc:t2", relaunched: true, resumed: true });
+  writeSession(t.sessionsDir, "/repo", SESSION_A);
+  expect((await t.lanes.recover("lane-a", SESSION_A, "# fresh brief\n", FILES)).result).toMatchObject({ pane: "hc:t2", relaunched: true, resumed: true });
   expect(t.calls.slice(before).some((a) => a[2] === "kill")).toBe(false);
   expect(t.lanes.records()["lane-a"]?.hcInstance).toBe("hc:core-2");
 });
@@ -281,6 +332,88 @@ test.each([false, true])("live and replayed clears require supervisor opt-in: %s
     client.publish("lane.progress", clear);
     pair.pump();
     const expected = supported ? clear : { key: "lane-a" };
+    expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
+  } finally {
+    pair.sever();
+    outbox.close();
+    state.close();
+  }
+});
+
+test.each([
+  [LANE_SESSION_FEATURE, { laneSession: true }, { omoSession: "s1" }, true],
+  [LANE_SESSION_FEATURE, { laneSession: true }, { omoSession: "s1" }, false],
+  [LANE_MODEL_STOP_FEATURE, { modelStop: true }, { modelStop: { cause: "login" as const, provider: "claude" } }, true],
+  [LANE_MODEL_STOP_FEATURE, { modelStop: true }, { modelStop: { cause: "login" as const, provider: "claude" } }, false],
+])("%s: %j lets %j through: %s", async (feature, accepts, field, supported) => {
+  const { runnerDir } = setup();
+  const clock = fakeClock(T0);
+  const state = new RunnerState(runnerDir, clock);
+  state.boot();
+  const outbox = new Outbox(runnerDir, clock);
+  const pair = memoryPair();
+  const client = new RunnerClient({ label: "box", hostId: "host" }, { state, outbox, clock, connect: async () => pair.runner });
+  const received: unknown[] = [];
+  pair.supervisor.onLine((line) => {
+    const frame = decodeFrame(line, "runner");
+    if (frame.type === "hello") {
+      expect(frame.body.features).toContain(feature);
+      pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
+        proto: PROTO, epoch: 1, eventAck: 0, ...(supported ? accepts : {}),
+      })));
+    } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
+  });
+  try {
+    const session = { key: "lane-a", ...field };
+    client.publish("lane.progress", session);
+    const connected = client.connectOnce();
+    await Promise.resolve();
+    pair.pump();
+    expect((await connected).ok).toBe(true);
+    client.publish("lane.progress", session);
+    pair.pump();
+    const expected = supported ? session : { key: "lane-a" };
+    expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
+  } finally {
+    pair.sever();
+    outbox.close();
+    state.close();
+  }
+});
+
+test.each([
+  [{ questionClosed: true, questionTimedOut: true }, { questionTimedOut: ["Where?"] }],
+  [{ questionClosed: true }, { questionClosed: ["Where?"] }],
+  [{}, {}],
+])("a timed-out question goes to a supervisor whose hello.ok said %j as %j", async (supported, sent) => {
+  const { runnerDir } = setup();
+  const clock = fakeClock(T0);
+  const state = new RunnerState(runnerDir, clock);
+  state.boot();
+  const outbox = new Outbox(runnerDir, clock);
+  const pair = memoryPair();
+  const deps = { state, outbox, clock, connect: async () => pair.runner };
+  const client = new RunnerClient({ label: "box", hostId: "host" }, deps);
+  const received: unknown[] = [];
+  pair.supervisor.onLine((line) => {
+    const frame = decodeFrame(line, "runner");
+    if (frame.type === "hello") {
+      expect(frame.body.features).toContain(LANE_QUESTION_TIMEOUT_FEATURE);
+      pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
+        proto: PROTO, epoch: 1, eventAck: 0, ...supported,
+      })));
+    } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
+  });
+  try {
+    const timedOut = { key: "lane-a", questionTimedOut: ["Where?"] };
+    client.publish("lane.progress", timedOut);
+    const connected = client.connectOnce();
+    await Promise.resolve();
+    pair.pump();
+    expect((await connected).ok).toBe(true);
+    client.publish("lane.progress", timedOut);
+    pair.pump();
+    const expected = { key: "lane-a", ...sent };
     expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
   } finally {
     pair.sever();
@@ -484,7 +617,7 @@ test("the lane token is never on the hc command line; the lane CLI authenticates
   const t = setup();
   await t.lanes.start(START);
   const file = t.lanes.tokenPath("lane-a");
-  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
+  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
   expect(t.calls.flat().join("\n")).not.toContain("tok-1");
   expect(readFileSync(file, "utf8")).toBe("tok-1");
   expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -570,12 +703,37 @@ test("lane.start carries keywords and heavy env into the launch line, and a reco
   expect(started.detail).toBe("started pane=hc:t1");
   expect(started.result.startup.verdict).toBe("unconfirmed");
   const first = launchLines(t.calls)[0] ?? "";
-  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
+  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
   t.world.panes = [];
-  const recovered = await t.lanes.recover("lane-a", "ses_123", "# fresh brief\n", FILES);
+  writeSession(t.sessionsDir, "/repo", SESSION_A);
+  const recovered = await t.lanes.recover("lane-a", SESSION_A, "# fresh brief\n", FILES);
   expect(recovered.result).toMatchObject({ pane: "hc:t2", tab: "", relaunched: true, resumed: true });
   const second = launchLines(t.calls).at(-1) ?? "";
-  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ses_123 'ulw set goal and work.`);
+  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40 OMO_PROFILE="\${OMO_PROFILE:-dori-lane}"; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --tui-mode fullscreen --session ${SESSION_A} 'ulw set goal and work.`);
+});
+
+test("a recover resumes a session of the lane's cwd, forks one of another cwd, and starts fresh without a session file", async () => {
+  const launched = async (session: string, files: (sessionsDir: string) => void) => {
+    const t = setup();
+    await t.lanes.start(START);
+    t.world.panes = [];
+    files(t.sessionsDir);
+    const recovered = await t.lanes.recover("lane-a", session, "# fresh brief\n", FILES);
+    return { resumed: (recovered.result as { resumed?: boolean }).resumed, line: launchLines(t.calls).at(-1) ?? "" };
+  };
+  const own = await launched(SESSION_A, (dir) => { writeSession(dir, "/repo", SESSION_A); writeSession(dir, "/elsewhere", SESSION_B); });
+  expect(own.resumed).toBe(true);
+  expect(own.line).toContain(`--tui-mode fullscreen --session ${SESSION_A} 'ulw`);
+  expect(own.line).not.toContain("--fork");
+  const other = await launched(SESSION_B, (dir) => { writeSession(dir, "/elsewhere", SESSION_B); });
+  expect(other.resumed).toBe(true);
+  expect(other.line).toContain(`--tui-mode fullscreen --fork ${SESSION_B} 'ulw`);
+  expect(other.line).not.toContain("--session");
+  // An empty file is a stray omo left without a thread, and another session's file does not hold this one.
+  const missing = await launched(SESSION_B, (dir) => { writeSession(dir, "/repo", SESSION_A); writeSession(dir, "/elsewhere", SESSION_B, ""); });
+  expect(missing.resumed).toBe(false);
+  expect(missing.line).toContain("--tui-mode fullscreen 'ulw");
+  expect(missing.line).not.toMatch(/--session|--fork/);
 });
 
 test("agentArgv runs every lane under omo's full-access preset unless its profile already names a preset, and leaves omo's question tool on", () => {
@@ -584,25 +742,66 @@ test("agentArgv runs every lane under omo's full-access preset unless its profil
   const sandboxed = ["env", "V=1", "lane-sandbox", "omo", "--model", "{model}", "{prompt}"];
   expect(agentArgv(policy(sandboxed), "p", values)).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(sandboxed), "p", values, "ses_1")).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "--session", "ses_1", "go"]);
+  expect(agentArgv(policy(sandboxed), "p", values, "ses_1", undefined, "--fork")).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "--fork", "ses_1", "go"]);
   expect(agentArgv(policy(["omo", "--permission-preset", "workspace", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset", "workspace", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(["omo", "--permission-preset=ask", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset=ask", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(["omo", "--no-ask-user=true", "{prompt}"]), "p", values)).toEqual(["omo", "--no-ask-user=true", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(["omo", "--tui-mode", "fullscreen", "{prompt}"]), "p", values)).toEqual(["omo", "--tui-mode", "fullscreen", "--permission-preset", "full-access", "go"]);
   expect(agentArgv(policy(["omo", "--model", "{model}"]), "p", values)).toEqual(["omo", "--model", "m1"]);
-  // A lane without a sandbox also gets the rules that refuse every outside path but the allowed ones.
+  // A lane without a sandbox also gets the rules that refuse what the sandbox would hide.
   expect(agentArgv(policy(["omo", "{prompt}"]), "p", values, undefined, "external_directory=deny")).toEqual(["omo", "--permission-preset", "full-access", "--permission", "external_directory=deny", "--tui-mode", "fullscreen", "go"]);
-  expect(outsideDenyRules(["C:\\Users\\u\\.dori\\runner", "C:\\a,b", "C:\\x=y", "", "C:\\Users\\u\\.dori\\runner"], win32.join))
+  // A secret that cannot be written as a rule fails closed: every outside path is refused but the fallback dirs.
+  expect(unsandboxedRules(["C:\\Users\\u\\a,b"], ["C:\\Users\\u\\.dori\\runner", "C:\\a,b", "C:\\x=y", "", "C:\\Users\\u\\.dori\\runner"], win32.join))
     .toBe("external_directory=deny,external_directory:C:\\Users\\u\\.dori\\runner=allow,external_directory:C:\\Users\\u\\.dori\\runner\\*=allow");
+  expect(unsandboxedRules(["C:\\Users\\u\\.aws", "", "C:\\Users\\u\\.aws"], ["C:\\Users\\u\\.dori\\runner"], win32.join))
+    .toBe("external_directory=allow,external_directory:C:\\Users\\u\\.aws=deny,external_directory:C:\\Users\\u\\.aws\\*=deny");
 });
 
-test("a lane.start without a sandbox refuses outside paths but its cwd, the runner dir, repos and worktree roots, temp and ~/.omo; a sandboxed one gets no rules", async () => {
+const WIN_SECRETS = laneSecretPaths({ home: "C:\\Users\\u", roots: ["C:\\Users\\u\\.toodo"], runnerDir: "C:\\Users\\u\\.toodo\\runner" }, win32.join);
+const WIN_RULES = unsandboxedRules(WIN_SECRETS, ["C:\\repo\\wt", "C:\\Users\\u\\.toodo\\runner"], win32.join);
+
+/** omo's `external_directory` decision for `path`: the last matching rule wins, `*` spans any characters. */
+const omoDecision = (rules: string, path: string): string | undefined => {
+  let decision: string | undefined;
+  for (const entry of rules.split(",")) {
+    const [, permission, pattern = "*", action] = /^([^:=]+)(?::([^=]+))?=(.+)$/.exec(entry) ?? [];
+    if (permission !== "external_directory") continue;
+    const literal = pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (new RegExp(`^${literal.join(".*")}$`, "i").test(path)) decision = action;
+  }
+  return decision;
+};
+
+test("an unsandboxed Windows lane may reach every outside path but the secrets the sandbox hides, spelled with backslashes", () => {
+  expect(WIN_RULES.startsWith("external_directory=allow,")).toBe(true);
+  expect(WIN_RULES).not.toContain("/");
+  for (const secret of [
+    "C:\\Users\\u\\.toodo\\secrets", "C:\\Users\\u\\.toodo\\runner\\keys", "C:\\Users\\u\\.toodo\\runner\\briefs\\*.token",
+    "C:\\Users\\u\\.local\\share\\toodo-server",
+  ]) expect(WIN_RULES.split(",")).toContain(`external_directory:${secret}=deny`);
+  for (const allowed of [
+    "C:\\Users\\u\\.ssh\\id_ed25519", "C:\\Users\\u\\.aws", "C:\\Users\\u\\.config\\gh\\hosts.yml",
+    "C:\\Users\\u\\.toodo\\runner\\bin\\dori.ps1", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.md", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.files\\a.png",
+    "C:\\Users\\u\\.toodo\\runner\\briefs\\k.out\\report.md", "C:\\Users\\u\\.agents\\skills\\x\\SKILL.md", "D:\\src\\other\\README.md",
+  ]) expect([allowed, omoDecision(WIN_RULES, allowed)]).toEqual([allowed, "allow"]);
+  for (const denied of [
+    "C:\\Users\\u\\.toodo\\secrets\\gh", "C:\\Users\\u\\.toodo\\runner\\keys\\id", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.1.token",
+    "C:\\Users\\u\\.local\\share\\toodo-server\\data",
+  ]) expect([denied, omoDecision(WIN_RULES, denied)]).toEqual([denied, "deny"]);
+});
+
+test("a lane.start without a sandbox may reach every outside path but the secrets the sandbox hides; a sandboxed one gets no rules", async () => {
   const policy = { agents: { omo: ["omo", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", reposRoot: "/srv/repos", sandboxCheck: ["lane-sandbox", "--check"] } as const;
   const bare = setup({ policy });
   await bare.lanes.start({ ...START, sandbox: false });
   const line = launchLines(bare.calls)[0] ?? "";
-  const rules = [START.cwd, bare.runnerDir, "/srv/repos", "/srv/repos/worktrees", tmpdir(), join(homedir(), ".omo")]
-    .flatMap((dir) => [`external_directory:${dir}=allow`, `external_directory:${dir}/*=allow`]);
-  expect(line).toContain(` omo --extension ${bridgeOf(bare.runnerDir)} --permission-preset full-access --permission '${["external_directory=deny", ...rules].join(",")}' --tui-mode fullscreen 'ulw`);
+  const secrets = laneSecretPaths({ home: homedir(), roots: laneRoot().names, runnerDir: bare.runnerDir }, join)
+    .filter((path) => /[*?]/.test(path) || existsSync(path));
+  const rules = ["external_directory=allow", ...[...new Set(secrets)]
+    .flatMap((path) => [`external_directory:${path}=deny`, `external_directory:${path}/*=deny`])];
+  expect(rules).not.toContain(`external_directory:${join(homedir(), ".ssh", "id_*")}=deny`);
+  expect(rules).toContain(`external_directory:${join(bare.runnerDir, "briefs", "*.token")}=deny`);
+  expect(line).toContain(` omo --extension ${bridgeOf(bare.runnerDir)} --permission-preset full-access --permission '${rules.join(",")}' --tui-mode fullscreen 'ulw`);
   const boxed = setup({ policy });
   await boxed.lanes.start(START);
   expect(launchLines(boxed.calls)[0]).toContain(` omo --extension ${bridgeOf(boxed.runnerDir)} --permission-preset full-access --tui-mode fullscreen 'ulw`);

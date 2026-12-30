@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 
+import type { LaneCommandRun } from "../../../../../src/lib/lane-conversation.ts";
 import { openStateDbFile, storeFile } from "./store.ts";
 
 /**
@@ -26,6 +27,8 @@ export type LaneMessage = {
   readonly escalatedAt?: number;
   /** Why the last delivery attempt did not send (busy, paused, missing pane, ...). */
   readonly blocked?: string;
+  /** When the current run of failed send attempts began; cleared by a successful delivery. */
+  readonly failingSince?: number;
   /**
    * A lead steering message (a done-claim notice, an objection) or an owner's direct decision answer: sent whatever the
    * pane shows, and the lane's runner alone decides whether its pane takes it (never over other text or without a
@@ -36,10 +39,12 @@ export type LaneMessage = {
   readonly refuseWhileAsking?: boolean;
   /** Typed, but the pane did not confirm it took the text (the runner's `unconfirmed` delivery). */
   readonly unconfirmed?: boolean;
+  /** The owner's text ran as a command of the lane's omo: what became of it, answered again to a repeated send. */
+  readonly command?: LaneCommandRun;
   readonly updatedAt: number;
 };
 
-export const LANE_MESSAGE_ID = /^[\w.-]{1,120}$/;
+const LANE_MESSAGE_ID = /^[\w.-]{1,120}$/;
 export const OPEN_MESSAGE_STATES: readonly LaneMessageState[] = ["queued", "delivered"];
 
 export class LaneMessageError extends Error {}

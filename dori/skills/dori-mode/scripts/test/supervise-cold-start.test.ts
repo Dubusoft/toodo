@@ -25,7 +25,7 @@ test("a cold lead's prompt names SKILL.md and human.md by absolute path, or says
     const f = fixture({ memoryCheck });
     f.cold();
     const supervisor = new Supervisor(f.deps);
-    supervisor.enqueue("cold", "INBOUND cold");
+    supervisor.enqueue("cold", "WAIT_DONE cold");
     await supervisor.flush();
     const first = (f.prompt() ?? "").split("\n")[0] ?? "";
     expect(first).toContain(`read ${LEAD_SKILL} in full`);
@@ -48,9 +48,9 @@ test("at the TTL boundary cold delivery starts a fresh session in the same pane 
   const f = fixture();
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("cold", "INBOUND cold");
+  supervisor.enqueue("cold", "WAIT_DONE cold");
   await supervisor.flush();
-  expect(f.log()).toEqual([{ id: "cold", line: "INBOUND cold" }]);
+  expect(f.log()).toEqual([{ id: "cold", line: "WAIT_DONE cold" }]);
   expect(f.prompt()).toContain(TAKE_FIRST);
   const launched = restartStarts(f);
   expect(launched).toHaveLength(1);
@@ -58,7 +58,28 @@ test("at the TTL boundary cold delivery starts a fresh session in the same pane 
   expect(f.calls.filter((call) => isLaunch(call))).toEqual([]);
   expect(f.calls.filter((call) => call[0] === "kill").map((call) => call[2])).toEqual(["103"]);
   expect(f.prompt()).toContain(`tail -c +${Buffer.byteLength(`${JSON.stringify(f.log()[0])}\n`) + 1}`);
-  expect(taken(f)).toEqual(["cold\tINBOUND cold"]);
+  expect(taken(f)).toEqual(["cold\tWAIT_DONE cold"]);
+});
+
+test.each([
+  ["INBOUND toodo:channel/1 7 owner hello", 249_999, false],
+  ["INBOUND toodo:channel/1 7 owner hello", 250_000, true],
+  ["OWNER_DECISION_ANSWERED d1", 249_999, false],
+  ["DECISION_ANSWER_CORRECTED d1", 249_999, false],
+] as const)("a lead idle for hours takes %s with a lane event at usage %s in place unless over the cap, restart=%s", async (line, tokens, restart) => {
+  const f = fixture();
+  writeFileSync(f.file, JSON.stringify({ message: { usage: { totalTokens: tokens } } }) + "\n");
+  utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
+  f.clock.at += 3 * 3_600_000;
+  const session = f.session();
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("lane", "WAIT_DONE ci green");
+  supervisor.enqueue("owner", line);
+  const lines = await quiet(() => supervisor.flush());
+  expect(restarted(f)).toHaveLength(restart ? 1 : 0);
+  expect(f.session() === session).toBe(!restart);
+  expect(lines.some((l) => l.startsWith("LEAD_RESTART_TRIGGER context-cap "))).toBe(restart);
+  expect(f.log().map((event) => event.id)).toEqual(["lane", "owner"]);
 });
 
 test("a stale lead with a pending durable wait is cold-started and the wait survives for the fresh lead", async () => {
@@ -66,7 +87,7 @@ test("a stale lead with a pending durable wait is cold-started and the wait surv
   new Waits(f.state.dir).register({ key: "release", until: "file absent", note: "tell owner", cwd: f.state.dir }, f.clock.now());
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("wait-active", "INBOUND owner");
+  supervisor.enqueue("wait-active", "WAIT_DONE owner");
   await supervisor.flush();
   expect(restartStarts(f)).toHaveLength(1);
   expect(f.log().map((event) => event.id)).toEqual(["wait-active"]);
@@ -81,7 +102,7 @@ test("a stale lead with a working registry lane is cold-started and the lane kee
   });
   f.cold();
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("lane-active", "INBOUND owner");
+  supervisor.enqueue("lane-active", "WAIT_DONE owner");
   await supervisor.flush();
   expect(restartStarts(f)).toHaveLength(1);
   expect(f.log().map((event) => event.id)).toEqual(["lane-active"]);
@@ -106,7 +127,7 @@ test.each([
   f.cold();
   const lines = await quiet(async () => {
     const supervisor = new Supervisor(f.deps);
-    supervisor.enqueue("cap", "INBOUND owner");
+    supervisor.enqueue("cap", "WAIT_DONE ci green");
     await supervisor.flush();
   });
   expect(restartStarts(f)).toHaveLength(1);
@@ -161,6 +182,25 @@ test("a warm lead over the context cap waiting on its own child restarts only on
   });
   expect(restartStarts(f)).toHaveLength(1);
   expect(after.some((line) => line.startsWith("LEAD_RESTART_TRIGGER context-cap context 260000 tokens"))).toBe(true);
+});
+
+test("a stale lead whose question to the owner is open takes delivery in place until omo no longer waits on it", async () => {
+  const f = fixture();
+  writeFileSync(f.file, lifecycle(0, f.clock.now(), [], ["toolu_asked"]));
+  f.cold();
+  const supervisor = new Supervisor(f.deps);
+  const lines = await quiet(async () => {
+    supervisor.enqueue("asked", "WAIT_DONE asked");
+    await supervisor.flush();
+  });
+  expect(restarted(f)).toEqual([]);
+  expect(lines.some((line) => line.startsWith("LEAD_RESTART_DEFERRED stale") && line.includes("1 open owner question(s)"))).toBe(true);
+  appendFileSync(f.file, lifecycle(0, f.clock.now()));
+  await quiet(async () => {
+    supervisor.enqueue("answered", "WAIT_DONE answered");
+    await supervisor.flush();
+  });
+  expect(restartStarts(f)).toHaveLength(1);
 });
 
 test("a warm lead under a raised context cap takes delivery in place at any usage below it", async () => {
@@ -358,7 +398,7 @@ test("a large multibyte event reaches the new lead through take without exceedin
   f.cold();
   const text = "한".repeat(2000);
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("discord:123:1", `INBOUND 123 1 Owner ${text}`);
+  supervisor.enqueue("discord:123:1", `WAIT_DONE 123 1 Owner ${text}`);
   await supervisor.flush();
   // The prompt carries no event, so a large body cannot reach the pane command line; take hands it over whole.
   expect(handed(f)).toContain(text);
@@ -390,7 +430,7 @@ test("a cold start delivers only untaken events and carries held launches until 
   expect(taken(f)).toEqual(["INBOX_EMPTY"]);
   expect(takeCarriedReminders(f.state.dir).map((line) => line.split("\t")[0])).toEqual([`launch-queue:${session}`]);
   dequeueLaunch(f.state.dir, "held-lane");
-  await supervisor.reportTick();
+  await supervisor.journalTick();
   expect(takeCarriedReminders(f.state.dir)).toEqual([]);
 });
 
@@ -400,7 +440,7 @@ test("a cold handoff always carries the held launch queue, even after LAUNCH_REA
   enqueueLaunch(f.state.dir, { key: "held-lane", title: "held", done: "merged acme/app#1", brief: "/b.md", queuedAt: "2027-01-15T08:00:00.000Z", reasons: ["memory"] });
   clearLaunchHold(f.state.dir);
   const supervisor = new Supervisor(f.deps);
-  supervisor.enqueue("toodo:chat:1", "INBOUND 1 1 owner hi");
+  supervisor.enqueue("toodo:chat:1", "WAIT_DONE 1 1 owner hi");
   await supervisor.flush();
   const handoff = handed(f);
   expect(handoff).toContain("LAUNCH_QUEUE held launches are still waiting");

@@ -11,8 +11,6 @@ import type {
   TaskType,
 } from "../../../../src/lib/api.ts";
 
-export const OUTCOMES: readonly ReviewOutcome[] = ["completed", "opened_for_review", "started", "worked_on", "planned"];
-
 export function outcomeLabel(outcome: ReviewOutcome): string {
   switch (outcome) {
     case "completed":
@@ -73,6 +71,12 @@ export function pullRequestRefs(refs: readonly string[]): string[] {
     found.push(value);
   }
   return found;
+}
+
+/** A task's distinct linked issues in ref order: the values of its `issue:` refs without the prefix, e.g.
+ * `acme/toodo#12`. */
+export function issueRefs(refs: readonly string[]): string[] {
+  return [...new Set(refs.filter((ref) => ref.startsWith("issue:")).map((ref) => ref.slice(6)))];
 }
 
 /** `value` with `digits` decimals, rounding halves up as JavaScript's `toFixed` does for

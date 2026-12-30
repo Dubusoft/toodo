@@ -30,7 +30,7 @@ const holdsSqlite = (stateDir: string): boolean => existsSync(join(stateDir, SQL
 export const jsonStorePending = (stateDir: string): boolean => !holdsSqlite(stateDir) && holdsJson(stateDir);
 export const SCHEMA_VERSION = 12;
 /** Every row belongs to the single lead today; per-lead rows arrive with Phase 3. */
-export const DEFAULT_LEAD = "dori";
+const DEFAULT_LEAD = "dori";
 
 export class StoreError extends Error {}
 
@@ -102,7 +102,7 @@ CREATE TABLE IF NOT EXISTS lead_state (
  * 2: dedupe tombstones of pruned events, and the GitHub poll state that was github-events.json.
  * 3: lead wakes with their trigger kinds and model calls (lead-wakes.ts).
  * 4: the lead's take cursor and push state (`inbox`) and the forced restarts of the last hour (supervise-push.ts).
- * 5: lane outcome report obligations (`outcomes`, lane-outcomes.ts).
+ * 5: lane finish records (`outcomes`, lane-outcomes.ts).
  * 6: event lane metadata (`events.meta`) and when and in which session the lead took each delivery (event-trace.ts).
  * 7: decision obligations (`pending`, decision-obligations.ts).
  * 8: the head repository of each polled PR (`gh_prs.head_repo`), so a fork PR is never taken for a lane's own.

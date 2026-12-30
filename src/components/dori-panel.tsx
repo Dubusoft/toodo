@@ -1,18 +1,26 @@
-import { useEffect, useState } from "react";
-import { Block } from "@/components/advanced-settings";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/button";
-import { ChoiceSetting, DoriConfigPanel, useDoriConfig } from "@/components/dori-config-panel";
+import { DoriConfigPanel, useDoriConnected } from "@/components/dori-config-panel";
 import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
-import { MachinesPanel, RunnerSettings } from "@/components/machines-panel";
+import { MachinesPanel } from "@/components/machines-panel";
 import { SchedulesPanel } from "@/components/schedules-panel";
-import { Quota, STALE_AFTER_MS, SupervisorStatusPanel, age, useNow } from "@/components/supervisor-status-panel";
-import type { DoriConfigEntry } from "@/lib/dori-config";
-import { useMessages } from "@/lib/i18n";
+import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
+import { fill, useMessages } from "@/lib/i18n";
 import { supervisorDown, useHostSupervisor, useRecheckHostSupervisor } from "@/web/host-status";
-import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
+import { reopenSupervisorStatus, useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
 /** How long the summary says it is checking before it says Dori has not reported. */
 const FIRST_REPORT_WAIT_MS = 30_000;
+
+/** A titled block of the section. */
+function Block({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h4 className="font-medium">{title}</h4>
+      {children}
+    </div>
+  );
+}
 
 /** Says Dori does not respond, with a button that checks on it again. */
 function Unresponsive({ onRetry }: { onRetry: () => void }) {
@@ -20,20 +28,34 @@ function Unresponsive({ onRetry }: { onRetry: () => void }) {
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <span className="font-medium text-destructive">{t.unresponsive}</span>
-      <Button size="sm" variant="secondary" label={t.retry} onClick={onRetry} />
+      <Button size="sm" variant="secondary" className="max-md:min-h-11" label={t.retry} onClick={onRetry} />
     </div>
   );
 }
 
+/** Says Dori does not run on this server (`message`), and how to turn it on, folded into one line. */
+function NotRunning({ message }: { message: string }) {
+  const t = useMessages().settings.doriPanel;
+  const code = (command: string) => <code className="whitespace-nowrap">{command}</code>;
+  return (
+    <>
+      <p role="status" className="font-medium text-destructive">{message}</p>
+      <details>
+        <summary className="cursor-pointer pointer-coarse:-my-3 pointer-coarse:py-3">{t.turnOn}</summary>
+        <p className="pt-2">{fill(t.how, { init: code("toodo init"), setup: code("dori setup"), runner: code("dori runner setup"), off: code("TOODO_SUPERVISOR=off") })}</p>
+        <p className="pt-2">{fill(t.setupPrerequisites, { doctor: code("dori doctor") })}</p>
+      </details>
+    </>
+  );
+}
+
 /**
- * Dori at a glance: whether it reports, the work in progress, and its usage of its AI accounts as it
- * last read them. It follows the status only while `active`; `onRetry` asks it to check again.
+ * Dori at a glance: whether it works, and how many tasks are in progress with the way to the Agents page, which lists
+ * them (`onOpenAgents`). It follows the status only while `active`; `onRetry` asks it to check again.
  */
-function StatusSummary({ active, onRetry }: { active: boolean; onRetry: () => void }) {
-  const m = useMessages();
-  const t = m.settings.doriPanel;
-  const units = m.settings.supervisorPanel;
-  const { snapshot } = useSupervisorStatus(active);
+function StatusSummary({ active, onRetry, onOpenAgents }: { active: boolean; onRetry: () => void; onOpenAgents: () => void }) {
+  const t = useMessages().settings.doriPanel;
+  const { snapshot } = useSupervisorStatus(active, { watch: false });
   const supervisor = useHostSupervisor(active);
   const recheckHost = useRecheckHostSupervisor();
   const retry = () => {
@@ -46,14 +68,10 @@ function StatusSummary({ active, onRetry }: { active: boolean; onRetry: () => vo
     if (active) setSince(Date.now());
   }, [active]);
 
-  // The host says Dori is not running: say so plainly; Details below has the state in full.
+  // The host says Dori is not running: say so plainly.
   if (supervisorDown(supervisor)) {
     if (supervisor.state !== "absent" && supervisor.state !== "off") return <Unresponsive onRetry={retry} />;
-    return (
-      <p role="status" className="font-medium text-destructive">
-        {supervisor.state === "absent" ? t.notRunning : t.off}
-      </p>
-    );
+    return <NotRunning message={supervisor.state === "absent" ? t.notRunning : t.off} />;
   }
   if (snapshot === null) {
     if (now - since > FIRST_REPORT_WAIT_MS) return <Unresponsive onRetry={retry} />;
@@ -63,123 +81,71 @@ function StatusSummary({ active, onRetry }: { active: boolean; onRetry: () => vo
       </p>
     );
   }
-  const stale = now - snapshot.at > STALE_AFTER_MS;
-  const lanes = workingLanes(snapshot);
+  if (now - snapshot.at > STALE_AFTER_MS) return <Unresponsive onRetry={retry} />;
+  const lanes = workingLanes(snapshot).length;
   return (
-    <div className="flex flex-col gap-1.5">
-      {stale ? (
-        <Unresponsive onRetry={retry} />
-      ) : (
-        <p role="status" className="flex flex-wrap gap-x-2">
-          <span className="font-medium">{t.healthy}</span>
-          <span className="text-muted-foreground">{t.lastReport(age(now - snapshot.at, units))}</span>
-        </p>
-      )}
-      <p className="text-muted-foreground">{lanes.length === 0 ? t.noLanes : t.lanes(lanes.length)}</p>
-      {lanes.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.viewLanes}</summary>
-          <ul className="flex flex-col gap-2 pt-2">
-            {lanes.map((lane) => (
-              <li key={lane.key} aria-label={units.lane(lane.key)} className="flex flex-col">
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium break-all">{lane.task !== null ? `#${lane.task}` : lane.key}</span>
-                  <span className="text-muted-foreground">
-                    {lane.machine} · {age(lane.ageMin * 60_000, units)}
-                  </span>
-                </span>
-                {lane.progress !== null && <span className="break-words text-muted-foreground">{lane.progress}</span>}
-                {lane.task !== null && <span className="text-xs break-all text-muted-foreground">{lane.key}</span>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      <p className="pt-2 text-muted-foreground">{t.usageIntro}</p>
-      <Quota quota={snapshot.quota} />
-    </div>
+    <>
+      <p role="status" className="flex flex-wrap gap-x-2">
+        <span className="font-medium">{t.healthy}</span>
+        <span className="text-muted-foreground">{lanes === 0 ? t.noLanes : t.lanes(lanes)}</span>
+      </p>
+      <Button size="sm" variant="secondary" className="self-start max-md:min-h-11" label={t.openAgents} onClick={onOpenAgents} />
+    </>
   );
 }
 
 /**
- * The value an option for a key's default saves: the value itself when the host wrote it out,
- * else unset, so picking the default leaves an unset key unset.
+ * Settings > Agent, everything about Dori in one place: its status at a glance, the computers it works on, and its
+ * routines; then, folded away under Details, the secret keys its lanes work with and its config file key by key. On a
+ * server known to be without Dori it only says how to turn it on. It follows Dori only while `active` (shown);
+ * `onOpenChat` opens the chat, where the owner asks for a routine, and `onOpenAgents` the Agents page.
  */
-const defaultValue = (entry: DoriConfigEntry, value: string) => (entry.value === value ? value : "");
-
-/** The keys of how Dori works that an owner changes, in plain words and with choices. */
-function BehaviorSettings() {
+export function DoriPanel({ active, onOpenChat, onOpenAgents }: { active: boolean; onOpenChat: () => void; onOpenAgents: () => void }) {
   const m = useMessages();
   const t = m.settings.doriPanel;
-  const entries = useDoriConfig().data?.entries ?? [];
-  const entry = (key: string) => entries.find((e) => e.key === key);
-  const autoReport = entry("autoReport");
-  if (!autoReport) return null;
-  const text = m.settings.doriConfig.keys.autoReport;
-  return (
-    <div className="flex flex-col gap-3">
-      <h4 className="font-medium">{t.behavior}</h4>
-      <ChoiceSetting
-        entry={autoReport}
-        label={text.label}
-        description={text.description}
-        options={[
-          { value: "off", label: t.autoReportOptions.off },
-          { value: "autopilot", label: t.autoReportOptions.autopilot },
-          { value: defaultValue(autoReport, "all"), label: t.autoReportOptions.all },
-        ]}
-      />
-    </div>
-  );
-}
-
-/**
- * Settings > Dori, everything about Dori in one place: its status at a glance with its usage, its
- * scheduled jobs, the computers it works on, and how it works; then, folded away under Details, the
- * secret keys its lanes work with, its status in full, its config file key by key, and each
- * machine's runner settings. It follows Dori only while `active` (shown); `onOpenChat` opens the
- * chat, where the owner asks Dori for a routine.
- */
-export function DoriPanel({ active, onOpenChat }: { active: boolean; onOpenChat: () => void }) {
-  const m = useMessages();
-  const dori = useDoriConfig().data;
-  // A new key makes the summary follow Dori's status anew: the stream reopens and the wait for its first report restarts.
+  const connected = useDoriConnected();
+  // Retry reopens the status stream, which other views share, and a new key restarts the summary's wait for a report.
   const [attempt, setAttempt] = useState(0);
   return (
     <section aria-label={m.settings.sections.dori} className="break-words-keep flex flex-col gap-6 text-sm">
-      <Block title={m.settings.doriPanel.status}>
-        <StatusSummary key={attempt} active={active} onRetry={() => setAttempt((n) => n + 1)} />
+      <Block title={t.status}>
+        {connected === false ? (
+          <NotRunning message={t.notRunning} />
+        ) : (
+          <StatusSummary
+            key={attempt}
+            active={active}
+            onRetry={() => {
+              reopenSupervisorStatus();
+              setAttempt((n) => n + 1);
+            }}
+            onOpenAgents={onOpenAgents}
+          />
+        )}
       </Block>
-      <Block title={m.settings.schedules.title}>
-        <SchedulesPanel active={active} onOpenChat={onOpenChat} />
-      </Block>
-      <Block title={m.settings.sections.machines}>
-        <MachinesPanel active={active} />
-      </Block>
-      <BehaviorSettings />
-      <details>
-        <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.doriPanel.details}</summary>
-        <div className="flex flex-col gap-6 pt-4">
-          <Block title={m.settings.secrets.title}>
-            <DoriSecretsPanel active={active} />
+      {connected !== false && (
+        <>
+          <Block title={m.settings.sections.machines}>
+            <MachinesPanel active={active} />
           </Block>
-          {dori?.present && (
-            <Block title={m.settings.advanced.supervisor}>
-              <SupervisorStatusPanel active={active} />
-            </Block>
-          )}
-          {dori && (
-            <Block title={m.settings.advanced.doriConfig}>
-              <DoriConfigPanel active={active} />
-            </Block>
-          )}
-          {dori?.present && (
-            <Block title={m.settings.machines.config}>
-              <RunnerSettings active={active} />
-            </Block>
-          )}
-        </div>
-      </details>
+          <Block title={m.settings.schedules.title}>
+            <SchedulesPanel active={active} onOpenChat={onOpenChat} />
+          </Block>
+          <details>
+            <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{t.details}</summary>
+            <div className="flex flex-col gap-6 pt-4">
+              <Block title={m.settings.secrets.title}>
+                <DoriSecretsPanel active={active} />
+              </Block>
+              {connected && (
+                <Block title={m.settings.doriConfig.title}>
+                  <DoriConfigPanel active={active} />
+                </Block>
+              )}
+            </div>
+          </details>
+        </>
+      )}
     </section>
   );
 }

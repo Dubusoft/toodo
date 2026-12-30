@@ -12,14 +12,14 @@ import { writeFileAtomic } from "./durable-write.ts";
  */
 
 /** A prunable record whose checkout was moved under a worktree root without `git worktree repair`. */
-export type MovedRecord = { readonly record: string; readonly path: string };
-export type RepoAudit = { readonly repo: string; readonly moved: readonly MovedRecord[]; readonly gone: readonly string[] };
+type MovedRecord = { readonly record: string; readonly path: string };
+type RepoAudit = { readonly repo: string; readonly moved: readonly MovedRecord[]; readonly gone: readonly string[] };
 /**
  * A directory under a worktree root whose `.git` file points at an admin dir that is missing, or whose admin dir's gitdir
  * points elsewhere. `repo` is the main checkout owning the admin dir, when it still exists.
  */
 export type Unregistered = { readonly path: string; readonly admin: string; readonly reason: "missing admin" | "points elsewhere"; readonly repo?: string };
-export type WorktreeAudit = {
+type WorktreeAudit = {
   readonly repos: readonly RepoAudit[];
   readonly unregistered: readonly Unregistered[];
   /** Directories under the worktree roots with a `.git` directory (standalone clones) and with no `.git` at all. */
@@ -139,7 +139,7 @@ export type DataUsage = {
   readonly configBackups: number;
 };
 
-export const DATA_USAGE_BUDGET_MS = 60_000;
+const DATA_USAGE_BUDGET_MS = 60_000;
 const DU_PARALLEL = 4;
 
 const bySize = (a: UsageEntry, b: UsageEntry): number => (b.kb ?? -1) - (a.kb ?? -1) || a.name.localeCompare(b.name);
@@ -203,8 +203,8 @@ export const usageSummary = (u: Pick<DataUsage, "entries" | "dori">, limit = 5):
     return `${e.name} ${size}${parts.length ? ` (${parts.map((c) => `${c.name} ${c.kb === undefined ? "?" : formatKb(c.kb)}`).join(", ")})` : ""}`;
   }).join(", ");
 
-export const DATA_USAGE_FILE = "data-usage.json";
-export const dataUsagePath = (stateDir: string): string => join(stateDir, DATA_USAGE_FILE);
+const DATA_USAGE_FILE = "data-usage.json";
+const dataUsagePath = (stateDir: string): string => join(stateDir, DATA_USAGE_FILE);
 
 /** Saves the last measurement for `dori status`; a failed write (a read-only state dir in a lane sandbox) is ignored. */
 export const writeDataUsage = (stateDir: string, usage: DataUsage): void => {

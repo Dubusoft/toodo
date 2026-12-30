@@ -13,7 +13,7 @@ import { StorageError, type StorageFailure } from "../storage/errors.ts";
 
 export type { CommandErrorCode, CommandErrorKind };
 
-export function codeKind(code: CommandErrorCode): CommandErrorKind {
+function codeKind(code: CommandErrorCode): CommandErrorKind {
   switch (code) {
     case "invalidInput":
     case "invalidArguments":
@@ -26,21 +26,23 @@ export function codeKind(code: CommandErrorCode): CommandErrorKind {
     case "dependencyNotFound":
     case "relationNotFound":
     case "runNotFound":
-    case "guidelineNotFound":
     case "chatMessageNotFound":
     case "chatChannelNotFound":
     case "chatThreadNotFound":
-    case "stickyNoteNotFound":
       return "notFound";
     case "rejected":
     case "dependencyCycle":
     case "invalidTransition":
     case "dependenciesNotDone":
     case "notPermitted":
-    case "stickyNoteClosed":
     case "chatMessageNotDeletable":
+    case "laneFinished":
       return "rejected";
     case "external":
+    case "laneUnavailable":
+    case "laneUnreachable":
+    case "laneNotPaused":
+    case "laneNotResumed":
       return "external";
     case "internal":
     case "storageFailed":
@@ -106,8 +108,6 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
       return "dependencyNotFound";
     case "relation_not_found":
       return "relationNotFound";
-    case "guideline_not_found":
-      return "guidelineNotFound";
     case "chat_message_not_found":
       return "chatMessageNotFound";
     case "chat_message_not_deletable":
@@ -116,17 +116,13 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
       return "chatChannelNotFound";
     case "chat_thread_not_found":
       return "chatThreadNotFound";
-    case "sticky_note_not_found":
-    case "chat_thread_without_sticky_note":
-      return "stickyNoteNotFound";
-    case "sticky_note_closed":
-      return "stickyNoteClosed";
     case "device_not_found":
     case "push_subscription_not_found":
     case "chat_action_not_found":
     case "chat_form_not_found":
     case "chat_attachment_not_found":
     case "task_attachment_not_found":
+    case "document_not_found":
       return "notFound";
     case "transition":
       return "invalidTransition";
@@ -151,15 +147,17 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_actions_closed":
     case "chat_attachment_not_free":
     case "chat_handle_refused":
-    case "sticky_note_not_open":
-    case "sticky_note_not_asking":
+    case "documents_full":
+    case "note_rejected":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":
     case "chat_form_answers_invalid":
+    case "chat_form_notice_invalid":
     case "chat_decided_invalid":
     case "chat_effect_conflict":
     case "invalid_backup":
+    case "document_invalid":
       return "invalidInput";
     case "invalid_data":
     case "backup_check_failed":

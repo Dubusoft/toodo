@@ -8,12 +8,13 @@ import { sha256 } from "./hash.ts";
 import { claimGate } from "./ci-follow.ts";
 import { type DoriConfig, laneModel } from "./config.ts";
 import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
-import { ghJson } from "./gh-json.ts";
 import type { OpenPull } from "./github-events.ts";
-import type { GitHubResult } from "./github-types.ts";
+import { GitHubAuthError, type GitHubResult } from "./github-types.ts";
 import { briefBody, installedLaneFile } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
+import { fetchRefs, type GitPort } from "./runner/clean-git.ts";
+import { defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
 import { type Lane, LANE_KEY, statusOf } from "./registry.ts";
 import {
   annotate, capHoldReason, complete, dismissalOf, enqueue, escalate, fail, markRunning, markStale, openCap, recoverAfterRestart, requeue,
@@ -58,12 +59,12 @@ export const REVIEW_TIMEOUT_MS = 15 * 60_000;
  */
 export const REVIEW_RUN_TIMEOUT_MS = 30 * 60_000;
 /** Per PR: review runs that may go stale on a head or merge base change and be scheduled again; one more escalates. */
-export const REVIEW_STALE_RESCHEDULES = 2;
+const REVIEW_STALE_RESCHEDULES = 2;
 /** Per PR: time from the first review request after which a needed new job escalates instead. */
 export const REVIEW_TOTAL_MS = 60 * 60_000;
 
 /** Common review criteria; with the author lane's brief (criterion G1) they make the canonical criteria text (D2). */
-export const REVIEW_CRITERIA = [
+const REVIEW_CRITERIA = [
   "# Review criteria",
   "",
   "- C1 Correctness: the change does what its goal states, handles its edge cases and breaks no existing behavior.",
@@ -108,8 +109,8 @@ const rollupOf = (rollup: Rollup): "green" | "pending" | "red" => {
   return checks.every((c) => (c.__typename === "StatusContext" ? c.state === "SUCCESS" : c.status === "COMPLETED")) ? "green" : "pending";
 };
 
-/** A PR the gate looks at; `sha` is the polled head (absent: the head GitHub shows now). */
-export type ReviewPull = Pick<OpenPull, "repo" | "number"> & { readonly sha?: string; readonly url?: string };
+/** A PR the gate looks at; `sha` is the observed head (absent: the head GitHub shows now). */
+type ReviewPull = Pick<OpenPull, "repo" | "number"> & { readonly sha?: string; readonly url?: string };
 
 /** What {@link ReviewGate.observeSnapshot} read: the snapshot identity and the inputs a job for it is built from. */
 export type ObservedReview = {
@@ -154,15 +155,9 @@ export type ReviewGateIo = {
   readonly objectAuthor: (lane: Lane, reasons: readonly string[]) => Promise<void>;
 };
 
-const ghText = async (deps: FlowDeps, argv: readonly string[]): Promise<string> => {
-  const r = await deps.run(["gh", ...argv], { timeoutMs: 30_000 });
-  if (r.code !== 0) throw new Error(`gh ${argv.slice(0, 3).join(" ")} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);
-  return r.out;
-};
-
-/** The value of a GitHubApi answer; a refusal throws like {@link ghText}. */
 const githubValue = async <T>(what: string, answer: Promise<GitHubResult<T>>): Promise<T> => {
   const r = await answer;
+  GitHubAuthError.check(r);
   if (!r.ok) throw new Error(`github ${what}: ${oneLine(r.error, 160)}`);
   return r.value;
 };
@@ -171,45 +166,31 @@ const readTextFile = (path: string): string | undefined => {
   try { return readFileSync(path, "utf8"); } catch { return undefined; }
 };
 
-/** The production io: gh api reads through deps.run, the review-snapshot helpers, launchReviewLane and closeLane. */
+/** The author lane can write the repository a snapshot is taken from, so its git runs through clean-git.ts. */
+const gitPort = (deps: FlowDeps): GitPort => ({ run: deps.run, dir: join(defaultRunnerDir(), RUNNER_PATHS.git) });
+
 export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   prInfo: async (repo, n) => {
-    if (deps.github) {
-      const p = await githubValue(`pr view ${n}`, deps.github.pull(repo, n, { checks: true }));
-      return { state: p.state, baseRef: p.baseRefName, headSha: p.headRefOid, title: p.title, body: p.body, checks: rollupOf(p.statusCheckRollup ?? []) };
-    }
-    const argv = ["pr", "view", String(n), "-R", repo, "--json", "state,baseRefName,headRefOid,title,body,statusCheckRollup"];
-    const r = await ghJson<{ state?: string; baseRefName?: string; headRefOid?: string; title?: string; body?: string; statusCheckRollup?: Rollup | null }>(
-      deps.run, ["gh", ...argv], "object", { timeoutMs: 30_000 });
-    if (!r.ok) throw new Error(`gh ${argv.slice(0, 3).join(" ")}${r.code ? ` exit ${r.code}` : ""}: ${r.error}`);
-    const v = r.value;
-    return {
-      state: v.state ?? "UNKNOWN", baseRef: v.baseRefName ?? "", headSha: v.headRefOid ?? "", title: v.title ?? "", body: v.body ?? "",
-      checks: rollupOf(v.statusCheckRollup ?? []),
-    };
+    const p = await githubValue(`pr view ${n}`, deps.github.pull(repo, n, { checks: true }));
+    return { state: p.state, baseRef: p.baseRefName, headSha: p.headRefOid, title: p.title, body: p.body, checks: rollupOf(p.statusCheckRollup ?? []) };
   },
   branchSha: async (repo, ref) =>
-    deps.github ? (await githubValue(`branch ${ref}`, deps.github.branchSha(repo, ref))).trim()
-      : (await ghText(deps, ["api", `repos/${repo}/branches/${ref}`, "--jq", ".commit.sha"])).trim(),
+    (await githubValue(`branch ${ref}`, deps.github.branchSha(repo, ref))).trim(),
   mergeBase: async (repo, base, head) =>
-    deps.github ? (await githubValue(`merge base ${base}...${head}`, deps.github.mergeBase(repo, base, head))).trim()
-      : (await ghText(deps, ["api", `repos/${repo}/compare/${base}...${head}`, "--jq", ".merge_base_commit.sha"])).trim(),
-  diff: (repo, mergeBase, head) =>
-    deps.github ? githubValue(`diff ${short(mergeBase)}...${short(head)}`, deps.github.compareDiff(repo, mergeBase, head))
-      : ghText(deps, ["api", "-H", "Accept: application/vnd.github.diff", `repos/${repo}/compare/${mergeBase}...${head}`]),
-  fileAt: (repo, sha, path) =>
-    deps.github ? githubValue(`file ${path}`, deps.github.fileAt(repo, sha, path))
-      : ghText(deps, ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]),
+    (await githubValue(`merge base ${base}...${head}`, deps.github.mergeBase(repo, base, head))).trim(),
+  diff: async (repo, mergeBase, head) =>
+    githubValue(`diff ${short(mergeBase)}...${short(head)}`, deps.github.compareDiff(repo, mergeBase, head)),
+  fileAt: async (repo, sha, path) =>
+    githubValue(`file ${path}`, deps.github.fileAt(repo, sha, path)),
   mergeParent: async (repo, mergeSha) =>
-    deps.github ? (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim()
-      : (await ghText(deps, ["api", `repos/${repo}/commits/${mergeSha}`, "--jq", ".parents[0].sha"])).trim(),
+    (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim(),
   fetchHead: async (repoDir, sha) => {
-    const r = await deps.run(["git", "-C", repoDir, "fetch", "--quiet", "origin", sha], { timeoutMs: 120_000 });
+    const r = await fetchRefs(gitPort(deps), repoDir, "origin", [sha]);
     if (r.code !== 0) throw new Error(`git fetch origin ${short(sha)} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);
   },
-  prepareSnapshot: (input) => prepareReviewSnapshot(deps.run, input),
-  checkScope: (input) => checkReviewScope(deps.run, input),
-  releaseSnapshot: (input) => releaseReviewSnapshot(deps.run, input),
+  prepareSnapshot: (input) => prepareReviewSnapshot(gitPort(deps), input),
+  checkScope: (input) => checkReviewScope(gitPort(deps), input),
+  releaseSnapshot: (input) => releaseReviewSnapshot(gitPort(deps), input),
   launch: (request) => launchReviewLane(deps, request),
   closeLane: (lane, note, ok) => closeLane(deps, lane, note, ok ? { force: true } : { force: true, cancelled: { reason: note } }),
   readText: readTextFile,
@@ -221,15 +202,15 @@ export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   objectAuthor: async (lane, reasons) => { await objectDone(deps, lane, reasons); },
 });
 
-export type ReviewEmit = (id: string, line: string) => void;
+type ReviewEmit = (id: string, line: string) => void;
 
-export type ApprovalResult =
+type ApprovalResult =
   | { readonly approved: true; readonly jobId: string; readonly receipt: ReviewReceipt }
   /** T6: the snapshot is a non-code edit the exemption policy admits; no reviewer ran. */
   | { readonly approved: true; readonly exempt: ExemptReceipt }
   | { readonly approved: false; readonly reason: string };
 
-export type EnsureResult =
+type EnsureResult =
   /** claimGate refused: no job. */
   | { readonly kind: "refused"; readonly why: string }
   /** D4: a lower-numbered PR of the same claim and base goes first. */
@@ -243,14 +224,14 @@ export type EnsureResult =
   /** The PR's last review ended in findings and the claiming lane has no valid answer yet: it was objected. */
   | { readonly kind: "awaiting-response"; readonly jobId: string; readonly why: string };
 
-export type BaseRaceResult =
+type BaseRaceResult =
   | { readonly raced: false; readonly why: string }
   | { readonly raced: true; readonly approvedBaseSha: string; readonly mergedOntoSha: string };
 
 const LIVE = new Set(["queued", "running", "completed"]);
 
 /** What a PR used of its review limits, over every record of that repo#PR (any author lane, claim or reopen). */
-export type PrBudget = { readonly findingsRounds: number; readonly staleReschedules: number; readonly firstRequestAt?: number };
+type PrBudget = { readonly findingsRounds: number; readonly staleReschedules: number; readonly firstRequestAt?: number };
 
 /**
  * The PR's review budget: rounds that ended in findings (a findings record made stale by the fix push still counts),
@@ -266,7 +247,7 @@ export const prBudget = (records: readonly ReviewJobRecord[]): PrBudget => {
 };
 
 /** Why the PR may get no more automatic review jobs, else undefined. */
-export const capReason = (budget: PrBudget, now: number): string | undefined => {
+const capReason = (budget: PrBudget, now: number): string | undefined => {
   if (budget.findingsRounds >= MAX_REVIEW_ROUNDS) return `${budget.findingsRounds} review rounds ended with findings (limit ${MAX_REVIEW_ROUNDS})`;
   if (budget.staleReschedules > REVIEW_STALE_RESCHEDULES) {
     return `${budget.staleReschedules} review runs went stale on head or merge base changes (limit ${REVIEW_STALE_RESCHEDULES} re-schedules)`;
@@ -287,7 +268,7 @@ type Answer =
   | { readonly ok: false; readonly prior: ReviewJobRecord; readonly receipt: ReviewReceipt; readonly problem: string };
 
 /** D4: the claimed PRs of `lane` in `pull`'s repo with a lower number, lowest first (candidates that go before `pull`). */
-export const reviewPredecessors = (lane: Lane, pull: Pick<OpenPull, "repo" | "number">): { readonly repo: string; readonly number: number }[] =>
+const reviewPredecessors = (lane: Lane, pull: Pick<OpenPull, "repo" | "number">): { readonly repo: string; readonly number: number }[] =>
   (lane.claim?.pulls ?? []).filter((p) => sameRepo(p.repo, pull.repo) && p.number < pull.number).sort((a, b) => a.number - b.number)
     .map((p) => ({ repo: p.repo, number: p.number }));
 
@@ -671,7 +652,7 @@ export class ReviewGate {
   }
 
   /**
-   * One gate pass per supervisor poll: announces jobs recovery failed, times out queued and running jobs (D8), marks
+   * One local maintenance pass: announces jobs recovery failed, times out queued and running jobs (D8), marks
    * jobs whose reviewer lane is gone `runner_lost`, takes in claimed review lanes (D7), closes reviewer lanes whose job
    * is no longer running and releases snapshots of finished jobs. Errors per job are logged, never thrown.
    */
@@ -707,7 +688,15 @@ export class ReviewGate {
   private async tickJob(r: ReviewJobRecord, emit: ReviewEmit): Promise<void> {
     const now = this.now(), e = r.execution;
     if (e.state === "queued") {
-      if (now - r.job.createdAt < REVIEW_TIMEOUT_MS) return;
+      if (now - r.job.createdAt < REVIEW_TIMEOUT_MS) {
+        // Retry a held launch from the prepared snapshot, not by repeating the GitHub merge gate.
+        const author = await this.deps.registry.read(r.job.authorLaneKey);
+        const s = r.job.snapshot;
+        if (author && !author.ownerTakeover && claimGate(author, { repo: s.repo, number: s.prNumber, sha: s.headSha }).ok) {
+          await this.launchQueued(r, author, emit);
+        }
+        return;
+      }
       const next = fail(this.jobs, now, r.job.jobId, "timeout", `queued ${REVIEW_TIMEOUT_MS / 60_000} min without a start (${e.reason})`);
       this.failed(next, emit);
       await this.release(next);
@@ -749,11 +738,13 @@ export class ReviewGate {
     const io = this.io, job = r.job, id = job.jobId, dir = io.outDir(lane.key);
     const author = (await this.deps.registry.read(job.authorLaneKey)) ?? undefined;
     let observed: ObservedReview;
-    // Unreadable GitHub: left running; the next tick tries again and the timeout bounds it. The criteria the job was
-    // started with are reused (a merge lane's job takes them from the original owner's brief, not the merge lane's).
+    // Reuse the criteria the job started with, including the original owner's brief for a merge lane.
     const criteria = io.readText(join(reviewInputDir(this.deps.config.stateDir, id), "criteria.md"));
     try { observed = await this.observeSnapshot({ repo: job.snapshot.repo, number: job.snapshot.prNumber }, author, criteria); } catch (e) {
-      console.error(`REVIEW_GATE_ERROR ${id} snapshot unreadable: ${e instanceof Error ? e.message : String(e)}`);
+      // One intake per submission. Use the bounded job retry rather than reading GitHub on every maintenance pass.
+      const next = fail(this.jobs, this.now(), id, "input_unavailable", `snapshot unreadable: ${errLine(e)}`);
+      this.failed(next, emit);
+      await this.closeReviewer(lane, next, `review ${id} snapshot unreadable`, false);
       return;
     }
     const refuse = async (code: ReviewErrorCode, detail: string): Promise<void> => {
@@ -840,6 +831,14 @@ export class ReviewGate {
     return this.jobs.list().filter((r) => sameRepo(r.job.snapshot.repo, repo) && r.job.snapshot.prNumber === n);
   }
 
+  /** Local decisions that can release a hold or require another attempt. Starting a job alone does neither. */
+  decisionVersion(repo: string, number: number): string {
+    const last = this.recordsOf(repo, number).filter((r) =>
+      r.execution.state !== "queued" && r.execution.state !== "running").at(-1);
+    return JSON.stringify([reviewEnabledFor(this.deps.config, repo), last?.job.jobId, last?.execution.state,
+      last?.capReached?.ownerDecision]);
+  }
+
   /**
    * D11: whether the done watcher must keep `lane` open, from durable state only (the job store and GitHub), so it holds
    * across a restart. For each PR its claim binds, at the claimed head:
@@ -850,7 +849,7 @@ export class ReviewGate {
    *   watcher's red-check objection runs; no review job starts on red);
    * - else (open at the claimed head into `ciMergeBase`, green or pending) it holds, whatever the job store says: no job
    *   yet (waiting for its first), queued, running, findings, failed (the retry or escalation still runs on the next
-   *   green poll) or escalated (the lead decides). An `error` or `escalated` record therefore never holds a PR that was
+   *   green observation) or escalated (the lead decides). An error never holds a PR that was
    *   closed, merged, moved or turned red.
    * The lane is held while any bound PR holds.
    */
@@ -864,7 +863,10 @@ export class ReviewGate {
       if (this.exemptions.list().some((d) => d.kind === "exempt" && sameRepo(d.receipt.repo, bound.repo) && d.receipt.prNumber === bound.number
         && d.receipt.headSha === bound.sha && d.receipt.exemptPolicyVersion === EXEMPT_POLICY_VERSION)) continue;
       let info: PrInfo;
-      try { info = await this.io.prInfo(bound.repo, bound.number); } catch { return true; }
+      try { info = await this.io.prInfo(bound.repo, bound.number); } catch (e) {
+        if (e instanceof GitHubAuthError) throw e;
+        return true;
+      }
       if (info.state !== "OPEN" || info.headSha !== bound.sha || info.baseRef !== this.deps.config.ciMergeBase || info.checks === "red") continue;
       return true;
     }

@@ -8,6 +8,7 @@ import {
   channelName,
   chatActions,
   chatBody,
+  chatForm,
   clientId,
   contentType,
   fileName,
@@ -19,6 +20,34 @@ import {
 } from "./chat-types.ts";
 
 describe("chat shapes", () => {
+  test("form questions, options, and descriptions allow up to the message limit", () => {
+    const question = "q".repeat(2500);
+    const option = "o".repeat(1000);
+    const description = "d".repeat(2500);
+    const form: B.ChatForm = {
+      title: "Question",
+      items: [{
+        id: "item",
+        question,
+        details: [],
+        options: [option],
+        optionDescriptions: [description],
+        recommend: null,
+        allowText: false,
+      }],
+    };
+
+    expect(chatForm(form).items[0]).toMatchObject({
+      question,
+      options: [option],
+      optionDescriptions: [description],
+    });
+    expect(() => chatForm({
+      ...form,
+      items: [{ ...form.items[0]!, question: "q".repeat(CHAT_BODY_LIMIT + 1) }],
+    })).toThrow();
+  });
+
   test("bodies are trimmed and limited", () => {
     expect(chatBody("  Hi \n")).toBe("Hi");
     expect(() => chatBody(" \n ")).toThrow();
@@ -76,6 +105,7 @@ describe("chat shapes", () => {
       form: null,
       formOf: null,
       choiceOf: null,
+      replyTo: null,
       attachments: [{
         id: chatAttachmentId(7),
         uploader: "agent",
@@ -100,8 +130,15 @@ describe("chat shapes", () => {
       form: null,
       formOf: null,
       choiceOf: null,
+      replyTo: null,
       attachments: [{ id: 7, name: "log.txt", contentType: "text/plain", size: 12 }],
     });
+
+    const form = { title: "Plan", items: [] };
+    for (const notice of ["Went on without it.", null]) {
+      const asked = { ...stored, form: { form, draft: [], draftAt: null, submitted: null, notice } };
+      expect(message(asked, 5).form).toEqual({ form, draft: [], draftAt: null, submitted: null, notice });
+    }
   });
 
   test("actions are limited single lines with unique keys", () => {

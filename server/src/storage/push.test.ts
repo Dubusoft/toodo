@@ -14,6 +14,8 @@ import {
   nativePushDevice,
   pushTarget,
   recordNativePushFailure,
+  finishNativeRemoval,
+  queuedNativeRemovals,
   saveNativePushDevice,
   clearPushFailure,
   deletePushEndpoint,
@@ -149,6 +151,7 @@ describe("native push devices", () => {
     platform: "apns" as const,
     handle: handle.padEnd(22, "0"),
     publicKey: new Uint8Array(32).fill(key),
+    clears: false,
   });
 
   test("a device has a subscription or an app registration, and keeps its settings across them", () => {
@@ -164,12 +167,16 @@ describe("native push devices", () => {
       platform: "apns",
       handle: "a".padEnd(22, "0"),
       publicKey: new Uint8Array(32).fill(1),
+      clears: false,
       settings: quiet,
       createdAt: NOW,
       lastFailure: null,
     });
     expect(pushSubscription(db, phone)).toBeNull();
     expect(pushTarget(db, phone)).toEqual(registered);
+
+    // An updated app registers again and says that it handles the clear signal.
+    expect(saveNativePushDevice(db, phone, { ...app("a", 1), clears: true }, NOW)).toEqual({ ...registered, clears: true });
 
     const changed = { ...quiet, messages: true };
     expect(setPushSettings(db, phone, changed).settings).toEqual(changed);
@@ -186,6 +193,33 @@ describe("native push devices", () => {
     expect(nativePushDevice(db, laptop)?.publicKey).toEqual(new Uint8Array(32).fill(2));
     expect(deleteNativeHandle(db, "a".padEnd(22, "0"))).toBe(true);
     expect(activePushTargets(db, NOW)).toEqual([]);
+  });
+
+  test("a replaced handle is queued for removal until it is finished or registered again", () => {
+    const { db, phone, laptop } = databaseWithDevices();
+    const handle = (name: string) => app(name, 1).handle;
+    saveNativePushDevice(db, phone, app("b", 1), NOW);
+    saveNativePushDevice(db, phone, app("b", 1), NOW);
+    expect(queuedNativeRemovals(db)).toEqual([]);
+
+    saveNativePushDevice(db, phone, app("c", 1), NOW);
+    savePushSubscription(db, phone, subscribing("https://push.example/a", 1), NOW + 1);
+    saveNativePushDevice(db, laptop, app("a", 1), NOW);
+    expect(deleteNativePushDevice(db, laptop, NOW + 1)).toBe(true);
+    expect(queuedNativeRemovals(db)).toEqual([handle("b"), handle("a"), handle("c")]);
+
+    saveNativePushDevice(db, laptop, app("c", 1), NOW + 2);
+    expect(queuedNativeRemovals(db)).toEqual([handle("b"), handle("a")]);
+    finishNativeRemoval(db, handle("b"));
+    expect(queuedNativeRemovals(db)).toEqual([handle("a")]);
+  });
+
+  test("a moved handle and a gone handle queue no removal", () => {
+    const { db, phone, laptop } = databaseWithDevices();
+    saveNativePushDevice(db, phone, app("a", 1), NOW);
+    saveNativePushDevice(db, laptop, app("a", 1), NOW);
+    deleteNativeHandle(db, app("a", 1).handle);
+    expect(queuedNativeRemovals(db)).toEqual([]);
   });
 
   test("the last failure is kept until a delivery or a new registration", () => {
@@ -218,7 +252,7 @@ describe("native push devices", () => {
     expect(failureOf(() => saveNativePushDevice(db, phone, app("p", 1), NOW))).toEqual({ kind: "device_not_found", device: phone });
     db.run("DELETE FROM devices WHERE id = ?1", [tablet]);
     expect(nativePushDevice(db, tablet)).toBeNull();
-    expect(deleteNativePushDevice(db, laptop)).toBe(false);
+    expect(deleteNativePushDevice(db, laptop, NOW)).toBe(false);
     expect(activePushTargets(db, NOW).map((target) => target.device)).toEqual([laptop]);
   });
 });

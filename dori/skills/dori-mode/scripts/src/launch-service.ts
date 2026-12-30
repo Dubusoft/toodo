@@ -1,5 +1,8 @@
+import { join } from "node:path";
+
 import type { HostSummary } from "./autopilot.ts";
-import type { FlowDeps } from "./done-flow.ts";
+import { endWait, type FlowDeps } from "./done-flow.ts";
+import { errLine } from "./line-text.ts";
 import { type LaunchInput, LaunchError, launchLane, launchReview, launchTask, SandboxRefusal } from "./launch.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { workspaceRepo } from "./autopilot-plan.ts";
@@ -7,7 +10,7 @@ import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { doneRepos } from "./signals.ts";
 import { readRepoFacts, repoBase } from "./repo-facts.ts";
 import {
-  checkMachine, type LaunchPlan, LOCAL_MACHINE, type MachineCheck, type PlacementInput, placementTargets, planLaunch, resolvePlacement,
+  checkMachine, checkoutOf, type LaunchPlan, LOCAL_MACHINE, type MachineCheck, type PlacementInput, placementTargets, planLaunch,
   type RunnerPlacement, runnerPlacements, type WorkspaceHome,
 } from "./placement.ts";
 import { ToodoClient } from "./toodo-client.ts";
@@ -15,6 +18,7 @@ import type { Lane } from "./registry.ts";
 import { dequeueLaunch, enqueueLaunch, type LaunchVerdict } from "./routing.ts";
 import { postSandboxNotice, postSkippedNotices } from "./sandbox-notice.ts";
 import { claimSlot, precheckSlots, releaseSlot } from "./launch-admission.ts";
+import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import { installWorktree } from "./worktree-install.ts";
 
 /**
@@ -40,7 +44,7 @@ export const REVIEW_UNSUPPORTED = "REVIEW_UNSUPPORTED";
  * macOS, whose lane-sandbox has no review profile (lane-sandbox-macos.sh exits on LANE_SANDBOX_PROFILE=review). A runner
  * too old to report its profiles is not refused here; its own policy check still refuses the start.
  */
-export const reviewRefusal = async (ops: Pick<FlowDeps["ops"], "observeMachine">, machine: string): Promise<string | undefined> => {
+const reviewRefusal = async (ops: Pick<FlowDeps["ops"], "observeMachine">, machine: string): Promise<string | undefined> => {
   const seen = await ops.observeMachine(machine === LOCAL_MACHINE ? undefined : machine);
   // lane-ops' q.machine.observe guard does not check `profiles` yet, so its shape is checked here.
   if (Array.isArray(seen.profiles) && !seen.profiles.includes("review")) {
@@ -67,7 +71,7 @@ type TaskWorkspace = { readonly machine: string | null; readonly repository: str
 export type WorkspaceLookup = (task: number) => Promise<TaskWorkspace | undefined>;
 
 /** The WorkspaceLookup over toodo-server's read API (the autopilot reader's url and token). */
-export const toodoWorkspaceLookup = (deps: Pick<FlowDeps, "tunables">): WorkspaceLookup => async (task) => {
+const toodoWorkspaceLookup = (deps: Pick<FlowDeps, "tunables">): WorkspaceLookup => async (task) => {
   const client = new ToodoClient(deps.tunables.toodoEvents);
   const found = await client.task(task);
   return found === undefined ? undefined : client.workspace(found.workspaceId);
@@ -137,7 +141,7 @@ export const placeLaunch = async (
   const { home, note } = task === undefined || !read ? {} : workspaceHome(task, read);
   const { refusal, warning } = task === undefined || !read ? {} : taskRepoCheck(input, task, read, worktree);
   if (refusal) throw new LaunchError(refusal);
-  const plan = await planLaunch({ ...input, ...(home ? { home } : {}) }, config.placement, async (machine) => {
+  const plan = await planLaunch({ ...input, ...(home ? { home } : {}), ...(worktree ? { repo: worktree } : {}) }, config.placement, async (machine) => {
     const check = await checkMachine(deps.ops, config, machine);
     if (!check.verdict.ok) return check;
     const refusal = launchReview(input) ? await reviewRefusal(deps.ops, machine) : undefined;
@@ -155,7 +159,7 @@ export const placeLaunch = async (
 };
 
 /** `dori launch --worktree <repo>`'s base when `--base` is not given. */
-export const DEFAULT_WORKTREE_BASE = "origin/dev";
+const DEFAULT_WORKTREE_BASE = "origin/dev";
 
 /**
  * `--worktree <repo>`'s base from the repo's real facts (`origin/<merge base>`, else `origin/<default branch>`);
@@ -164,7 +168,7 @@ export const DEFAULT_WORKTREE_BASE = "origin/dev";
 export const defaultWorktreeBase = async (deps: FlowDeps, worktree: string, done: string): Promise<string> => {
   const name = worktree.toLowerCase();
   const repo = worktree.includes("/") ? name : doneRepos(done).find((r) => r.split("/").pop() === name);
-  const facts = repo ? await readRepoFacts(deps.run, repo, deps.config.ciMergeBase, deps.github).catch(() => undefined) : undefined;
+  const facts = repo ? await readRepoFacts(repo, deps.config.ciMergeBase, deps.github).catch(() => undefined) : undefined;
   return facts ? `origin/${repoBase(facts)}` : DEFAULT_WORKTREE_BASE;
 };
 
@@ -172,19 +176,38 @@ export const defaultWorktreeBase = async (deps: FlowDeps, worktree: string, done
  * `--worktree <repo> [--base <remote>/<branch>]`: `repo` is owner/repo or the bare repo name. `reuse` takes an existing
  * path as the worktree instead of refusing it: the autopilot executor resuming its own launch.
  */
-export type LaunchWorktree = { readonly repo: string; readonly base: string; readonly reuse?: boolean; readonly installBy?: number };
+type LaunchWorktree = { readonly repo: string; readonly base: string; readonly reuse?: boolean; readonly installBy?: number };
 
 /** The lane git ref a launch worktree op runs under: the new lane's key on the placed machine's runner. */
 const worktreeRef = (key: string, machine: string | undefined) => ({ key, ...(machine ? { machine } : {}) });
 
+/** Why a machine cannot hold a launch's worktree: no checkout of the repository, or no worktree root. */
+export class WorktreePlaceError extends LaunchError {
+  constructor(readonly missing: "checkout" | "root", message: string) { super(message); }
+}
+
+/**
+ * Where `machine` (undefined for this host) makes a worktree of `repo` for lane `key`: the checkout its runner declared
+ * or detected, and the runner's worktree root (for this host, config.worktreeRoot while its runner reported none).
+ */
+export const worktreePlace = async (deps: Pick<FlowDeps, "config" | "runnerWorktreeRoot">, key: string, machine: string | undefined, repo: string): Promise<{ readonly checkout: string; readonly root: string }> => {
+  const label = machineRunner(machine);
+  const report = (await placementReports(deps.config.stateDir)).find((r) => r.machine === label);
+  const checkout = report && checkoutOf(report, repo);
+  if (!checkout) throw new WorktreePlaceError("checkout", `LAUNCH_WORKTREE_NO_CHECKOUT ${key}: the runner on machine ${label} declares or detects no checkout of ${repo} (dori placement lists them)`);
+  const reported = (deps.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(deps.config.stateDir, l)))(label);
+  const root = (reported || (machine ? undefined : deps.config.worktreeRoot) || "").replace(/[\\/]+$/, "");
+  if (!root) throw new WorktreePlaceError("root", `LAUNCH_WORKTREE_NO_ROOT ${key}: machine ${label} reports no worktree root${machine ? "" : " and config.worktreeRoot is not set"}`);
+  return { checkout, root };
+};
+
 /**
  * Creates the new lane's worktree for `dori launch --worktree` on the machine the launch is placed on, through that
  * machine's runner (`lane.git` fetch-branch, then worktree-add, the merge lane's ops): `<root>/<repo name>-<key>`,
- * detached at the fetched base. The root is the runner's reported worktree root (for this host, config.worktreeRoot
- * while the local runner reported none), the checkout the one its runner declared or detected for the repo. An existing
- * path is refused before any git runs (with `reuse` its checkout stays as it is). New and reused worktrees both
- * finish lockfile setup before returning, or report its skip on Windows. An install failure keeps the worktree and starts no agent. The
- * runner's worktree-add also names the repo's omo memory in the new worktree (runner/lane-git.ts writeMemoryName).
+ * detached at the fetched base, in the root and from the checkout of worktreePlace. An existing path is refused before
+ * any git runs (with `reuse` its checkout stays as it is). New and reused worktrees both finish lockfile setup before
+ * returning, or report its skip on Windows. An install failure keeps the worktree and starts no agent. The runner's
+ * worktree-add also names the repo's omo memory in the new worktree (runner/lane-git.ts writeMemoryName).
  */
 export const createLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, want: LaunchWorktree): Promise<{ readonly path: string; readonly checkout: string; readonly line: string; readonly installNote?: string }> => {
   const [, remote, branch] = /^([\w.-]+)\/([\w./-]+)$/.exec(want.base) ?? [];
@@ -192,14 +215,7 @@ export const createLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
   const name = want.repo.split("/").pop()?.toLowerCase() ?? "";
   if (!/^[\w.-]+(?:\/[\w.-]+)?$/.test(want.repo) || name.startsWith(".")) throw new LaunchError(`--worktree ${JSON.stringify(want.repo)} must be owner/repo or a repo name`);
   const machine = placed.machine ?? LOCAL_MACHINE;
-  const label = machineRunner(placed.machine);
-  const report = (await placementReports(deps.config.stateDir)).find((r) => r.machine === label);
-  const reported = (deps.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(deps.config.stateDir, l)))(label);
-  const root = (reported || (placed.machine ? undefined : deps.config.worktreeRoot) || "").replace(/[\\/]+$/, "");
-  if (!root) throw new LaunchError(`LAUNCH_WORKTREE_NO_ROOT ${input.key}: machine ${machine} reports no worktree root${placed.machine ? "" : " and config.worktreeRoot is not set"}`);
-  const matches = (repo: string): boolean => want.repo.includes("/") ? repo.toLowerCase() === want.repo.toLowerCase() : repo.split("/").pop()?.toLowerCase() === name;
-  const checkout = [...(report?.declared ?? []), ...(report?.detected ?? [])].find((e) => matches(e.repo))?.path;
-  if (!checkout) throw new LaunchError(`LAUNCH_WORKTREE_NO_CHECKOUT ${input.key}: the runner on machine ${machine} declares or detects no checkout of ${want.repo} (dori placement lists them)`);
+  const { checkout, root } = await worktreePlace(deps, input.key, placed.machine, want.repo);
   // A Windows runner's root is a drive path: join with its own separator.
   const path = `${root}${/^[A-Za-z]:\\/.test(root) ? "\\" : "/"}${name}-${input.key}`;
   const exists = (await deps.ops.exists(placed.machine, [path]))[0];
@@ -224,6 +240,38 @@ export const removeLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
   return removed.code === 0 ? `WORKTREE_REMOVED ${input.key} ${path} (the launch registered no lane)` : `WORKTREE_KEPT ${input.key} ${path}: ${(removed.err || removed.out).trim()}`;
 };
 
+/**
+ * Closes lanes on `placed`'s machine that only wait for their owner's next message, the longest waiting first, until the
+ * claimed launch `key` fits beside the panes and lanes there. One launch at a time makes room on a machine, for every
+ * launch claimed there, and reads the machine again after each close, so launches at once close no lane too many. A lane
+ * that does not close (its owner just wrote to it) is passed over.
+ */
+const makeRoom = async (deps: FlowDeps, placed: MachineCheck, key: string): Promise<LaunchVerdict> => {
+  const { stateDir } = deps.config;
+  const short = (check: MachineCheck) => precheckSlots(stateDir, check, deps.clock.now(), key).over > 0;
+  if (!short(placed)) return { ok: true, reasons: [] };
+  let release: () => void;
+  try { release = await acquireStateLock(join(stateDir, `launch-room-${placed.machine}.lock.sqlite`)); } catch (e) {
+    if (!(e instanceof StateLockError)) throw e;
+    return { ok: false, reasons: [`another launch is still making room on machine ${placed.machine}`] };
+  }
+  try {
+    const passed = new Set<string>();
+    for (;;) {
+      const check = await checkMachine(deps.ops, deps.config, placed.machine);
+      if (check.paneCap === undefined) return check.verdict;
+      if (!short(check)) return { ok: true, reasons: [] };
+      const next = check.waiting?.find((lane) => !passed.has(lane));
+      if (next === undefined) return { ok: false, reasons: [`no free slot on machine ${check.machine}: its lanes that wait for their owner did not close`] };
+      passed.add(next);
+      const lane = await deps.registry.read(next);
+      try {
+        if (lane && await endWait(deps, lane)) console.error(`LANE_WAIT_ENDED ${next} closed to make room for ${key} on ${check.machine}`);
+      } catch (e) { console.error(`LANE_WAIT_NOT_ENDED ${next}: ${errLine(e)}`); }
+    }
+  } finally { release(); }
+};
+
 export type LaunchOutcome =
   /** The machine held: the launch waits in launch-hold.json (`queued` launches wait there now). */
   | { readonly kind: "held"; readonly target: string; readonly verdict: LaunchVerdict; readonly queued: number }
@@ -231,18 +279,27 @@ export type LaunchOutcome =
   | { readonly kind: "launched"; readonly lane: Lane; readonly startup: string; readonly notes: readonly string[]; readonly notices: readonly string[] };
 
 /**
- * Admits a placed launch: a held machine queues it in launch-hold.json (a web-manual launch is answered held and never
- * queued: its owner starts it again); otherwise it launches there and leaves the queue. A held task lane keeps its task
- * and flags, not a brief: `dori launch <key> --task <id>` renders it again from the task when there is room. A held
- * internal lane keeps its brief file, its parent task and its review profile. A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
+ * Admits a placed launch, for which lanes that wait for their owner give up their slots (makeRoom): a held machine
+ * queues it in launch-hold.json (a web-manual launch and one that continues a closed lane are answered held and never
+ * queued, as the owner starts them again, and so is one that records a session, which the supervisor starts again);
+ * otherwise it launches there and leaves the queue. A held task lane keeps its task and flags, not a brief: `dori
+ * launch <key> --task <id>` renders it again from the task when there is room. A held internal lane keeps its brief
+ * file, its parent task and its review profile. A sandbox refusal reaches the owner (its notice lines go to `err`)
+ * before it is rethrown.
  */
 export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, err: (line: string) => void): Promise<LaunchOutcome> => {
   const { stateDir } = deps.config;
-  const verdict = placed.plan.check.verdict.ok
+  let verdict = placed.plan.check.verdict.ok
     ? claimSlot(stateDir, placed.plan.check, input.key, deps.clock.now())
     : placed.plan.check.verdict;
+  if (verdict.ok) {
+    verdict = await makeRoom(deps, placed.plan.check, input.key);
+    if (!verdict.ok) releaseSlot(stateDir, input.key);
+  }
   if (!verdict.ok) {
-    if (input.kind === "manual") return { kind: "held", target: placed.target, verdict, queued: 0 };
+    if (input.kind === "manual" || (input.kind === "internal" && (input.internal === "continue" || input.internal === "record"))) {
+      return { kind: "held", target: placed.target, verdict, queued: 0 };
+    }
     const repos = doneRepos(input.done);
     const task = launchTask(input);
     const queue = enqueueLaunch(stateDir, {
@@ -267,7 +324,7 @@ export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: Pl
   return { kind: "launched", lane: r.lane, startup: r.startup, notes: r.notes, notices: await postSkippedNotices(deps, r.lane, r.notes) };
 };
 
-export type MachineHosts = {
+type MachineHosts = {
   /** The machine a launch with no placement flag goes to (placement.defaultMachine). */
   readonly defaultMachine: string;
   /** Each target machine's can-launch summary, before any reservation is subtracted. */
@@ -294,7 +351,7 @@ export const machineHosts = async (
 ): Promise<MachineHosts> => {
   const { placement } = deps.config;
   const reports = await placementReports(deps.config.stateDir);
-  const targets = inputs.map((input) => placementTargets(resolvePlacement(input, placement, reports), placement));
+  const targets = inputs.map((input) => placementTargets(input, placement, reports));
   const names = [...new Set(targets.flat())];
   const summaries = await Promise.all(names.map(check));
   return { defaultMachine: placement.defaultMachine, machines: new Map(names.map((m, i) => [m, summaries[i]!])), targets };

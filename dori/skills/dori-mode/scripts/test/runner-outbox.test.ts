@@ -181,6 +181,58 @@ describe("runner outbox", () => {
     expect(box.unacked(0).map((r) => r.seq)).toEqual([4, 5]);
   });
 
+  test("a repeated requestId returns the stored row across a reopen, and the id never enters the body", () => {
+    const text = "r".repeat(OUTBOX_INLINE_MAX + 1);
+    const first = box.append("lane.report", { ...report(text), requestId: "req-1" });
+    expect(first).toEqual({ seq: 1, type: "lane.report", at, body: { ...report(text), bodyRef: bodyRefFor(text, false) } });
+    box.ack(1);
+    box.close();
+    box = new Outbox(dir, { now: () => at });
+    expect(box.append("lane.report", { ...report(text), requestId: "req-1" })).toEqual({ ...first, ackedAt: at, repeated: true });
+    expect(box.append("lane.report", { ...report(text), requestId: "req-2" }).seq).toBe(2);
+    expect(box.append("lane.report", report(text)).seq).toBe(3);
+    expect(box.append("lane.report", report(text)).seq).toBe(4);
+  });
+
+  test("an outbox from before request ids gets the column and keeps its rows and seq", () => {
+    box.close();
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(join(dir, OUTBOX_FILE + suffix), { force: true });
+    const db = new Database(join(dir, OUTBOX_FILE));
+    db.run(`CREATE TABLE events (seq INTEGER PRIMARY KEY, type TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, acked_at INTEGER,
+      body_path TEXT, body_sha TEXT, body_bytes INTEGER, body_cut INTEGER)`);
+    db.run("CREATE TABLE meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+    db.run("INSERT INTO meta (k, v) VALUES ('next_seq', 8)");
+    for (const seq of [6, 7]) db.query("INSERT INTO events (seq, type, body, at) VALUES (?, 'lane.report', ?, 1)").run(seq, JSON.stringify(report("old")));
+    db.close();
+    box = new Outbox(dir, { now: () => at });
+    expect(box.unacked(0).map((r) => [r.seq, r.body])).toEqual([[6, report("old")], [7, report("old")]]);
+    expect(box.append("lane.report", { ...report("new"), requestId: "req-1" }).seq).toBe(8);
+    expect(box.append("lane.report", { ...report("new"), requestId: "req-1" })).toMatchObject({ seq: 8, repeated: true });
+  });
+
+  test("a repeated publish on a live link returns the first seq and sends the report once", async () => {
+    const state = new RunnerState(dir, { now: () => at });
+    state.boot();
+    const pair = memoryPair(), seqs: number[] = [];
+    pair.supervisor.onLine((line) => {
+      const frame = JSON.parse(line);
+      if (frame.type === "hello") pair.supervisor.send(encodeFrame(supervisorControl({ runner: "local", gen: 1, epoch: 1 }, "hello.ok", { proto: 5, epoch: 1, eventAck: 0 })));
+      else if ("seq" in frame) seqs.push(frame.seq);
+    });
+    const client = new RunnerClient({ label: "local", hostId: "host" }, { state, outbox: box, clock: fakeClock(at), connect: async () => pair.runner });
+    try {
+      const connected = client.connectOnce();
+      await Promise.resolve();
+      pair.pump();
+      expect(await connected).toMatchObject({ ok: true });
+      expect(client.publish("lane.report", { ...report("once"), requestId: "req-1" })).toBe(1);
+      expect(client.publish("lane.state", { key: "k", status: "idle" })).toBe(2);
+      expect(client.publish("lane.report", { ...report("once"), requestId: "req-1" })).toBe(1);
+      pair.pump();
+      expect(seqs).toEqual([1, 2]);
+    } finally { pair.sever(); state.close(); }
+  });
+
   test("small texts stay inline", () => {
     const row = box.append("lane.report", report("x".repeat(OUTBOX_INLINE_MAX)));
     expect(row.body.bodyRef).toBeUndefined();

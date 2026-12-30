@@ -20,7 +20,7 @@ import type { Services } from "./services.ts";
 
 /** How long a client may take to send each next piece of a request body before the upload
  * counts as stalled. */
-export const READ_TIMEOUT_MS = 30_000;
+const READ_TIMEOUT_MS = 30_000;
 
 const SQLITE = "application/vnd.sqlite3";
 

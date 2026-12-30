@@ -133,59 +133,25 @@
     }
   },
   {
-    "name": "add_guideline",
-    "description": "Add a guideline to a workspace, e.g. {\"workspace_id\": 1, \"body\": \"Run cargo test with CARGO_BUILD_JOBS=2\"}. Record a durable lesson or fact that later work in the workspace should know as kind memory, the default. Rules are set by the owner: add kind rule only when the user asks for it. Global guidelines are the owner's: an agent cannot add one. Returns the guideline.",
+    "name": "add_progress_note",
+    "description": "Record progress or a decision (what and why) on a task's history, e.g. your current task. Call it at every milestone of your task: when you start (your plan, before your first edit), when you take a decision (kind \"decision\", which the app and reviews list apart as the task's decisions), when you finish a meaningful step, and when you open the pull request (with its URL); use report_blocker for what stops you. task_id is a number, e.g. {\"task_id\": 5, \"note\": \"Plan: ...\"} or {\"task_id\": 5, \"kind\": \"decision\", \"note\": \"Chose SQLite over files: ...\"}; kind is progress when omitted. A decision stands until it is replaced or withdrawn: pass supersedes with its id when the new one replaces it, and use close_note to withdraw it. With effect_key, sending the same write again returns the stored note with replayed true and adds nothing. When the call is rejected, fix the arguments and call it again. Returns a receipt {id, status, ready, noteId, at, note} of the note: note is {id, closedAt, closedBy, closedNote}, whose note.id close_note and supersedes take, while noteId is only its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
     "inputSchema": {
       "$defs": {
-        "GuidelineKind": {
-          "description": "What a workspace guideline records: a `rule` the owner sets for agents to follow, or\na `memory`, a durable lesson or fact recorded for the workspace.",
-          "enum": [
-            "rule",
-            "memory"
-          ],
-          "type": "string"
-        }
-      },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "description": "The guideline in Markdown, at most 4000 characters.",
-          "type": "string"
-        },
-        "kind": {
-          "anyOf": [
+        "DecidedBy": {
+          "description": "Who took a decision.",
+          "oneOf": [
             {
-              "$ref": "#/$defs/GuidelineKind"
+              "const": "owner",
+              "description": "The person who owns the task, e.g. in an answer you got.",
+              "type": "string"
             },
             {
-              "type": "null"
+              "const": "agent",
+              "description": "An agent on its own.",
+              "type": "string"
             }
-          ],
-          "default": null,
-          "description": "memory (the default) for a durable lesson or fact; rule only when the user asks\nfor a rule."
-        },
-        "workspace_id": {
-          "description": "The workspace, e.g. the workspaceId of the task you work on.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string"
           ]
-        }
-      },
-      "required": [
-        "workspace_id",
-        "body"
-      ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "add_progress_note",
-    "description": "Record progress or a decision (what and why) on a task's history, e.g. your current task. Call it at every milestone of your task: when you start (your plan, before your first edit), when you take a decision (kind \"decision\", which the app and reviews list apart as the task's decisions), when you finish a meaningful step, and when you open the pull request (with its URL); use report_blocker for what stops you. task_id is a number, e.g. {\"task_id\": 5, \"note\": \"Plan: ...\"} or {\"task_id\": 5, \"kind\": \"decision\", \"note\": \"Chose SQLite over files: ...\"}; kind is progress when omitted. When the call is rejected, fix the arguments and call it again. Returns a receipt {id, status, ready, noteId, at} of the note, where noteId is its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
-    "inputSchema": {
-      "$defs": {
+        },
         "ProgressNoteKind": {
           "description": "What add_progress_note records.",
           "oneOf": [
@@ -205,6 +171,25 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "decided_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecidedBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who took the decision; only with kind decision."
+        },
+        "effect_key": {
+          "default": null,
+          "description": "A name you choose for this one write, unique in the task, e.g. \"run-7:3\". Sending the key again returns the note stored with it, even a closed one, and ignores the other arguments; use a new key for a new note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "anyOf": [
             {
@@ -219,6 +204,16 @@
         "note": {
           "description": "What happened, in GitHub-flavored Markdown.",
           "type": "string"
+        },
+        "supersedes": {
+          "default": null,
+          "description": "The id of the task's open decision this one replaces, which closes it; only with kind decision.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
         },
         "task_id": {
           "description": "The task the note is about, usually your current task.",
@@ -302,35 +297,8 @@
     }
   },
   {
-    "name": "ask_sticky_note",
-    "description": "Ask the owner about a sticky note you took (take_sticky_notes) that is unclear, on the sticky note board itself: no chat thread is opened. The note becomes asking and shows question until the owner answers on the board; the answer posts it again, so the next take_sticky_notes hands it back to you with question, answer, and answeredAt. Create no task for it until then. Asking again replaces the question and clears an earlier answer. Returns the note.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "description": "The taken sticky note to ask about.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string"
-          ]
-        },
-        "question": {
-          "description": "What you ask the owner, in Markdown; at most 4000 characters after trimming, and not empty.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "question"
-      ],
-      "type": "object"
-    }
-  },
-  {
     "name": "check_criterion",
-    "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence of what shows it holds, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
+    "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence observed for this criterion alone, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -345,7 +313,7 @@
         },
         "evidence": {
           "default": null,
-          "description": "What shows the criterion holds: a link, a command and its output, or what you\nverified and how. Required to check it.",
+          "description": "What you observed that shows this one criterion holds, e.g. a command and its output;\na link may support it. Required to check it.",
           "type": [
             "string",
             "null"
@@ -425,50 +393,84 @@
     }
   },
   {
-    "name": "close_sticky_note",
-    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. A chat thread it was asked about in before questions moved to the board, if any, is closed with it. Returns the note with its tasks.",
+    "name": "set_form_notice",
+    "description": "Set a notice on the open form of your chat message by ID, shown in the app above the form's questions while the form takes answers: what people should know before they answer, such as that you went on without their answer and will still take it. It replaces the earlier notice; null clears it. It sends no notification, posts no message, and closes nothing; it is refused once the form is closed. Returns the message with form.notice.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "id": {
-          "description": "The sticky note, taken or asking.",
+          "description": "The ID of your message that asks the form, e.g. from reply_in_chat.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
             "string"
           ]
         },
+        "notice": {
+          "description": "The notice as plain text, 1 to 500 characters after trimming, in the language of the form; null clears it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "notice"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "close_note",
+    "description": "Resolve an open blocker, or withdraw an open decision that no longer holds, e.g. {\"task_id\": 5, \"note_id\": 31, \"note\": \"Access granted\"}. The note stays in the task's history as closed. To replace a decision with another, call add_progress_note with supersedes instead; to take up a withdrawn one again, add it again. Starting, resuming, or finishing the task closes its blockers on its own. Returns a receipt {id, status, ready, noteId, at, note} of the closed note, where note is {id, closedAt, closedBy, closedNote}; pass verbose true for the whole task with its notes instead.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
         "note": {
           "default": null,
-          "description": "What you noted on closing it; required when task_ids is empty.",
+          "description": "How the blocker was resolved or why the decision is withdrawn, in GitHub-flavored Markdown.",
           "type": [
             "string",
             "null"
           ]
         },
-        "task_ids": {
-          "default": [],
-          "description": "The tasks the note was registered as; leave empty to dismiss it.",
-          "items": {
-            "pattern": "^[0-9]+$",
-            "type": [
-              "integer",
-              "string"
-            ]
-          },
-          "type": "array"
+        "note_id": {
+          "description": "The blocker or decision to close: note.id of the receipt that added it, or the id of a note in get_task.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "task_id": {
+          "description": "The task the note is on.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "verbose": {
+          "description": "true replies with the whole task as it is now; omitted, the reply is the receipt.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
-        "id"
+        "task_id",
+        "note_id"
       ],
       "type": "object"
     }
   },
   {
     "name": "complete_task",
-    "description": "Complete an active task after manual criteria and URL checks succeed. Record an optional note and append refs. Returns a receipt {id, status, ready, resolution}. Pass verbose true for the whole task instead.",
+    "description": "Complete an active task after manual criteria and URL checks succeed. Pass note, the completion note, and refs to append. Returns a receipt {id, status, ready, resolution}. Pass verbose true for the whole task instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -482,7 +484,7 @@
           ]
         },
         "note": {
-          "description": "What shipped and why the task is complete, recorded with the completion in its\nstatus history; required with without_pull_request, where it also becomes the\ncompletion note.",
+          "description": "The completion note, i.e. the task's conclusion; also kept with the completion in the\nstatus history.",
           "type": [
             "string",
             "null"
@@ -512,7 +514,7 @@
   },
   {
     "name": "conclude_task",
-    "description": "Record an outcome with a required note, also for a planned task that was never started. Use not_adopted to leave dependents blocked, or shipped_with and a completed task id in shipped_with.",
+    "description": "Record an outcome with a required note, also for a planned task that was never started. Use not_adopted when the work is not adopted or not needed, or shipped_with and a completed task id in shipped_with. Either way the task is done, so its dependents no longer wait on it; the reply names those that are ready now.",
     "inputSchema": {
       "$defs": {
         "ConcludeOutcome": {
@@ -1041,15 +1043,11 @@
   },
   {
     "name": "create_thread",
-    "description": "Open a thread in the first channel, titled title: send exactly one of task_id and lead_questions. With task_id it is the thread of that task; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. With lead_questions true it is the task-less thread Dori holds the lead's questions to the owner in, shown only in the Dori chat. Post in it with reply_in_chat thread_id. To ask the owner about a sticky note, use ask_sticky_note instead. Returns the thread.",
+    "description": "Open the thread of a task in the first channel, titled title; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "lead_questions": {
-          "description": "True for the task-less thread of the lead's questions to the owner; send it instead of task_id.",
-          "type": "boolean"
-        },
         "task_id": {
           "description": "The task it follows; the task's detail in the app shows the thread.",
           "pattern": "^[0-9]+$",
@@ -1064,6 +1062,7 @@
         }
       },
       "required": [
+        "task_id",
         "title"
       ],
       "type": "object"
@@ -1216,58 +1215,71 @@
     }
   },
   {
-    "name": "get_guidelines",
-    "description": "Read guidelines. With {\"scope\": \"global\"}: the global guidelines, which the owner sets for every workspace; read them when you start. With {\"workspace_id\": 1}: every guideline a task of that workspace follows, global rules, the workspace's rules, global memories, then the workspace's memories, each by ascending id; global ones have workspaceId null. Rules are the owner's, which you must follow; memories are durable lessons and facts, each with the effect agents rated it (unrated, helped, no_effect, or harmful). start_task and get_task already include the guidelines a task follows, without the memories rated no_effect or harmful, which this lists so you can rewrite, re-rate, or remove them. Send exactly one of scope and workspace_id. Returns {workspace: {id, name}, guidelines}, with workspace null for the global scope.",
+    "name": "get_review_summary",
+    "description": "Read the summary an agent wrote of a period with save_review_summary, in the server's review time zone, e.g. {\"period\": \"week\", \"from\": \"2026-11-02\", \"workspace_id\": 1}; null when none was written. period, date, from, and to pick the period as for review_report. Returns {period, from, to, workspaceId, lines, topics, otherTaskIds, asOf, writtenAt, completedSince, reopenedSince}: otherTaskIds are the completed tasks of the period that no topic has, and completedSince and reopenedSince count the tasks completed in the period, or reopened, after asOf, the time of the records it was written from.",
     "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "scope": {
-          "anyOf": [
+      "$defs": {
+        "ReviewPeriodKind": {
+          "description": "The kind of a reviewed period.",
+          "oneOf": [
             {
-              "const": "global",
+              "const": "week",
+              "description": "Seven days, from a Monday unless `from` names another first day.",
               "type": "string"
             },
             {
-              "type": "null"
+              "const": "month",
+              "description": "A calendar month.",
+              "type": "string"
+            },
+            {
+              "const": "quarter",
+              "description": "A calendar quarter.",
+              "type": "string"
+            },
+            {
+              "const": "year",
+              "description": "A calendar year.",
+              "type": "string"
+            },
+            {
+              "const": "custom",
+              "description": "The days `from` to `to`, both included.",
+              "type": "string"
             }
-          ],
-          "default": null,
-          "description": "global for the global guidelines alone. Leave it out with workspace_id."
-        },
-        "workspace_id": {
-          "description": "The workspace, e.g. the workspaceId of the task you work on, or one from\nlist_workspaces. Leave it out with scope.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
           ]
         }
       },
-      "type": "object"
-    }
-  },
-  {
-    "name": "get_sticky_note",
-    "description": "Read a sticky note with its question and answer, the tasks it was registered as, and the chat thread it was asked about in before questions moved to the board, by exactly one of id or thread_id; thread_id finds the note an owner's answer in such a thread is about.",
-    "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "id": {
-          "default": null,
-          "description": "The sticky note.",
-          "pattern": "^[0-9]+$",
+        "date": {
+          "description": "A day inside the period as `YYYY-MM-DD`, for any period but custom; today when\nneither date nor from is given.",
           "type": [
-            "integer",
             "string",
             "null"
           ]
         },
-        "thread_id": {
-          "default": null,
-          "description": "A chat thread a note was asked about in before questions moved to the board.",
+        "from": {
+          "description": "The first day as `YYYY-MM-DD`: required for custom, any first day of a week.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period": {
+          "$ref": "#/$defs/ReviewPeriodKind",
+          "description": "week (seven days from a Monday, or from `from`), month, quarter, year, or custom\n(`from` to `to`)."
+        },
+        "to": {
+          "description": "The last day of a custom period as `YYYY-MM-DD`, included.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "description": "The summary of this workspace; the one of all workspaces when omitted.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
@@ -1276,12 +1288,15 @@
           ]
         }
       },
+      "required": [
+        "period"
+      ],
       "type": "object"
     }
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (its conclusion), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: those not done yet (a task done as not_adopted no longer holds it back). Read get_task_context first, which has what still holds of the task; use this for the whole history, such as replaced decisions, all progress notes, and why its status changed. documents lists text documents without bodies; read each by id with get_task_document. attachments lists the files attached to the task; local agents read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1298,6 +1313,91 @@
       "required": [
         "id"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_task_context",
+    "description": "Read what to know of a task before you work on it or rely on it, in one reply of bounded length: title, status, lane and pr refs, description, criteria with evidence (unmet first), conclusion, the decisions in force, open blockers, the conclusion and decisions in force of each task it depends on, the last progress notes, the start of its documents, and related tasks with their conclusions. Replaced or withdrawn decisions, resolved blockers, notes Toodo wrote, and the status timeline are left out: get_task has them. A cut text ends in …, and cut says what was left out, how much, and how to read it; null when nothing was.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The task, e.g. one that search_tasks found.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "limit": {
+          "description": "The longest reply, in characters of JSON: 2000 to 24000, 8000 when omitted.",
+          "maximum": 24000,
+          "minimum": 2000,
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_task_document",
+    "description": "Read a task document by its id from get_task. Returns {document, text, nextOffset}. Pass nextOffset as offset until null. Restart at zero if document.revision changes between parts.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Document id, not task id.",
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string"]
+        },
+        "offset": {
+          "description": "Unicode code points to skip, starting at 0 by default.",
+          "minimum": 0,
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string", "null"]
+        },
+        "limit": {
+          "description": "Unicode code points to read, default and cap 16000.",
+          "minimum": 1,
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string", "null"]
+        }
+      },
+      "required": ["id"],
+      "type": "object"
+    }
+  },
+  {
+    "name": "put_task_document",
+    "description": "Store a long text such as a report, which search_tasks then finds by its words; the task's conclusion still goes in its completion note. A task keeps up to 20 documents, one per name and source. Replacing the body raises the revision; repeating the same body changes nothing. Returns {document, changed} without the body.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "description": "The task that keeps the document.",
+          "pattern": "^[0-9]+$",
+          "type": ["integer", "string"]
+        },
+        "name": { "description": "One line, up to 200 characters, e.g. report.", "type": "string" },
+        "source": {
+          "description": "One line, up to 200 characters, e.g. lane:login. Defaults to an empty string.",
+          "type": ["string", "null"]
+        },
+        "body": { "description": "Nonblank text, at most 256 KiB of UTF-8.", "type": "string" }
+      },
+      "required": ["task_id", "name", "body"],
       "type": "object"
     }
   },
@@ -1392,44 +1492,8 @@
     }
   },
   {
-    "name": "list_sticky_notes",
-    "description": "List sticky notes: the open ones (posted, taken, asking) oldest first, or with open false a page of the closed ones (registered, dismissed), the latest first; workspace_id narrows them and before pages back.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "before": {
-          "default": null,
-          "description": "With open false, only notes before this one.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        },
-        "open": {
-          "default": true,
-          "description": "List the open notes, or the closed ones when false.",
-          "type": "boolean"
-        },
-        "workspace_id": {
-          "default": null,
-          "description": "Only notes posted for this workspace.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    }
-  },
-  {
     "name": "list_tasks",
-    "description": "List tasks with status and depends_on, of one workspace or of all workspaces. Replies {\"tasks\": [...], \"more\": true or false}: more is true when the limit (50 when omitted) left matching tasks out. Each task has ready (planned, not waiting until a time, and nothing blocks it, so start_task or resume_task can begin it now), blockedBy (the tasks it depends on that are not done yet, or done as not_adopted, which never unblocks it), dependents (the tasks that depend on it, by ascending ID), dependentCount (the unfinished tasks waiting on it, directly or not), and unblocksDue (the nearest due date among them, or null). brief true lists each task with only id, workspaceId, title, status, ready, dueDate, dependsOn, blockedBy, dependents (as IDs), dependentCount, and unblocksDue. order sorts them: id (default, ascending ID), unblocks (what to start next: the task freeing work with the nearest due date first, then the one freeing the most tasks), or due (own due date, tasks without one last). Narrow the list to keep it short: status (e.g. [\"planned\", \"in_progress\"]), ready (true for tasks to start now), autopilot (true for tasks marked for autopilot), and limit. list_tasks {\"ready\": true, \"order\": \"unblocks\", \"brief\": true} picks the next task. By ID, when more is true, pass the first ID as before_id to read older ones.",
+    "description": "List tasks with status and depends_on, of one workspace or of all workspaces. Replies {\"tasks\": [...], \"more\": true or false}: more is true when the limit (50 when omitted) left matching tasks out. Each task has ready (planned, not waiting until a time, and nothing blocks it, so start_task or resume_task can begin it now), blockedBy (the tasks it depends on that are not done yet; a task done as not_adopted no longer holds it back), dependents (the tasks that depend on it, by ascending ID), dependentCount (the unfinished tasks waiting on it, directly or not), and unblocksDue (the nearest due date among them, or null). brief true lists each task with only id, workspaceId, title, status, ready, dueDate, dependsOn, blockedBy, dependents (as IDs), dependentCount, and unblocksDue. order sorts them: id (default, ascending ID), unblocks (what to start next: the task freeing work with the nearest due date first, then the one freeing the most tasks), or due (own due date, tasks without one last). Narrow the list to keep it short: status (e.g. [\"planned\", \"in_progress\"]), ready (true for tasks to start now), autopilot (true for tasks marked for autopilot), and limit. list_tasks {\"ready\": true, \"order\": \"unblocks\", \"brief\": true} picks the next task. By ID, when more is true, pass the first ID as before_id to read older ones.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -1522,7 +1586,7 @@
   },
   {
     "name": "list_threads",
-    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it before questions moved to the board), and unread; channel_id or task_id narrows them.",
+    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, and unread; channel_id or task_id narrows them.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1603,7 +1667,7 @@
   },
   {
     "name": "move_task",
-    "description": "Move a task, in any status, into another workspace, e.g. {\"id\": 12, \"workspace_id\": 3}. Only its workspace changes: its id, status history, notes, criteria, refs, and dependency and related links stay. Refs such as branch:, lane:, or pr: are kept as recorded; Toodo creates no branch or worktree, so update them with update_task if the executor moves that work. Criteria are manual or url and do not depend on the workspace. The task follows the guidelines of its new workspace, with the global ones: read get_guidelines for it. An archived or unknown workspace is rejected.",
+    "description": "Move a task, in any status, into another workspace, e.g. {\"id\": 12, \"workspace_id\": 3}. Only its workspace changes: its id, status history, notes, criteria, refs, and dependency and related links stay. Refs such as branch:, lane:, or pr: are kept as recorded; Toodo creates no branch or worktree, so update them with update_task if the executor moves that work. Criteria are manual or url and do not depend on the workspace. An archived or unknown workspace is rejected.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1634,7 +1698,7 @@
   },
   {
     "name": "pause_task",
-    "description": "Pause an in_progress or in_review task with a required non-empty reason, e.g. {\"id\": 5, \"reason\": \"Waiting for the API design\"}. The task moves back to planned and shows as paused; the reason is recorded in its status history and notes. To wait for other tasks, use add_dependency, then resume_task when its prerequisites are done. Returns a receipt {id, status, ready}; pass verbose true for the whole task with its notes instead.",
+    "description": "Pause an in_progress or in_review task with a required non-empty reason, e.g. {\"id\": 5, \"reason\": \"Waiting for the API design\"}. The task moves back to planned and shows as paused; the reason is recorded in its status history. A paused task whose Resume still waits for autopilot (resumeRequestedAt) can be paused again, which drops that request. To wait for other tasks, use add_dependency, then resume_task when its prerequisites are done. Returns a receipt {id, status, ready}; pass verbose true for the whole task with its notes instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1648,7 +1712,7 @@
           ]
         },
         "reason": {
-          "description": "Why the work stops, in GitHub-flavored Markdown; recorded as a progress note.",
+          "description": "Why the work stops, in GitHub-flavored Markdown; recorded in the status history.",
           "type": "string"
         },
         "verbose": {
@@ -1677,14 +1741,6 @@
   {
     "name": "peek_pending",
     "description": "Read the chat messages people sent in the Toodo app that you have not received yet, oldest first, without marking them received; take_pending marks them.",
-    "inputSchema": {
-      "properties": {},
-      "type": "object"
-    }
-  },
-  {
-    "name": "peek_sticky_notes",
-    "description": "Read the sticky notes the owner posted in the Toodo app that you have not taken yet, oldest first, without marking them taken; take_sticky_notes marks them. Each note carries autopilot, the value to create its tasks with.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -1788,28 +1844,6 @@
       "required": [
         "task_id",
         "depends_on"
-      ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "remove_guideline",
-    "description": "Remove a guideline, e.g. a memory that no longer holds. Do not remove a rule unless the user asks. A global guideline (workspaceId null) is refused: only the owner removes it, in Settings > Global guidelines of the Toodo app. Returns the guideline as it was.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "description": "The guideline, as in get_guidelines.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string"
-          ]
-        }
-      },
-      "required": [
-        "id"
       ],
       "type": "object"
     }
@@ -1977,14 +2011,33 @@
               "type": "string"
             },
             "options": {
-              "description": "1 to 9 options, each one line of up to 200 characters; answers choose them by number from 1.",
+              "description": "Up to 9 options, each one line of up to 8000 characters; answers choose them by number from 1. An item may have no options when it takes a text answer: give `[]` with `allow_text` true and no `recommend`.",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
+            "one_time": {
+              "default": false,
+              "description": "true asks for a one-time value such as a login code, never a password or key: only on an item with no options. The value is in no draft or message text, and the submission holds it only until the form closes.",
+              "type": "boolean"
+            },
+            "option_descriptions": {
+              "default": null,
+              "description": "A description shown under each option: one entry per option, in the order of `options`, each up to 8000 characters or null for an option without one. Omit it when no option has a description.",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "question": {
-              "description": "Up to 300 characters.",
+              "description": "Up to 8000 characters.",
               "type": "string"
             },
             "recommend": {
@@ -2063,7 +2116,7 @@
             }
           ],
           "default": null,
-          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}]} (choice numbered from 1, or text); a later submission corrects it. Close the form with close_chat_actions once you acted on the answers."
+          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}], note} (choice numbered from 1, or text; note is what the person added to the whole submission, or null); a later submission corrects it. A submission with no answers means the person closed the form without answering; it is closed then. Close the form with close_chat_actions once you acted on the answers."
         },
         "handles": {
           "default": [],
@@ -2093,7 +2146,7 @@
   },
   {
     "name": "report_blocker",
-    "description": "Record on a task's history what blocks the work on it and what is needed to continue. Does not change the task's status. Returns a receipt {id, status, ready, noteId, at} of the note, where noteId is its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
+    "description": "Record on a task's history what blocks the work on it and what is needed to continue. Does not change the task's status. The blocker stays open until close_note resolves it or the task starts, resumes, or finishes. Returns a receipt {id, status, ready, noteId, at, note} of the note: note is {id, closedAt, closedBy, closedNote}, whose note.id close_note and supersedes take, while noteId is only its position in the task's notes (from 0, oldest first); pass verbose true for the whole task with its notes instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2142,7 +2195,7 @@
         },
         "note": {
           "default": null,
-          "description": "Why the work continues, in GitHub-flavored Markdown; recorded as a progress note.",
+          "description": "Why the work continues, in GitHub-flavored Markdown; recorded in the status history.",
           "type": [
             "string",
             "null"
@@ -2164,7 +2217,7 @@
   },
   {
     "name": "review_report",
-    "description": "Render the review of a period across all workspaces (or one workspace or label) as Markdown (the default) or CSV, the same report the Toodo app's Review exports: a summary of outcomes, durations, plan vs actual, late tasks, a Year in review for a year, and each task under its outcome with its pull request and notes. period is week (from its Monday, or from from), month, quarter, year, or custom (from and to, both included); date (YYYY-MM-DD) picks the period containing that day, today when omitted. Days and times are in time_zone (IANA, e.g. Europe/Berlin), the server's when omitted. e.g. {\"period\": \"week\"} or {\"period\": \"year\", \"date\": \"2026-01-01\", \"format\": \"csv\"}. Returns {fileName, mediaType, from, to, contents}.",
+    "description": "Render the review of a period across all workspaces (or one workspace or label) as Markdown (the default) or CSV, the same report the Toodo app's Review exports: the summary saved of the period when it has one, a summary of outcomes, durations, plan vs actual, late tasks, a Year in review for a year, and each task under its outcome with its conclusion (the first sentence of its completion note), pull request, and notes. period is week (from its Monday, or from from), month, quarter, year, or custom (from and to, both included); date (YYYY-MM-DD) picks the period containing that day, today when omitted. Days and times are in time_zone (IANA, e.g. Europe/Berlin), the server's when omitted. e.g. {\"period\": \"week\"} or {\"period\": \"year\", \"date\": \"2026-01-01\", \"format\": \"csv\"}. To summarize a period, read format brief, a short Markdown list with the ID, title, and first sentence of the completion note of each task; for a month, a quarter, a year, or over 31 days it has the summaries saved of its weeks (of a year's months first), each line with its tasks, then only the titles of the tasks no summary covers. Returns {fileName, mediaType, from, to, contents}.",
     "inputSchema": {
       "$defs": {
         "ReportFormat": {
@@ -2173,6 +2226,11 @@
             {
               "const": "markdown",
               "description": "Markdown, for pasting into a status update or a year-end report.",
+              "type": "string"
+            },
+            {
+              "const": "brief",
+              "description": "Markdown for summarizing the period: the ID, title, and first sentence of the\ncompletion note of each task, and the time of the records.",
               "type": "string"
             },
             {
@@ -2232,7 +2290,7 @@
               "type": "null"
             }
           ],
-          "description": "markdown when omitted, or csv."
+          "description": "markdown when omitted, brief, or csv."
         },
         "from": {
           "description": "The first day as `YYYY-MM-DD`: required for custom, any first day of a week.",
@@ -2278,6 +2336,164 @@
       },
       "required": [
         "period"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "save_review_summary",
+    "description": "Save the summary of a period in the server's review time zone, for a workspace or all of them, in place of the one it has. Read review_report with format brief first, and name for every line and topic the tasks it rests on. e.g. {\"period\": \"week\", \"from\": \"2026-11-02\", \"workspace_id\": 1, \"as_of\": 1794190000, \"lines\": [{\"text\": \"Sign-in works on phones.\", \"task_ids\": [12, 15]}, {\"text\": \"Nothing is left.\", \"nothing_left\": true}], \"topics\": [{\"name\": \"Sign-in\", \"task_ids\": [12, 15]}]}. A summary with a line or topic that names no task, or a task without a milestone in the period, is refused with the reasons, and the saved one stays; only the line saying that nothing is left may name none. Completed tasks you leave out of the topics are listed as otherTaskIds. Returns the summary as get_review_summary does.",
+    "inputSchema": {
+      "$defs": {
+        "ReviewPeriodKind": {
+          "description": "The kind of a reviewed period.",
+          "oneOf": [
+            {
+              "const": "week",
+              "description": "Seven days, from a Monday unless `from` names another first day.",
+              "type": "string"
+            },
+            {
+              "const": "month",
+              "description": "A calendar month.",
+              "type": "string"
+            },
+            {
+              "const": "quarter",
+              "description": "A calendar quarter.",
+              "type": "string"
+            },
+            {
+              "const": "year",
+              "description": "A calendar year.",
+              "type": "string"
+            },
+            {
+              "const": "custom",
+              "description": "The days `from` to `to`, both included.",
+              "type": "string"
+            }
+          ]
+        },
+        "SummaryLine": {
+          "additionalProperties": false,
+          "properties": {
+            "nothing_left": {
+              "default": false,
+              "description": "true for the one line saying that no work is left, which names no tasks.",
+              "type": "boolean"
+            },
+            "task_ids": {
+              "default": [],
+              "description": "The tasks the line rests on, each with a milestone in the period.",
+              "items": {
+                "pattern": "^[0-9]+$",
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "type": "array"
+            },
+            "text": {
+              "description": "One plain sentence.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "SummaryTopic": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "What its tasks have in common, in a few words.",
+              "type": "string"
+            },
+            "task_ids": {
+              "description": "Its tasks, each with a milestone in the period and in no other topic.",
+              "items": {
+                "pattern": "^[0-9]+$",
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "task_ids"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "description": "When the records you read were current, in Unix seconds: the \"Records as of\" time of\nreview_report format brief. Tasks completed or reopened after it are counted as changed\nsince; now when omitted.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "date": {
+          "description": "A day inside the period as `YYYY-MM-DD`, for any period but custom; today when\nneither date nor from is given.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The first day as `YYYY-MM-DD`: required for custom, any first day of a week.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period": {
+          "$ref": "#/$defs/ReviewPeriodKind",
+          "description": "week (seven days from a Monday, or from `from`), month, quarter, year, or custom\n(`from` to `to`)."
+        },
+        "to": {
+          "description": "The last day of a custom period as `YYYY-MM-DD`, included.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace_id": {
+          "description": "The summary of this workspace; the one of all workspaces when omitted.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "description": "The summary, a sentence or two per line.",
+          "items": {
+            "$ref": "#/$defs/SummaryLine"
+          },
+          "type": "array"
+        },
+        "topics": {
+          "default": [],
+          "description": "The tasks of the period by topic.",
+          "items": {
+            "$ref": "#/$defs/SummaryTopic"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "period",
+        "lines"
       ],
       "type": "object"
     }
@@ -2332,7 +2548,7 @@
   },
   {
     "name": "search_tasks",
-    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Tasks containing every word come first; when fewer than the limit do, tasks containing at least half of the words follow, those containing more words first. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject, then get_task to read what was decided. Each result lists its depends_on, dependents, and related task IDs.",
+    "description": "Search tasks of all workspaces (or one) by words in their title, conclusion (completion note), decisions, description, criteria, notes, refs, and documents, or only in the fields you name, best match first. Tasks whose own text, besides criteria, has every word come first; when fewer than the limit do, tasks with some of the words in their text and documents together follow, those with most of the words, rarer words, words in the title, and words close together first; words only in a document or in the criteria count less. A Korean word also matches without its ending and, next to other words, by its first two syllables. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Search in the language the tasks are written in: words of another language do not find them. Use it before planning or create_task to find earlier tasks on the same subject. Replies {\"tasks\": [...], \"omitted\": [...]}. Each task lists its dependsOn, dependents, and related task IDs, its lane: and pr: refs (get_task has all its refs), and has excerpt, up to 200 characters of its text, without the title repeated at its start: with from completionNote, the start of its conclusion; for a task without one, the part of a note (from decision, progress, or blocker) or of the description that matches the query, or the start of its newest note or description when only its title or refs match. match is the passage of the task's own text that has the words its title and excerpt do not show, with from naming it: decision (one in force, or a closed one when it is found in the notes), progress, blocker, description, criterion, or completionNote; it is null when they show every word its text has, or when the reply has no room for it: without fields, the best tasks get theirs first while the reply stays under 6,000 characters. When a document has words of the query that the task's own text lacks, document gives its id, its name, and text, the passage with those words (get_task_document reads it whole by that id); otherwise it is null. An excerpt only tells whether a task matters: call get_task_context on those that do before you rely on them, for the conclusion and the decisions in force. The reply is at most 20,000 characters; omitted lists the IDs of the found tasks that did not fit, to read with get_task or to find with a narrower query.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -2348,8 +2564,29 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "fields": {
+          "description": "Only these fields, e.g. [\"conclusion\", \"decisions\"] for what was decided or\n[\"documents\"] for reports; every field when omitted. decisions are those in force;\nwithdrawn and replaced ones and the server's own notes are in notes.",
+          "items": {
+            "enum": [
+              "title",
+              "conclusion",
+              "decisions",
+              "description",
+              "criteria",
+              "notes",
+              "refs",
+              "documents"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "limit": {
-          "description": "At most this many results, best match first: 20 when omitted, at most 100; 0\nreturns none.",
+          "description": "At most this many results, best match first: 10 when omitted, at most 100; 0\nreturns none. A higher limit does not lengthen the reply past its 20,000 characters.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2358,7 +2595,7 @@
           ]
         },
         "query": {
-          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Tasks containing every word in\ntheir title, description, notes, completion note, branch, refs, or pull request come first;\nwhen fewer than the limit do, tasks containing at least half of the words follow, those\ncontaining more words first. Words match as case-insensitive substrings and are taken\nliterally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
+          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Tasks containing every word in\ntheir own text (the searched fields besides criteria and documents) come first;\nwhen fewer than the limit do, tasks containing some of the words follow, those with\nrarer words and words in the title first. Words match as case-insensitive substrings and are taken\nliterally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
           "type": "string"
         },
         "status": {
@@ -2428,7 +2665,7 @@
   },
   {
     "name": "start_task",
-    "description": "Record the start of a ready planned task: move it to in_progress, record reason in its status history, and append refs. Unfinished prerequisites must be completed with complete_task first. The reply is a receipt {id, status, ready, guidelines}, where guidelines are the global guidelines and those of the task's workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before you work. Pass verbose true for the whole task with its guidelines instead.",
+    "description": "Record the start of a ready planned task: move it to in_progress, record reason in its status history, and append refs. Unfinished prerequisites must be completed with complete_task first. The reply is a receipt {id, status, ready}. Pass verbose true for the whole task instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2493,7 +2730,7 @@
   },
   {
     "name": "take_pending",
-    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token. ids takes only those messages, e.g. the ones peek_pending returned.",
+    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; formOf.note, what the person added to the whole submission, or null; the body sums them up); a later one corrects it. A message with replyTo replies to an earlier one in its place (replyTo.messageId; replyTo.original, its author and body, or null once it was deleted). Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token. ids takes only those messages, e.g. the ones peek_pending returned.",
     "inputSchema": {
       "properties": {
         "ids": {
@@ -2508,88 +2745,6 @@
           "type": "array"
         }
       },
-      "type": "object"
-    }
-  },
-  {
-    "name": "take_sticky_notes",
-    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. A note the owner answered comes back with question, answer, and answeredAt. Register each as tasks, created with the note's autopilot value, or ask about it with ask_sticky_note, then close it with close_sticky_note.",
-    "inputSchema": {
-      "properties": {},
-      "type": "object"
-    }
-  },
-  {
-    "name": "update_guideline",
-    "description": "Change the supplied kind, body, and effect of a guideline, keeping omitted values. Update a memory that became wrong or incomplete; do not rewrite a rule unless the user asks. When you finish a task, rate each memory that bore on the work with effect helped, no_effect, or harmful, e.g. {\"id\": 7, \"effect\": \"helped\"}; a memory rated no_effect or harmful is no longer handed to agents with tasks, so rewrite it (and rate it again) or remove it with remove_guideline. Rules are never rated: an effect other than unrated on a rule is refused. A global guideline (workspaceId null) is refused: only the owner changes it, in Settings > Global guidelines of the Toodo app. Returns the guideline.",
-    "inputSchema": {
-      "$defs": {
-        "GuidelineEffect": {
-          "description": "How a memory bore on the work it was handed with, as an agent rated it: `unrated` until\nthen, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed\nto agents with their tasks.",
-          "enum": [
-            "unrated",
-            "helped",
-            "no_effect",
-            "harmful"
-          ],
-          "type": "string"
-        },
-        "GuidelineKind": {
-          "description": "What a workspace guideline records: a `rule` the owner sets for agents to follow, or\na `memory`, a durable lesson or fact recorded for the workspace.",
-          "enum": [
-            "rule",
-            "memory"
-          ],
-          "type": "string"
-        }
-      },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "additionalProperties": false,
-      "properties": {
-        "body": {
-          "default": null,
-          "description": "The new Markdown body, at most 4000 characters; unchanged when omitted.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "effect": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GuidelineEffect"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The memory's new effect; unchanged when omitted, and unrated for a rule."
-        },
-        "id": {
-          "description": "The guideline, as in get_guidelines.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string"
-          ]
-        },
-        "kind": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GuidelineKind"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The new kind; unchanged when omitted."
-        }
-      },
-      "required": [
-        "id"
-      ],
       "type": "object"
     }
   },

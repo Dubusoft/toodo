@@ -1,5 +1,6 @@
 import { fill, useMessages } from "@/lib/i18n";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { reachability, subscribeReachability } from "@/web/connection";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -12,13 +13,14 @@ import { escapeCloses } from "@/components/workspace-list";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { DetailsSheet } from "@/components/details-sheet";
 import { errorMessage } from "@/lib/error-messages";
-import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
+import type { Task, TaskDocument, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
 import {
   useDeleteDoneTasks,
   useDoneTaskCount,
   useOlderTasksWhileShown,
   useRecentlyCompleted,
   useTaskSearch,
+  useRelatedIds,
   useTasks,
   useWorkspaces,
 } from "@/lib/queries";
@@ -49,9 +51,9 @@ import {
 } from "@/components/task-common";
 import { ListTaskGraph, TaskRow } from "@/components/task-row";
 import { useDoriConnected } from "@/components/dori-config-panel";
-import { TaskWithLane } from "@/components/lane-view";
+import { TaskWithLane } from "@/components/task-with-lane";
+import { OpenLaneButton, OpenLaneNote } from "@/components/open-lane";
 import { WorkspaceDetails } from "@/components/workspace-settings";
-import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
 import { TimelineSkeleton } from "@/components/timeline-skeleton";
@@ -65,6 +67,9 @@ const TaskGraph = lazy(() => loadTaskGraph().then((module) => ({ default: module
 // The details sheet and the sections only it shows load when a task is first opened.
 const TaskDetailsSheet = lazy(() =>
   import("@/components/task-details").then((module) => ({ default: module.TaskDetailsSheet })),
+);
+const TaskDocumentViewer = lazy(() =>
+  import("@/components/task-details").then((module) => ({ default: module.TaskDocumentViewer })),
 );
 
 /**
@@ -199,7 +204,17 @@ export function TaskList({
   // older than the loaded pages; the filter below still decides which of them the views show. Until the server answers
   // for a new text, an empty result says the search goes on rather than that nothing matches.
   const search = useTaskSearch(taskFilter.query);
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data ?? [])]);
+  const connection = useSyncExternalStore(subscribeReachability, reachability);
+  // During debounce and while placeholder data stands, the IDs still belong to the previous query.
+  const serverHits =
+    connection === "reachable" && search.isSuccess && !search.searching && !search.isPlaceholderData && !search.isPaused
+      ? search.data
+      : undefined;
+  const serverIds = useMemo(() => serverHits && new Set(serverHits.ids), [serverHits]);
+  // The document a search result opened, read over the list so closing it returns to the results.
+  const [readDocument, setReadDocument] = useState<TaskDocument | null>(null);
+  const related = useRelatedIds(detailId);
+  const allTasks = useTasks([shownTask?.id, detailId, ...related, taskNumber(taskFilter.query), ...(search.data?.ids ?? [])]);
   // A list narrowed to finished statuses alone shows the latest completions first, so it loads every task completed
   // lately, also those older than the loaded pages. A workspace only has the list.
   const byCompletion =
@@ -287,7 +302,7 @@ export function TaskList({
       task !== numbered &&
       (!narrowable || filter === null || task.workspaceId === filter) &&
       !(hidesFinished && finished(task)) &&
-      matchesFilter(task, activeFilter, context.byId),
+      matchesFilter(task, activeFilter, context.byId, serverIds),
   );
   const detailsOpen = detailId !== null && context.byId.has(detailId);
   // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
@@ -331,7 +346,7 @@ export function TaskList({
       return;
     }
     const now: ShownFilters = { workspace: timelineWorkspace, filter: taskFilter, finished: showFinished };
-    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId) ? taskFilter : emptyTaskFilter;
+    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId, serverIds) ? taskFilter : emptyTaskFilter;
     const next: ShownFilters = {
       workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
       filter: nextFilter,
@@ -421,11 +436,17 @@ export function TaskList({
       )}
     >
       <header className={cn("flex flex-col max-md:gap-2", showTimeline && clearOfDetails)}>
-        <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
-          {workspace ? breakAtHyphens(workspace.name) : m.tasks.allWorkspaces}
-        </h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2 id="tasks-heading" className="min-w-0 break-words-keep text-xl font-semibold tracking-tight">
+            {workspace ? breakAtHyphens(workspace.name) : m.tasks.allWorkspaces}
+          </h2>
+          {workspace && <OpenLaneButton workspaces={[workspace]} />}
+        </div>
         {workspace ? (
-          <WorkspaceDetails key={workspace.id} workspace={workspace} />
+          <>
+            <OpenLaneNote workspace={workspace.id} />
+            <WorkspaceDetails key={workspace.id} workspace={workspace} />
+          </>
         ) : (
           // The hint keeps to one line beside an open details sheet: wrapping in the narrowed view, it would push
           // the row just opened down from under the pointer.
@@ -434,8 +455,6 @@ export function TaskList({
           </p>
         )}
       </header>
-
-      {workspace && <Guidelines key={workspace.id} scope={workspace} />}
 
       {workspace && onDraftChange && <NewTaskForm workspace={workspace} draft={draft} onChange={onDraftChange} />}
 
@@ -555,15 +574,14 @@ export function TaskList({
                 <PlanView tasks={timelineTasks} shownId={detailsOpen ? detailId : null} onShowTask={setDetailId} />
               </>
             ) : (
-            // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
-            // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            // On a phone the top margin leaves the filter row and Done toggle their full 44px touch areas.
             // Below `xl` the rows keep their width under an open details sheet, as they do below `lg`: kept clear,
             // they would narrow to a few hundred pixels, wrap again, and move under the pointer that opened it.
             <ListTaskGraph.Provider value={graph}>
             <div
               role="region"
               aria-label={m.tasks.region}
-              className="flex flex-col gap-4 pb-14 max-md:mt-2 lg:max-xl:details-open:-mr-(--details-alone-width,var(--details-width))"
+              className="flex flex-col gap-4 max-md:mt-2 lg:max-xl:details-open:-mr-(--details-alone-width,var(--details-width))"
             >
               {numbered && (
                 <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">
@@ -578,6 +596,8 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null || numbered.workspaceId !== workspace.id}
                       onShowDetails={showDetails}
+                      documentHit={serverHits?.documents[numbered.id]}
+                      onOpenDocument={setReadDocument}
                       selected={numbered.id === detailId}
                     />
                   </ul>
@@ -618,6 +638,8 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null}
                       onShowDetails={showDetails}
+                      documentHit={serverHits?.documents[task.id]}
+                      onOpenDocument={setReadDocument}
                       selected={task.id === detailId}
                     />
                   ))}
@@ -669,6 +691,11 @@ export function TaskList({
             </ErrorBoundary>
           )}
         </>
+      )}
+      {readDocument !== null && (
+        <Suspense fallback={null}>
+          <TaskDocumentViewer document={readDocument} onClose={() => setReadDocument(null)} />
+        </Suspense>
       )}
     </section>
   );

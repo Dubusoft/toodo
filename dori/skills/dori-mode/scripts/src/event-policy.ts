@@ -22,28 +22,32 @@ export type EventPolicy = {
 
 const URGENT_KINDS = [
   "INBOUND", "LANE_NOT_DONE", "LANE_REPORT",
-  // An owner's sticky note for the lead to register as tasks (messenger/toodo-sticky.ts).
-  "STICKY_NOTE",
   // A lane waiting on its agent's on-screen question instead of dori report (ask-user.ts).
   "LANE_ASKING",
   "DEAD_PANE", "UNRECOGNISED_PANE",
-  // An idle lane still silent idleEscalateMin after its first freshness nudge (freshness.ts), then after twice the
-  // previous wait each time; the lane itself keeps getting its scheduled nudges meanwhile.
+  // A failed model call stopped a lane and omo does not go on by itself (runner/model-stop.ts).
+  "LANE_MODEL_STOPPED",
+  // An idle lane silent idleEscalateMin (freshness.ts), then again after twice the previous wait each time.
   "IDLE-ESCALATE",
   // A working lane that drifted: its PR failing CI again and again (drift.ts). No periodic summaries.
   "LANE_DRIFT",
+  // The session of a lane its owner opened could not be recorded in Toodo after every retry (session-record.ts).
+  "LANE_RECORD_FAILED",
   "HOST_GUARD ALERT", "HOST_GUARD CLEAR", "HOST_GUARD OFFLINE", "LAUNCH_READY", "WORKING-WHILE-PAUSED",
   // The supervisor killed or paused something because memory ran critically low; the lead relays it to the owner.
   "HOST_GUARD CRITICAL",
-  "WAIT_DONE", "WAIT_TIMEOUT", "SUPERVISOR_STUCK", "UNREPORTED", "UNRESOLVED",
+  "WAIT_DONE", "WAIT_TIMEOUT", "SUPERVISOR_STUCK", "UNRESOLVED",
   // The lead promised the owner a launch in prose and its turn ended with no dori launch or dori wait (launch-promise.ts).
   "LAUNCH_PROMISE_UNKEPT",
   "LANE_RECOVERY_EXHAUSTED",
   // Sandbox (launch.ts SandboxRefusal): a lane its sandbox refused to relaunch stays down until someone fixes the sandbox,
   // a lane allowed to run unsandboxed (runners.<label>.allowUnsandboxed, or a relaunch recorded without one) runs
   // without isolation, and a sandbox notice that reached no owner chat (sandbox-notice.ts) carries the owner's warning.
+  // A missing agent profile keeps a lane down the same way until runner-config.json has it (launch-profile.ts).
+  // A lane its runner does not know whose new start failed too has no agent (launch.ts startAgainFailedNotice).
   // Other LANE_RECOVERY_ERROR lines stay digest (the default); SANDBOX_NOTICE_FALLBACK did reach the owner and stays digest.
   "LANE_RECOVERY_ERROR * sandbox-missing:", "LANE_RECOVERY_ERROR * sandbox-broken:", "LANE_RECOVERY_ERROR * sandbox-unavailable:",
+  "LANE_RECOVERY_ERROR * agent-profile-missing:", "LANE_RECOVERY_ERROR * start-failed:",
   "SANDBOX_MISSING", "SANDBOX_BROKEN", "SANDBOX_UNAVAILABLE", "SANDBOX_SKIPPED", "SANDBOX_NOTICE_ERROR",
   // Runners: a lane whose runner is gone or unknown, a forged or unauthenticated frame, a backed-up outbox, and a
   // failed runner upgrade need the lead. RUNNER_STALE, RUNNER_UNREACHABLE, RUNNER_RESTARTED, RUNNER_RESTART_FAILED,
@@ -54,6 +58,8 @@ const URGENT_KINDS = [
   "RUNNER_HUB_DISABLED",
   // The restart cap refused to restart a lead that does not take its events (supervise-lead-lifecycle.ts capRefuses).
   "LEAD_UNRESPONSIVE",
+  // A failed model call ended the lead's turn (supervise-lead-lifecycle.ts restartOnModelFailure): it must go on.
+  "LEAD_TURN_FAILED",
   // The lead itself ran a forbidden host command instead of a lane, dori host or dori secret run (lead-commands.ts).
   "LEAD_HOST_COMMAND",
   "WAIT_FAILED", "WAITS_CORRUPT",
@@ -65,19 +71,25 @@ const URGENT_KINDS = [
   "LANE_MESSAGE_UNCONFIRMED", "CI_CONFLICT",
   // The lane closed before confirming an owner message; the lead takes it over.
   "OWNER_MESSAGE_UNDELIVERED",
+  // A lane that continued a closed one ended without its answer in the conversation (continuation-end.ts), or its
+  // conversation did not take the result of its pull request (task-finish.ts resultNotPostedLine).
+  "LANE_ANSWER_MISSING", "LANE_RESULT_NOT_POSTED",
+  // A closed lane suggested follow-up work (done-finish.ts pushFollowUps): only the lead can ask the owner about it.
+  "LANE_FOLLOW_UPS",
   "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK", "OWNER_MESSAGE_HANDOVER",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
-  // one whose follow-up keeps throwing (gh login, GitHub, the state store).
+  // one whose follow-up keeps throwing (GitHub access, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",
   // A lane's done claim wakes the lead when the lane finishes; its window then starts at that delivery (done-flow.ts).
-  // A clean claim the supervisor reports to the owner itself is digest LANE_DONE_AUTO_REPORTED (below); a failed auto
-  // report wakes the lead, with the claim, so it reports the lane itself.
-  "LANE_DONE_CLAIMED", "LANE_AUTO_REPORT_FAILED",
-  // A lane that ended is news the lead acts on: report to the owner, free the slot, finish its Toodo task. That holds for
-  // a close after a claim the lead already received (`LANE_CLOSED <key> closed seen-claim`) too: the lead's task cleanup
-  // waits on the close itself, so it must not sit in the digest. Only a seen-claim close with no task left to finish
-  // (`toodo=done`, `toodo=not-adopted` or `toodo=no-task`, below) is digest; a task it could not finish is TOODO_TASK_NOT_COMPLETED.
-  "LANE_CLOSED", "LANE_AUTO_CLOSED", "CI_MERGED", "TOODO_TASK_NOT_COMPLETED",
+  // A clean claim the supervisor settles itself is digest LANE_DONE_VERIFIED (below).
+  "LANE_DONE_CLAIMED",
+  // A lane that ended is news the lead acts on: free the slot, finish its Toodo task. That holds for a close after a
+  // claim the lead already received (`LANE_CLOSED <key> closed seen-claim`) too: the lead's task cleanup waits on the
+  // close itself, so it must not sit in the digest. Only a seen-claim close with no task left to finish (`toodo=done`,
+  // `toodo=not-adopted` or `toodo=no-task`, below) is digest; a task it could not finish is TOODO_TASK_NOT_COMPLETED. A
+  // lane that stays open for its owner tells the same as LANE_FINISHED once its task is finished (done-finish.ts), and
+  // its later close is digest (`toodo=handed-over`).
+  "LANE_CLOSED", "LANE_FINISHED", "LANE_AUTO_CLOSED", "CI_MERGED", "TOODO_TASK_NOT_COMPLETED",
   // The automatic `dori update --dev` after a merge of dori's own repo failed (update.ts AutoUpdate); its success is digest.
   "AUTO_UPDATE_FAILED",
   // An autopilot lane's close settled its launch attempt: a failed one goes to the owner (never relaunched; the supervisor
@@ -87,15 +99,17 @@ const URGENT_KINDS = [
   "AUTOPILOT_TASK_UNFINISHED",
   // Owner decision answers, stuck posts, and missing threads require the lead to act or check state.
   "OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE",
-  // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and
-  // settles a technical choice itself, since an answer goes straight to the lane.
-  "OWNER_DECISION_OPENED * lane-question",
-  // A direct decision answer whose lane session is gone: the lead takes the answer over (owner-decisions.ts).
+  // A lane question from an older runner or lane CLI that was not posted to the owner (lane-reports.ts): the lane waits
+  // until the lead has it ask again with its question tool.
+  "LANE_QUESTION_NOT_POSTED",
+  // A direct answer to a lane's question that could not be delivered, e.g. its lane session is gone: the lead hands it
+  // over (decision-delivery.ts).
   "DECISION_ANSWER_UNDELIVERED",
   // A direct answer changed or withdrawn after an older revision may have reached the lane, or a different answer button
   // pressed on a question whose answer the lead holds (decision-inbound.ts).
   "DECISION_ANSWER_CORRECTED",
-  // A `dori decision close` whose text could not be typed into the lane that asked (decision-relay.ts): the lead hands it over.
+  // The close of a question the owner dismissed whose text could not be typed into the lane that asked
+  // (decision-relay.ts): the lead hands it over.
   "DECISION_RELAY_FAILED",
   // A report from a closed or unregistered lane: question, blocked and done still need the lead; the rest is digest.
   "LANE_REPORT_LATE * question", "LANE_REPORT_LATE * blocked", "LANE_REPORT_LATE * done",
@@ -117,6 +131,8 @@ const URGENT_KINDS = [
   // invalid output): once per head (id review-stalled:<repo>#<n>@<head>), so a failing or stalled review never waits
   // silently in the digest; later failures of that head stay digest REVIEW_FAILED until REVIEW_ESCALATED.
   "REVIEW_STALLED",
+  // The owner asked for a period's summary in the web app, which waits for it (lead-operations.md, Recap summaries).
+  "REVIEW_SUMMARY_REQUESTED",
 ] as const;
 
 /**
@@ -128,13 +144,11 @@ const URGENT_KINDS = [
 const DIGEST_KINDS = [
   "GH_PR * checks_failing", "GH_PR * conflicting", "LANE_REPORT * milestone", "LANE_REPORT * progress",
   "LANE_REPORT_LATE * milestone", "LANE_REPORT_LATE * progress",
-  // A nudge that could not be typed is the one nudge outcome the lead hears about (the lane may be stuck).
-  "NUDGED * * min silent, delivery failed;",
   "TOODO_TASK_STATUS", "TOODO_TASK_RESYNC",
   // A decision the lead or the supervisor opened (a review limit) is digest: opening it needs no immediate lead action.
+  // A lane's own question (`OWNER_DECISION_OPENED * lane-question`, owner-decisions.ts openedLine) is digest
+  // too: the owner answers it in the lane's thread and the answer goes straight to the lane; the lead relays nothing.
   "OWNER_DECISION_OPENED",
-  // A lane's nonblocking input request (lane-reports.ts): the lane went ahead, so it is news for the lead, not the owner.
-  "LANE_REQUEST_NONBLOCKING",
   // An owner answer routed straight to the lane that asked (decision-inbound.ts): no INBOUND reaches the lead for it.
   "DECISION_ANSWER_DIRECT",
   // A copy of an owner task-thread message already queued to its lane (lane-thread-inbound.ts).
@@ -147,16 +161,16 @@ const DIGEST_KINDS = [
   "WAIT_DONE_DIGEST",
   // The automatic `dori update --dev` finished (update.ts AutoUpdate).
   "AUTO_UPDATE_DONE",
-  // A close after a claim the lead already took, whose Toodo task the supervisor completed and whose report it appended
-  // the merge to (task-finish.ts), or whose lane has no Toodo task: nothing is left for the lead. The report the claim
-  // opened is still owed and comes back as urgent UNREPORTED (lane-outcomes.ts).
+  // A close after a claim the lead already took, whose Toodo task the supervisor completed (task-finish.ts), or
+  // whose lane has no Toodo task: nothing is left for the lead.
   "LANE_CLOSED * closed seen-claim toodo=done", "LANE_CLOSED * closed seen-claim toodo=no-task", "TOODO_TASK_COMPLETED",
+  "LANE_FINISHED * finished seen-claim toodo=done", "LANE_FINISHED * finished seen-claim toodo=not-adopted",
+  "LANE_CLOSED * closed seen-claim toodo=handed-over",
   // The same for an autopilot lane that found nothing to change: its task concluded not adopted and read back.
   "LANE_CLOSED * closed seen-claim toodo=not-adopted", "TOODO_TASK_NOT_ADOPTED",
-  // A clean done claim the supervisor posted to the owner as the lane's report (config autoReport, auto-report.ts): the
-  // lead checks it at its next wake and corrects it with dori reported --append or dori object-done if it must. With
-  // `report=final` (autoReport final) nothing is posted yet: the supervisor posts the result once the PR merges.
-  "LANE_DONE_AUTO_REPORTED",
+  // A clean done claim the supervisor settles itself (done-watch.ts settledAlone): it merges the PR, closes the lane
+  // and finishes the task. The lead objects with dori object-done if it must.
+  "LANE_DONE_VERIFIED",
   // An autopilot lane's done outcome whose task the supervisor completed and read back (task-finish.ts finishedOutcome).
   "AUTOPILOT_LANE_DONE * * * toodo=done:", "AUTOPILOT_LANE_DONE * * * toodo=not-adopted:",
   // Review gate progress the supervisor settles itself (review-gate.ts): a review started, held, passed or went stale,
@@ -169,8 +183,8 @@ const DIGEST_KINDS = [
  * Kinds the supervisor settles or that need no lead action: journaled and counted, never delivered. A lane PR's routine
  * states (the lane and CI follow-up act on them; a merged one is read back as MERGE_VERIFIED, or urgent MERGE_UNVERIFIED),
  * runner link states (a runner owning open lanes wakes the lead as urgent HOST_GUARD OFFLINE or LANE_RUNNER_LOST), a
- * nudge that reached the lane, and the Toodo moves that only queue or start a task (the
- * lead makes most of them itself). LANE_FINISH_NOTICE is kept only for old journals of the removed lane-finish line.
+ * and the Toodo moves that only queue or start a task (the lead makes most of them itself). LANE_FINISH_NOTICE and
+ * NUDGED are kept only for old journals of the removed lane-finish line and freshness nudge.
  */
 const ENGINE_KINDS = [
   "OWNER_QUESTION_ASSIGNED", "OWNER_QUESTION_LATE_ANSWER",
@@ -179,9 +193,11 @@ const ENGINE_KINDS = [
   "LANE_REPORT * progress (c)", "LANE_REPORT * milestone (c)",
   "GH_PR * opened", "GH_PR * updated", "GH_PR * checks_green", "GH_PR * merged", "MERGE_VERIFIED",
   "RUNNER_STALE", "RUNNER_UNREACHABLE", "RUNNER_UNAVAILABLE", "RUNNER_OFFLINE",
-  "NUDGED", "GOAL_RESUMED",
+  "GOAL_RESUMED",
+  // The session of a lane its owner opened was recorded in Toodo (session-record.ts).
+  "LANE_RECORDED",
   "TOODO_TASK_STATUS * new->planned", "TOODO_TASK_STATUS * planned->in_progress",
-  "LANE_FINISH_NOTICE",
+  "LANE_FINISH_NOTICE", "NUDGED",
   // A met wait registered with --on-success silent (waits.ts).
   "WAIT_DONE_SILENT",
 ] as const;
@@ -195,8 +211,8 @@ export const DEFAULT_EVENT_POLICY: EventPolicy = {
   ]),
 };
 
-/** The owner's chat messages and sticky notes reach the lead through its journal: they may only be lead classes. */
-const LEAD_ONLY_KINDS = ["INBOUND", "STICKY_NOTE"];
+/** The owner's chat messages reach the lead through its journal: they may only be lead classes. */
+const LEAD_ONLY_KINDS = ["INBOUND"];
 
 export class EventPolicyError extends Error {}
 

@@ -130,7 +130,7 @@ machine's registrations off with it:
   again tries once more. A later `toodo init` needs `toodo remote connect` (one approval)
   to turn remote access on again.
 - **A Dori runner installed on this machine.** This is a runner that a supervisor added
-  with Settings > Dori or `dori runner install`. It runs as the systemd user
+  with Settings > Agent or `dori runner install`. It runs as the systemd user
   unit `dori-runner.service`, the launchd agent `com.dori.runner`, or a process in an hc
   terminal. The command stops it and removes the unit or agent, signs the runner's link out
   of toodo.dev, and deletes the runner dir (`~/.toodo/runner`). The supervisor that added this machine still
@@ -242,7 +242,9 @@ reverse proxy or the relay is refused whatever token it carries.
 
 Dori is part of every Toodo install. A release carries Dori's source in `dori-src/`, and
 `toodo init` (which install.sh and npx run) sets Dori up from it with no option to leave it
-out. Setting Dori up needs git and:
+out. Setting Dori up needs git and the steps below. For GitHub work, the Toodo host also needs the
+`gh` CLI signed in (`gh auth login`, `gh auth setup-git`), and each other machine that runs lanes needs
+git and gh sign-ins for GitHub; the toodo.dev GitHub App only delivers webhooks. The setup:
 
 - installs bun of the version the `toodo` binary embeds into `~/.local/lib/toodo-bun`,
   checked against the `SHASUMS256.txt` of bun's release: Dori's CLI runs on it;
@@ -262,10 +264,10 @@ opens on the same machine run in PowerShell hc terminals; Windows has no lane sa
 those lanes run without one and each launch says `SANDBOX_SKIPPED`.
 
 Dori talks to the server on `127.0.0.1:47616` with the tokens of the default data directory,
-so keep both. Sign in an AI account in Settings > Dori, then write to Dori
+so keep both. Sign in an AI account in Settings > Agent, then write to Dori
 in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and exits 1;
 until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
-remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
+remote access with the supervisor off, and Settings > Agent shows how to finish.
 `dori update` is the internal command that `toodo update` and auto-update run. On a release install it installs the newest release with its install.sh, or on
 Windows its install.ps1 in Windows PowerShell (`--dev` takes prereleases too); installed with npm (the global `@dubusoft/toodo` is the
 version the release runs), it runs `npm install -g @dubusoft/toodo@<version>` of the
@@ -322,6 +324,7 @@ bun host/src/main.ts     # a checkout
 | `TOODO_CHAT_AGENT_NAME` | `Dori` | Name the chat shows for the agent connected over MCP (see [Chat](#chat)) |
 | `TOODO_CHAT_AGENT_AVATAR` | none | Avatar of that agent: an `https:` URL, or a path on the server such as `/avatar.png` |
 | `TOODO_PASSWORD_OVER_HTTP` | `private` | Whether the server password is taken over plain HTTP from a private network: `private`, or `off` for HTTPS and this machine only (see [Devices](#devices)) |
+| `TOODO_COPY_ATTACHMENTS` | `on` | Whether the text attachments of tasks are copied into documents on start: `on` or `off` (see [Chat](#chat), Task attachments) |
 
 On first start the data directory gets two access tokens:
 
@@ -368,14 +371,19 @@ directory stay there and are no longer listed. There are three kinds:
   the newest 7 kept).
 - `toodo-pre-restore-<time>.sqlite3`: right before a restore or an import replaces or
   adds data.
-- `toodo-pre-migration-<time>.sqlite3`: on start, right before a newer version migrates
-  the database to its schema. If this backup cannot be written, the server does not start
-  and leaves the database unchanged; its error names the directory to fix. When the
+- `toodo-pre-migration-v<version>-<time>.sqlite3`: on start or import, right before a newer
+  version migrates the database from schema `<version>` to its own. The newest 3 of each of the
+  latest 3 schema versions are kept, so a migration that fails on every start neither fills
+  the disk nor pushes out the state from before it. If this backup cannot be written, the
+  server does not start and leaves the database unchanged; its error names the directory to
+  fix. The migration is one-way: to go back to the older server, put this backup in place by
+  hand, which loses what was written after it. When the
   database itself is damaged, restore a backup by hand; see
   [Troubleshooting](troubleshooting.md#the-server-does-not-start-restore-a-backup-by-hand).
 
 Each backup is a `VACUUM INTO` snapshot that must pass `PRAGMA integrity_check` before it
-takes its name; a damaged one is deleted. Automatic backups and exports read the
+takes its name; a damaged one is deleted. Until then its name ends in `.partial`, so one cut
+short by a crash is never taken for a backup. Automatic backups and exports read the
 database through a connection of their own, so requests keep being served while they
 run. When an automatic backup fails, the account button and *Settings > Backup & restore* say so,
 with the reason, until one succeeds again.
@@ -389,13 +397,13 @@ toodo-server import FILE
 adds the data of another Toodo database, such as a Windows desktop app's (see
 [migrate-desktop-data.md](migrate-desktop-data.md)), to the data in `TOODO_DATA_DIR`, then
 exits. It imports workspaces, tasks (with dependencies, status history, commit records,
-notes, related links, criteria, pull request snapshots, and workspace guidelines) in one
+notes, related links, criteria, and pull request snapshots) in one
 transaction, after writing a pre-restore backup into `<data>/backups/`. Devices, push
-subscriptions, connected OAuth apps, settings, saved reviews, chat messages, and global
-guidelines (those with no workspace) are not imported, so the other server's global
-guidelines never mix with this one's. A full backup and restore keeps them. Records of the removed execution backend (herdr workspaces, runs, machine
-settings) are not imported either. The file is checked and migrated to the latest
-schema in memory first; a newer schema than the server's is refused, as is a file whose
+subscriptions, connected OAuth apps, settings, saved reviews, review summaries, and chat messages
+are not imported. Records of the removed execution backend (herdr workspaces, runs, machine
+settings) are not imported either. The import also leaves out the rows of the unused
+`workspace_guidelines` table, while a full backup and restore keeps them. The file is checked and
+migrated to the latest schema in memory first; a newer schema than the server's is refused, as is a file whose
 live tasks have dependencies that loop, and the file itself is never modified.
 
 Imported IDs go after every ID the server has used: task #N becomes #(N + offset), and the
@@ -610,7 +618,7 @@ belong to the device, beside its subscription, so a phone and a laptop each choo
 
 | Section | Setting | Notifications | New devices |
 | --- | --- | --- | --- |
-| Chat | Important messages | The agent posted a message that waits on you: one with choices to pick from, or one in a thread waiting for your answer; or a thread started waiting for your answer, such as a request without choices | On |
+| Chat | Important messages | The agent posted a message that waits on you: one with choices to pick from or a form, or one in a thread waiting for your answer; or a thread started waiting for your answer, such as a request without choices | On |
 | Chat | All chat messages | The agent posted any message, important ones included | On |
 | Tasks | Task started | A task moved to `in_progress` | Off |
 | Tasks | Task awaiting completion | A task moved to `in_review`, so its work awaits review and completion | On |
@@ -638,6 +646,11 @@ seconds), however long that takes, unless you read the message in the meantime. 
 notifications never wait. A browser signed in without a device of its own counts as another device for every
 device. The server keeps this in memory: after a restart every device gets its
 notifications until the apps report again, and stopping the server sends what still waits.
+
+A notification of a question waiting on you leaves your devices once it is answered on any of them, cancelled, or
+closed by the agent. The Android app removes it on a silent signal. The iOS app and browsers remove it while the app is
+open, when it starts, comes back, or sees the change (`POST /api/push/settled`). The desktop app's notifications stay.
+See [Clearing Finished Decisions](push-gateway.md#clearing-finished-decisions).
 
 Subscriptions belong to devices. A browser still using the shared `web-token` must sign
 out and sign in again by command before enabling notifications. Revoking a device ends its subscription, a device
@@ -712,40 +725,45 @@ names the instance in `serverInfo.title`.
 
 ### Agent MCP Tools
 
-The MCP server has 44 tools:
+The MCP server has 57 tools:
 
 - Skill: `read_toodo_skill`.
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
   `archive_workspace`.
-- Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `current_task` (finds a task by
-  one of its refs, such as `lane:search`). `list_tasks` replies `{ "tasks": [...], "more" }`,
+- Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `get_task_context`, `current_task`
+  (finds a task by one of its refs, such as `lane:search`). `get_task_context` replies with
+  [what still holds of a task](agents.md#following-progress) in at most `limit` characters of
+  JSON (8,000 when omitted, 2,000 to 24,000); web clients, including read-only devices, call
+  it with the same `id` and `limit`. `list_tasks` replies `{ "tasks": [...], "more" }`,
   at most `limit` tasks (50 when omitted), with `more` true when the limit left matching
   tasks out. Each task carries `ready`, `blockedBy`, `dependents`, `dependentCount` (the
   unfinished tasks waiting on it, directly or not), and `unblocksDue` (the nearest due
   date among them). `order` is `id` (the default: the newest matches by ascending ID),
   `unblocks` (what to start next: work due soonest freed first, then the most tasks
   freed), or `due` (the task's own due date, none last); `brief: true` lists only the
-  fields needed to choose, with links as IDs.
+  fields needed to choose, with links as IDs. `search_tasks` replies
+  `{ "tasks": [...], "omitted": [...] }` in at most 20,000 characters: each task carries an
+  `excerpt` of its conclusion or of the text that matched, the `match` (`from` and `text`)
+  that its title and excerpt do not show, and, when only a document of it has some of the
+  words, that `document` (`id`, `name`, and the passage as `text`); `omitted` lists the IDs
+  of the tasks that did not fit. `fields` limits the search to parts of a task, e.g.
+  `["conclusion", "decisions"]`.
+- Task outputs: `attach_to_task` for files, `put_task_document` and `get_task_document`
+  for [long texts](agents.md#closing-out). MCP and web `get_task` include `documents`
+  without bodies. Web clients, including read-only devices, can call `list_task_documents`
+  with `taskId` and `get_task_document` with `id`, `offset` and `limit`. Only a new
+  document or changed body triggers `tasks-changed`.
 - Planning: `create_task`, `create_plan`, `update_task`, `move_task`, `add_dependency`,
   `remove_dependency`, `add_related`, `remove_related`, `add_criterion`,
   `remove_criterion`.
-- Recording work: `start_task`, `add_progress_note`, `report_blocker`, `check_criterion`,
+- Recording work: `start_task`, `add_progress_note`, `report_blocker`, `close_note`, `check_criterion`,
   `pause_task`, `resume_task`, `wait_task`, `end_wait`, `complete_task`, `conclude_task`,
   `reopen_task`, `delete_task`, `delete_done_tasks`.
-- Guidelines: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
-  `get_guidelines` takes exactly one of `{"scope": "global"}`, which replies
-  `{ "workspace": null, "guidelines": [...] }` with the global guidelines, and
-  `{"workspace_id": N}`, which replies with the workspace and its effective list: the
-  global guidelines with `workspaceId: null`, then the workspace's own. Sending both or
-  neither is refused. Agents can't write global guidelines: `add_guideline` needs a
-  `workspace_id`, and `update_guideline` or `remove_guideline` on a global guideline's id
-  is refused with code `rejected`. The owner edits them in Settings > AI guidelines.
-- Review: `review_report`.
+- Review: `review_report`, `get_review_summary`, `save_review_summary`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
-  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
+  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`,
+  `set_form_notice`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
-- Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
-  `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `ask_sticky_note`, `close_sticky_note`.
 
 Two of them help an agent wire a plan:
 
@@ -763,13 +781,15 @@ task's fields, criteria, notes, or status reply with a small receipt rather than
 task: `{ "id", "status", "ready" }` of the task, `ready` computed as `list_tasks` computes
 it, plus what the call changed:
 
-- `add_progress_note`, `report_blocker`: `noteId` and `at` of the note added. Notes have no
-  ID of their own, so `noteId` is the note's position in the task's `notes` (from 0,
-  oldest first).
+- `add_progress_note`, `report_blocker`, `close_note`: `at` and `note` of the note added or
+  closed, with `note` its `{ "id", "closedAt", "closedBy", "closedNote" }`. `close_note` and
+  `supersedes` take `note.id`. `noteId` is only the note's position in the task's `notes` (from
+  0, oldest first). A repeated `effect_key` adds nothing and replies with the stored note and
+  `replayed: true`.
 - `add_criterion`, `check_criterion`: `criterionId` and `state` of the new or checked
   criterion; `remove_criterion`: `criterionId` of the removed one.
-- `update_task`, `pause_task`, `end_wait`, `resume_task`: nothing more; `wait_task` adds
-  `wait`, `complete_task` adds `resolution`, and `start_task` adds `guidelines`.
+- `update_task`, `start_task`, `pause_task`, `end_wait`, `resume_task`: nothing more;
+  `wait_task` adds `wait`, and `complete_task` adds `resolution`.
 - `update_task`, `add_criterion`, `remove_criterion` also add `notice`, a string, when the
   call changed the task's criteria but not its description. It tells the agent to reread the
   description and drop the instructions, comparisons, and output paths the new criteria no
@@ -826,9 +846,8 @@ its conversation. A task has one thread: opening a second one
 for it, or linking it to another thread, is refused. The chat's list shows the channels
 alone, in the order people set by dragging them: a topic gets a channel of its own, which
 people delete once it is over. The chat lists no threads. A task's thread shows in the
-task's details; a thread that follows no task (a sticky note's question, or one from an
-earlier version) opens in the chat only from where it is asked about: the Decision mark,
-Needs attention, the sticky note, a notification, a link, or a search hit. Each channel and
+task's details; a thread that follows no task (one from an earlier version) opens in the
+chat only from where it is asked about: the Decision mark, Needs attention, a notification, a link, or a search hit. Each channel and
 thread keeps how far people read it. A channel counts its own messages, which opening it
 reaches; the round button adds up the channels' counts only, so a thread the chat does not
 list never keeps it up.
@@ -840,6 +859,14 @@ leaves it open, unless the same edit clears the wait, and marking a closed threa
 reopens it.
 Earlier versions could also archive a thread; such threads became closed, read up to
 their latest message.
+
+**Replies.** A message's menu (its "More" button, a right-click, or a long-press on a touch
+screen) has Copy and, where a message can be sent, Reply, which quotes the message above the
+input until the reply is sent or cancelled. The reply shows the quote above its own text, and
+a press on it moves to the original. It carries `replyTo: { messageId, original }`, where
+`original` is the `author` and `body` of the message it answers, or `null` once that message
+was deleted; the reply itself stays and still reaches the agent. A reply goes to the channel
+or thread its original is in.
 
 An agent works through the chat tools:
 
@@ -857,12 +884,9 @@ Each message carries its `channelId` and `threadId`. `list_chat` lists the lates
 with their receipts, of every place or only of `channel_id` (the channel itself) or
 `thread_id`, and `before` pages back. `list_channels` lists the channels with `push` and
 `unread`, and `create_channel` adds one. `create_thread` opens the thread of `task_id` in
-channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first); a
-sticky note is asked about on the board instead (see [Sticky notes](#sticky-notes));
+channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first);
 `list_threads` lists threads by `channel_id` or `task_id` with their `status`, `closedAt`,
-`lastMessage`, `awaitingAt`, `awaitingQuestion`, and `stickyNoteId` (the note asked about in
-a thread before questions moved to the board); and
-`update_thread` changes a
+`lastMessage`, `awaitingAt`, and `awaitingQuestion`; and `update_thread` changes a
 thread's `title`, its task (`task_id`, or `unlink_task`), its `status`, or its waiting
 state (`awaiting`). Set `awaiting: true` while the agent waits for an answer, such as a
 decision or a request: the first waiting time is kept in `awaitingAt`, waiting threads
@@ -879,8 +903,7 @@ choice. A person may choose one; the message then takes no other choice. The cho
 reaches the agent as a person's message in the same place, with the action's label as its
 body and `choiceOf: { messageId, key }`, so `take_pending`, the receipts, and the overdue
 note apply to it as to any message; the agent's message shows it in `chosen`
-(`{ key, at, choiceId }`). `GET /api/events` also announces it as `chat-action-chosen`.
-Toodo stores the choice only: what it means stays with the agent.
+(`{ key, at, choiceId }`). Toodo stores the choice only: what it means stays with the agent.
 
 With `changeable: true` on `reply_in_chat`, a person may change the choice: choosing a
 different action stores a new choice message, delivered and announced like the first, and
@@ -902,7 +925,17 @@ the same place, one line per item as its body and `formOf: { messageId, answers 
 answer `{ item, choice, text }`; the agent's message shows it in `form.submitted`. Both
 commands announce `chat-changed`. A later submission with other answers is a new message
 that replaces it, until the agent calls `close_chat_actions` on the message, which closes
-the form as it closes actions.
+the form as it closes actions. An item without options may set `one_time`: it asks for a
+one-time value such as a login code, never a password or key. That answer is left out of the
+draft, reads `***` in the message's body, and stays in the submission's `answers` only until
+the form closes, when its `text` becomes empty. A person may also close the form without answering
+(`dismiss_chat_form`): that reaches the agent as a person's message whose `formOf` has no
+answers, and it closes the form's actions at once.
+While the form takes answers, the agent may set a notice on it with `set_form_notice`
+(`id`, `notice`: 1 to 500 characters, or `null` to clear it), such as that it went on without
+the answer: the message carries it in `form.notice`, and the app shows it as plain text above
+the questions until the form closes. It announces `chat-changed` but sends no notification
+and closes nothing; on a closed form it is refused like a late answer.
 
 **Attachments.** People attach files in the app and the agent with
 `POST /mcp/attachments?name=<file name>` (the file as the body, its `Content-Type`, and the
@@ -921,6 +954,34 @@ details list, open, and remove them (`list_task_attachments`, `remove_task_attac
 `get_task` lists a task's `attachments`, and each is read back like a message's file. A
 file is on a message or on a task, never both, and is not dropped as an unsent upload; a
 purged task's files are.
+
+Dori attaches a lane's report and also stores it as a document. `list_task_attachments` sets
+`storedAsDocument` on a file the agent attached when a document of the task has its name and
+exactly its text. The task details leave such a file out of the files and their count: its
+document shows the whole text and downloads it. A file without such a document, and any file
+a person attached, stays in the list. The workflow of a closed lane (`lane-dag-<key>.json`),
+which the app keeps on the task to draw it, is not listed either. Images show as previews that
+open in a viewer.
+
+On start the server copies the Markdown and plain text attachments of tasks (`.md`,
+`.markdown`, `.txt`, or a text type and no file extension) into
+[documents](agents.md#closing-out), whose text can be searched. The attachments stay, and
+each is copied once: its document has the source `attachment:<id>`, and later starts copy
+only those that have none. It skips a file that is over 256 KiB, missing, empty, not
+UTF-8 text, or holding what looks like a credential, one whose name is over 200
+characters, and one whose task is archived, has 20 documents, or already has a document
+with the same text from elsewhere. One log line has both counts:
+
+```
+toodo: copied 12 task attachments to documents, skipped 3 (2 credential, 1 too large)
+```
+
+To undo it, restart the server with `TOODO_COPY_ATTACHMENTS=off` first, or the next start
+copies them again. Then stop the server and run this on the database in the data directory:
+
+```sql
+DELETE FROM task_documents WHERE source LIKE 'attachment:%';
+```
 
 **Search.** `search_chat` (and the search in the app's chat) finds earlier messages: every
 word of `query` must appear in a message, ignoring case; `channel_id` keeps to a channel and
@@ -952,40 +1013,6 @@ Each person's message shows its receipt in the app: sent, then read once the age
 acknowledges it. One not handled within 10 minutes shows that it waits for an answer. A message the agent posts reaches the devices that turned on **Agent
 messages in the chat** under [Notifications](#notifications). Chat apps connected over
 OAuth do not get the chat tools.
-
-### Sticky Notes
-
-The owner posts sticky notes for the lead to turn into tasks (see
-[docs/architecture.md](architecture.md)), and the lead works through them with MCP tools that
-only local agents with the MCP token reach: chat apps connected over OAuth neither list nor
-call them.
-
-1. `take_sticky_notes` returns the `posted` notes oldest first and marks them `taken`, with
-   `takenAt`, so the next call returns only newer ones; `peek_sticky_notes` returns them
-   without marking them. A note is left out for 30 seconds after it is posted and while the
-   owner edits it in the app, so the lead receives the saved text; the server announces
-   `sticky-notes-changed` when such a hold ends. The owner may still remove a taken note from the app, which
-   dismisses it with the close note `removed by owner`, or edit it, which dismisses it with
-   `replaced by sticky note #<id>` and posts the edit as that new note for the next take.
-2. `close_sticky_note` closes a taken or asking note: with `task_ids`, the tasks made for it,
-   it is `registered`; without them it is `dismissed`, which needs a `note` saying why. A
-   chat thread it was asked about in before questions moved to the board is closed with it
-   and waits on nobody any more.
-3. `ask_sticky_note` (`id`, `question`) asks the owner about a taken note on the board, with
-   no chat thread: the note becomes `asking` with the trimmed `question` (Markdown, not
-   empty), an earlier answer is cleared, `sticky-notes-changed` carries `{ "change": "ask" }`,
-   and the owner's devices get an `awaiting_answer` notification whose `stickyNoteId` opens
-   the board. The owner answers there (`answer_sticky_note`, see [API](#api)): the note is
-   `posted` again, held by nothing, so the next `take_sticky_notes` hands it back with
-   `question`, `answer`, and `answeredAt`. Notes asked about in a chat thread before keep
-   `threadId`, and `get_sticky_note` with `thread_id` still finds them.
-
-`list_sticky_notes` lists the open notes oldest first, or with `open: false` a page of the
-closed ones latest first (`before` pages back); `workspace_id` narrows either list.
-`get_sticky_note` takes exactly one of `id` and `thread_id` and replies with the note, its
-`tasks` (`id`, `workspaceId`, `title`, `status`), and its old `thread`. Every note carries
-`question`, `answer`, and `answeredAt`. Each change is announced as `sticky-notes-changed`. Every note these tools return carries `autopilot`, the owner's
-choice for it (on by default): create the note's tasks with that `autopilot` value.
 
 ### Task Resources
 
@@ -1030,12 +1057,13 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `get_guidelines`, `review_report`, and the [task resources](#task-resources).
+  `get_task`, `get_task_context`, `get_task_document`, `review_report`,
+  `get_review_summary`, and the
+  [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `pause_task`, `wait_task`, `add_guideline`, `update_guideline`, and
-  `remove_guideline`.
+  `put_task_document`, `report_blocker`, `close_note`, `pause_task`, `wait_task`, and `save_review_summary`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,
@@ -1161,6 +1189,11 @@ drops, or sends nothing for 45 seconds (a connection a network change left half 
 web app reconnects with the id of the last event it got and the server replays
 what it missed; when those events are no longer kept, the web app refetches everything.
 
+Browsers open at most six HTTP/1.1 connections to a server for all their tabs, so on a page
+served over plain HTTP the tabs of a browser share one connection for each of the long-lived
+streams (`/api/events`, `/api/supervisor/status`, `/api/machines/jobs`), held by a SharedWorker
+(`src/web/stream-hub.ts`). A browser without SharedWorker opens them in each tab.
+
 ### Task Events for Other Clients
 
 A program on the server's machine, such as an executor's supervisor, can follow task
@@ -1183,11 +1216,10 @@ curl -N -H "Authorization: Bearer $(cat ~/.local/share/toodo-server/web-token)" 
   waiting task that was `planned` sends neither, since its status does not change.
 - `task-ready`: `{ "taskId", "workspaceId", "unblockedBy", "at" }`, sent after the
   `task-status-changed` of `unblockedBy` when that move to `done` finished the last
-  unfinished dependency of the planned task `taskId`. A dependency concluded as not
-  adopted keeps its dependents blocked, so it makes none ready. Correcting its outcome
-  later (Set outcome to `completed`, or `conclude_task` with `shipped_with`) changes no
-  status, so it sends only `task-ready` for each dependent it releases last, with `at`
-  set to the time of the correction.
+  unfinished dependency of the planned task `taskId`, whatever its resolution: a
+  dependency concluded as not adopted releases its dependents like a completed one.
+  Correcting an outcome later between `not_adopted` and `completed` (Set outcome, or
+  `conclude_task` with `shipped_with`) changes no readiness, so it sends no `task-ready`.
 
 ```text
 id: 3f9a01c2-41
@@ -1200,8 +1232,9 @@ data: {"taskId":13,"workspaceId":2,"unblockedBy":12,"at":1794190000}
 ```
 
 The stream also carries the events the web app uses (`tasks-changed`,
-`workspaces-changed`, `guidelines-changed`, whose `{ "workspaceId" }` is `null` when a
-global guideline changed); skip the names you do not handle. To resume
+`workspaces-changed`); skip the names you do not handle. A `tasks-changed` or
+`workspaces-changed` event with a `client` field tells of a change made in an app: the id that
+app sent in the `x-toodo-client` request header, or `null` when it sent none. To resume
 after a disconnect, send the id of the last event you handled as `Last-Event-ID`: the
 server replays the events after it. A `resync` event instead means some were lost (the
 server restarted or more than 256 events went by); read the current state with
@@ -1253,6 +1286,13 @@ running server on loopback with the web token of its data directory (`--data-dir
 checkout). You can still open the web app at the server's local address and sign in by
 command without a toodo.dev account.
 
+`GET /api/github`, behind the sign-in (a read-only device may read it), shows the GitHub App installations of the
+toodo.dev account this machine is signed in to: the host reads them from toodo.dev's
+`GET /api/v1/github/installations` with the machine token, whether the relay is on or off, and answers
+`{"state": "connected", "installUrl", "installations"}`, or `{"state": "signed-out"}` while the machine is not
+signed in. A failure of toodo.dev answers 502; a server without the host answers 404, as `/api/remote` does.
+Settings > Account & devices shows them under GitHub, with the button that installs the App on GitHub.
+
 ## Development
 
 `npm run dev` starts the Vite dev server and forwards `/api` and
@@ -1270,30 +1310,11 @@ command without a toodo.dev account.
   `unknownCommand` and malformed arguments `400` with code `invalidArguments`. A command
   that panics is `500` with code `commandPanicked`; the panic text goes only to the
   server log.
-  Guidelines: a `Guideline`'s `workspaceId` is `null` for a global guideline.
-  `list_guidelines` and `add_guideline` cover one workspace's own guidelines.
-  `list_effective_guidelines` (`{ "workspaceId"? }`) returns a workspace's effective list
-  (global guidelines, then its own) or, with no `workspaceId`, the global ones only.
-  `add_global_guideline` (`{ "guideline": { "kind", "body" } }`) adds a global guideline;
-  `update_guideline` and `delete_guideline` change either kind by id.
-  Sticky notes: `list_sticky_notes` (`{ "filter": { "open", "before"? } }`) returns the
-  open notes oldest first or, with `open` false, 50 closed ones before `before`, the latest
-  posted first. `create_sticky_note` (`{ "note": { "workspaceId", "body", "clientId",
-  "autopilot"? } }`) posts one, once per `clientId`, with `autopilot` on unless it is `false`;
-  `update_sticky_note` (`{ "id", "edit": { "workspaceId", "body", "autopilot"? } }`, an
-  omitted `autopilot` keeping the note's) and `remove_sticky_note` (`{ "id" }`) change a note while it is open, and
-  fail with `stickyNoteClosed` once it is closed. A posted note is edited in place; a taken
-  or asking one is dismissed as `replaced by sticky note #<id>` and `update_sticky_note`
-  answers with that new posted note. A removal dismisses the note as `removed by owner`;
-  either closes a chat thread the note was asked about in before. `answer_sticky_note`
-  (`{ "id", "answer" }`) answers the lead's question about an `asking` note: the trimmed
-  answer (not empty) is stored with `answeredAt`, and the note is `posted` again for the
-  lead to take at once; any other open note fails with `rejected`, a closed one with
-  `stickyNoteClosed`. `sticky-notes-changed` carries `{ "change": "answer" }` for it,
-  `{ "change": "ask" }` for the lead's question, and `null` for any other change.
+  `list_guidelines` and `list_effective_guidelines` answer an empty list, for older Dori and app versions that
+  still call them.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
-  `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
-  `chat-typing`, `chat-action-chosen`, `app-language-changed`, and `sticky-notes-changed`
+  `task-status-changed`, `task-ready`, `chat-changed`,
+  `chat-typing`, `app-language-changed`, and `review-summary-changed`
   with the payloads of the events in
   `src/lib/bindings.ts` (see [Task Events for Other
   Clients](#task-events-for-other-clients)). Every event has an id `<epoch>-<sequence>`; `epoch`
@@ -1302,62 +1323,106 @@ command without a toodo.dev account.
   the events after it (the server keeps the last 256); when some are gone, the id is of
   another server start, or a reader falls behind, the stream sends a `resync` event
   instead, after which the client refetches everything.
-- `GET /api/supervisor/status`: the Dori status panel (Settings > Dori, in full under its Details), as
-  server-sent `status` events carrying the supervisor's latest snapshot (the `/status`
-  pages, the `/quota` text with the same read per account, which Settings > Dori draws as one card per account, every open lane with its status, its thread and pull request
+- `GET /api/supervisor/status`: Dori's status (Settings > Agent, the Agents page), as
+  server-sent `status` events carrying the supervisor's latest snapshot (the `dori status`
+  text, which web apps up to 2.1.1 show, the `/quota` text with the same read per account, which the account menu's Usage draws as one card per account, every open lane with its status, its thread and pull request
   links (`https` only), and the working lanes' recent screens, and the runner machines with
   their last reading, typed in `src/lib/supervisor-status.ts`), then each new one; before the
   supervisor's first snapshot the stream starts with `ready`. The navigation's workspace list,
   grouped by machine, the machine picker of the workspace forms, and a task's details follow it
   with `?watch=0`, which is not counted as an
   open panel; a lane opened from the navigation (the Lane tab of its task's details, or the lane
-  alone without a task) follows it without, as a panel, while it is shown. The server keeps only the latest snapshot, in
-  memory. The supervisor pushes it with `PUT /mcp/supervisor-status` and asks how many
-  panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
+  alone without a task) follows it without, as a panel, while it is shown. Every view on a page
+  shares one stream, and over plain HTTP so do all tabs of a browser, because browsers open at most
+  six HTTP/1.1 connections to a server and long-lived streams use them up; it opens with
+  `?watch=0` unless some view follows it as a panel.
+  The server keeps only the latest snapshot, in memory. The supervisor pushes it with
+  `PUT /mcp/supervisor-status` and asks how many panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
   MCP token from loopback only, even in public mode, and a push is refused with `400`
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
   while a panel is open. The supervisor pushes every 30 seconds (10 while a panel is open), and on its next pass, within
   5 seconds, once a runner joins or leaves or the set of lanes waiting on a terminal prompt changes.
+  A closed lane the owner opened carries the tasks its work was recorded on (`recordedTasks`): the app names the lane by
+  the first and opens the others from its screen, while its `task` stays empty, so the lane never moves those tasks.
   Even with `?watch=0`, `asking` follows the runner's last observation unless a successful screen read supersedes it.
   A machine removed through `POST /api/machines` leaves the kept snapshot
   and every stream at once. A screen from a runner at protocol 12 or later also carries `styled`, the same
   lines with their SGR colors, read as a watch-only viewer that never types into or resizes the lane's
   terminal; the lane view draws them in the terminal's colors, scaled down to the panel's width instead
   of scrolling sideways.
+- `POST /api/workspaces/{id}/lanes` (`server/src/http/manual-lane.ts`): opens a lane in a workspace for the owner to work
+  in without a task (Open lane in the workspace or on the Agents page). Its folder is prepared as a started task's is: a
+  new worktree of the workspace's repository from its base branch with the dependencies installed, or the runner's
+  default folder for a workspace without a repository. The body is `{ "requestId", "machine"? }`, whose `requestId` a
+  retry repeats, and the answer `started` with the `laneKey` (`ws-<workspace>-<hex10>`), `held` when no machine has
+  room, or `unconfirmed`. With `machine`, a machine's label, the lane opens there or not at all; without it Dori places
+  the lane, on the workspace's machine first.
+  When it does not start, no agent runs anywhere: a `502` carries a `message` and, for a worktree that could not be made
+  or dependencies that could not be installed, `code` `worktree-failed` or `install-failed`. No task is created. The
+  lane is web-manual: Dori sends it nothing by itself and never closes it while its agent runs, and its questions go to
+  its owner alone. Unlike a lane started for a task, it takes the owner's messages, answers, and files in its
+  conversation. Its record keeps the workspace and the omo session after it ends.
+- `GET /api/lane-machines`: for each open workspace, `{ "workspace", "machine", "machines" }`: the machine a lane
+  without a task opens on when none is picked, by the placement that opens it, and every machine as
+  `{ "label", "blocked" }`. `blocked` is `null` or `{ "code", "detail" }`, the code `disconnected`, `no-repository`,
+  `no-worktree-root`, or `no-room`. It starts nothing.
+- `POST /api/supervisor/lanes/{key}/files?name=<file name>`: puts a file of at most 256 KB, sent as the body, on the
+  machine of an open lane and answers `{ "ok": true, "path" }`, its path there, which the app writes into the message to
+  a lane without a task, or into the answer to a lane's question that has no options. A lane started for a task that its
+  owner drives in the web terminal takes none. The app makes larger images smaller first. A read-only device is refused.
 - `POST /api/tasks/{id}/manual-start`, `POST /api/lanes/{key}/end`, and `/api/lanes/{key}/terminal`
   (`server/src/http/lane-terminal.ts`): lanes' web terminals. Start in the web app opens a lane whose agent waits for
   the owner (web-manual, `wm-<task>-<hex10>`), in its own worktree of the workspace's repository when the workspace
-  names one (the start fails when the placed machine has no checkout of it), and End lane closes it. `POST .../terminal` reserves a lane's one
-  writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
+  names one (the start fails when the placed machine has no checkout of it). End lane in a lane's view ends any open
+  lane with one confirmation, whatever opened it and whether or not its agent still runs, and without Dori's lead: the
+  supervisor closes it (`dori/skills/dori-mode/scripts/src/lane-end.ts`), keeping its worktree, branch, and output
+  directory, and leaves its open pull requests open and unmerged. The task linked to it, unless it is done or another
+  open lane works on it, is paused and taken off autopilot, so no executor starts it again by itself. Turning autopilot
+  on again for that task starts a new lane once it is ready. A lane that claimed done and whose pull requests are merged
+  already has its task finished as usual instead. The confirmation says which of these applies. `{ "outcome": "ended" }`
+  answers a closed lane, `unconfirmed` or `failed` with a `detail` one that is still open. `POST .../terminal` reserves a
+  lane's one writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
   ticket in `x-toodo-terminal-ticket`), and `POST .../terminal/{lease}/actions` takes its input, resizes, credit, and
   close; `POST .../terminal/watch` reserves a watch-only viewer of any open lane instead, for any signed-in device,
   read-only included. Only the owner writes: the shared web token from this machine, or a device with full access. A
-  web-manual lane takes a writer while its task is in progress on it. Any other lane's writer is the owner taking over
+  web-manual lane takes a writer while its task is in progress on it, or, opened without a task, until it ends. Any other lane's writer is the owner taking over
   an autopilot lane (Take over in its lane view, confirmed first): while it stays attached, Dori treats the lane as a
-  web-manual one, sending it no nudges, CI or rebase messages, decision answers, or resume commands and holding any
+  web-manual one, sending it no CI or rebase messages, decision answers, or resume commands and holding any
   done claim, and the status lists the lane with `takeover` (another browser shows Owner in control); once it detaches
   (Release control, the view closing, the connection dropping), the lane goes back to its automatic flow. The
   supervisor decides whether a lane can be taken over, refusing one it cannot with `404`; a lane that has a writer
   refuses another with `409`.
 - `GET /api/supervisor/schedules` and `POST /api/supervisor/schedules`: the scheduled jobs
-  panel (Settings > Dori), the supervisor's `dori schedule` jobs. `GET` answers
+  panel (Settings > Agent), the supervisor's `dori schedule` jobs. `GET` answers
   `{ "ok": true, "jobs": [...], "timeZone": { "name", "label" } }`, each job with its
   description (`null` when it has none), schedule, next and last run, and last result, and Dori's `displayTimeZone`, in which the
   panel says schedules ("Every day at 4:00 AM (KST)", in Korean on a Korean browser) and picks them by repeat
   and time; a cron expression the pickers cannot show is listed and edited as it is. The list shows each job's description in place of
   its command (its kind when it has none); the command shows in its edit form. `POST` takes one change (`list`, `add`, `remove`, `run-now`, `pause`, `resume`,
-  or `edit` of a job's cron expression or interval, its description (an empty one removes it), or both, typed in
+  or `edit` of a job's cron expression or interval, its description (an empty one removes it), `rerunInterrupted` (a
+  command a restart cut short runs once more; off by default), or several of them, typed in
   `src/lib/supervisor-schedules.ts`) and answers the same way with every job after it. The
   server keeps none of it: the host hands each request to the supervisor Worker, which
   edits its own `sources.json` and reads it again on its next pass, so a change takes
-  effect without a restart. Resuming or editing a job counts its slots from that moment, so
+  effect without a restart. Resuming a job or editing its schedule counts its slots from that moment, so
   the ones it passed are not caught up. A change the supervisor refuses (an unknown job, a
   cron expression that never fires) is `400` with its `error`, a body that is no request
   `400`, and `503` when no supervisor runs beside the server (`toodo-server`, or the host
   in safe mode) or it does not answer within 10 seconds. A read-only device may list the
   jobs but not change them.
-- `GET /api/machines`, `GET /api/machines/{label}/config`, `POST /api/machines` and
-  `GET /api/machines/jobs`: Settings > Dori's work computers (typed in `src/lib/machines.ts`).
+- `GET /api/supervisor/review-summary` and `POST /api/supervisor/review-summary`: asking Dori's lead for the
+  [summary](architecture.md#review-summaries) of a period (typed in `src/lib/review-summary-request.ts`). `GET` takes
+  the query parameters `period`, `from`, `to` (custom periods only), and `workspace_id` (left out for all workspaces);
+  `POST` takes a JSON `ReviewSummaryRequest` of `src/lib/api.ts`. Both answer
+  `{ "ok": true, "status": { "connected", "pending" } }`: whether the supervisor runs, and the open request with its
+  `requestedAt`, `state` (`writing`, or `failed` once 600 seconds passed without a summary), and `secondsLeft`, or
+  `null`. A `POST` for a summary that is still `writing` asks for nothing more and answers with that request. The
+  server keeps the open requests in its `review_summary_requests` setting for up to a day, and a saved summary ends its
+  request; `review-summary-changed` announces both. A body or query that names no period, or an unknown workspace, is
+  `400`, as is an order the supervisor refuses; `503` when no supervisor runs beside the server or it does not answer
+  within 10 seconds. An order that was not taken leaves no new request. A read-only device may read but not ask.
+- `GET /api/machines`, `POST /api/machines` and
+  `GET /api/machines/jobs`: Settings > Agent's work computers (typed in `src/lib/machines.ts`).
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server
   host (runner `local`) and every runner the supervisor knows, each with its state, runner
   version, OS and hc's and omo's versions (a worker's through its runner, `null` with the
@@ -1366,17 +1431,23 @@ command without a toodo.dev account.
   `null` when they can; older servers may also send `unsupported-os`), the
   providers omo signs in there (`accounts`: omo's own list from `get_auth_providers` over
   `omo --mode rpc`, each with its id, name, `authType` (`oauth` or `api_key`), whether it is
-  signed in and from where (`configured`, `source`, `envName`), its account count read with
-  `omo auth check` without credentials, the accounts omo says must sign in again (`needsSignIn`:
-  a sign-in that expired and could not be refreshed, or one the provider rejected; the panel
-  shows such a provider as needing a new sign-in, with the reason), and `blocked` when it cannot be signed in from the web
-  app; `null` when omo cannot be asked or the runner predates it), and the latest jobs. `GET .../config` answers a runner's
-  `runner-config.json` as config entries: the host's own file, or a worker's over ssh when the
-  host has its target. `POST` takes one request: `config-set` of a key (only the placement keys
-  `workspaces`, `detectWorkspaces`, `reposRoot` and `worktreeRoot`; every other key runs a
-  command or moves the sandbox and is changed on that machine), `install` of `hc` or `omo` on
+  signed in and from where (`configured`, `source`, `envName`), its accounts read with
+  `omo auth check` without credentials (their count `accounts`, and `signedIn`: each one's `name`,
+  `displayName`, `email`, subscription (`plan`), `state` (`ready`, `needs-sign-in`, `limited`),
+  whether an `environment` variable sets it, and when the sign-in ends (`endsAt`, epoch ms, only
+  where that machine can tell); omo gives no `email` for a ChatGPT account, so
+  it is read on that machine from the account's stored token, of which nothing else is sent, and
+  is `null` when it cannot be read; a runner older than that list only counts them,
+  and the panel then shows the count), the accounts omo says must sign in again (`needsSignIn`:
+  a sign-in that expired and could not be refreshed, or one the provider rejected), whether one
+  more account can be added (`canAdd`; absent while its accounts are not known and from a runner
+  that cannot add one), and `blocked` when it cannot be signed in from the web
+  app; `null` when omo cannot be asked or the runner predates it), and the latest jobs.
+  `POST` takes one request: `install` of `hc` or `omo` on
   a `machine` (an update when it is installed), `login` of an omo `provider` id with its
-  `authType` on a `machine`, `login-answer` of a running sign-in's `job` with the `value` it
+  `authType` on a `machine` (with `account`, that account alone again; with `add: true`, never
+  beside `account`, one more account, leaving the others as they are), `account-remove` of one
+  `account` of a `provider` on a `machine` (its other accounts stay), `login-answer` of a running sign-in's `job` with the `value` it
   asked for, `cancel` of a running job, or adding another computer as a
   runner: `precheck` of an ssh `target` and `label` (whether the target resolves to a private
   address, ssh reaches it, and bun is there (the install brings hc and omo itself); it answers the problems found),
@@ -1404,8 +1475,10 @@ command without a toodo.dev account.
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,
   `secret` for an API key); a new stream first gets the updates kept in memory. A sign-in
   signs the account in inside omo, which has no sign-in command for it: the Worker drives
-  `omo --mode rpc` as omo's own clients do. An OAuth sign-in runs `login_start`: Claude takes
-  its copy-code login (its first account signed in again, or a first one) and ChatGPT its
+  `omo --mode rpc` as omo's own clients do. An OAuth sign-in runs `login_start`, with an
+  `account` as its `slotId` (Claude's is named in answer to omo's account question instead):
+  Claude takes its copy-code login (with no `account`, its first one signed in again, or a first one;
+  with `add`, a new one under the first free `account-N` name) and ChatGPT its
   legacy browser login with its paste field (its device-code login loses the user code over
   RPC, and Continue with ChatGPT needs an OmO-registered device); any other choice omo asks,
   such as Kimi's region, goes to the owner. The owner opens the page on any device and pastes
@@ -1414,7 +1487,12 @@ command without a toodo.dev account.
   `blocked` (`device-code-hidden`, `browser-only`) and not started: omo passes on their
   device-code page without the code, and Radius's browser login returns only to that
   machine. An API key is asked for in a hidden field and goes to `verify_api_key`, then
-  `login_api_key` (a key over a provider's OAuth sign-in replaces it; omo backs it up). Every
+  `login_api_key` (a key over a provider's OAuth sign-in replaces it; omo backs it up). omo only adds
+  keys, so `add` stores one more, and replacing an `account`'s key stores the new one, then removes the old one.
+  An `add` is refused where `canAdd` is not true; on a runner that cannot add one, the error asks to update it. A removal
+  runs `account_remove`; an account the environment sets is refused both. A lane working with a
+  removed account goes on with another account of the provider from its next request, and fails
+  there when none is left. Every
   answer goes to omo and is neither kept nor logged. OmO's own account (`omo login`) is not needed for lanes and is
   not offered here. The server runs none of these commands: the host hands each request to the
   supervisor Worker, which runs it and sends each job's state back. An install or sign-in on
@@ -1485,6 +1563,8 @@ command without a toodo.dev account.
   state, settings, and test notification of the device (see [Notifications](#notifications)).
   `GET /api/push` also tells whether the caller is a device (`device`); the shared token
   gets `403` from the routes that change a subscription.
+- `POST /api/push/settled`: of the notification tags sent in `{ "tags": [...] }`, those whose decision is over (see
+  [Notifications](#notifications)). Any signed-in caller may ask.
 
 Reports are downloaded in the browser, and backups go over the endpoints above and the
 `restore_backup { name }` command.

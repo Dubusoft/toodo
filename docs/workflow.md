@@ -30,11 +30,11 @@ planned ------------------------- conclude_task ---------------------> done (not
 | `planned` | Nobody works on the task: it wasn't started yet, or it was paused. |
 | `in_progress` | Someone recorded the start of the work with `start_task` (or "Start" in the app). |
 | `in_review` | The work awaits review. The executor sets this with `update_task` and `status: "in_review"`, usually with a `pr:` ref once it opened a pull request. A Dori lane does it when it claims done. |
-| `done` | Finished. Its `resolution` says how: `completed`, or `not_adopted` (concluded without adopting the work; dependents stay blocked). Tasks finished before the tracker-only model may read `merged`. |
+| `done` | Finished. Its `resolution` says how: `completed`, or `not_adopted` (concluded without adopting the work; it still releases its dependents). Tasks finished before the tracker-only model may read `merged`. |
 
 A `planned` task that was worked on before shows as **paused**. Pausing isn't a separate
 state: `pause_task` moves an `in_progress` or `in_review` task back to `planned` and
-records the required reason.
+records the required reason in its status history, not as a note.
 
 A task can also **wait** until a time: `wait_task` (or "Wait until..." in the app) pauses
 an `in_progress` or `in_review` task until then, and a `planned` task keeps its status.
@@ -60,9 +60,9 @@ and agents must not put every task, or a batch of tasks, on wait at once, e.g. b
 they ran out of usage; such a stop is not a property of the tasks.
 
 Whether a `planned` task can be started isn't a state either. It is **ready** once every
-task it depends on is `done`, none of them `not_adopted`. MCP's `list_tasks` and
+task it depends on is `done`, whatever its resolution. MCP's `list_tasks` and
 `get_task` give each task `ready` and `blockedBy`, the prerequisites that aren't done
-yet or weren't adopted.
+yet.
 
 Every state change is recorded with its time in the task's status history, and a status
 event can carry a note: the start reason, the pause reason, or the completion note. That
@@ -121,9 +121,8 @@ Context that doesn't block goes in a **related** link (`add_related`,
 `remove_related`). The creation time is recorded as the task's `plannedAt`.
 
 Each task has a type (`feat`, `fix`, `modify`, `refactor`, `docs`, `test`, `chore`,
-`rnd`), a title, and a description in GitHub-flavored Markdown with `## Purpose` and
-`## Background`. Optional fields are labels, an estimate, a due date, criteria, an issue
-reference (`link_issue` stores it; Toodo creates no issues), and refs.
+`rnd`), a title, and a description. Optional fields are labels, an estimate, a due date, criteria,
+and refs, which can carry an issue reference (Toodo creates no issues).
 
 Refs are an ordered list of strings without duplicates, by convention
 `<kind>:<value>`: `lane:<key>`, `slack:<thread>`, `pr:<url or number>`,
@@ -144,15 +143,39 @@ isn't done is rejected, and the error names that prerequisite.
 `resume_task` continues a paused task the same way, with an optional note. `startedAt`
 stays the time of the first start.
 
+Autopilot leaves a task a person paused alone until they resume it, even when it never ran
+the task before. A task that paused only because an unfinished prerequisite was added starts
+by itself once its prerequisites are done.
+
+In the web app, Resume on a paused task marked for autopilot asks Dori to run it again
+instead of changing its status. The task stays `planned` and shows "Waiting to start"
+(`resumeRequestedAt`) until its open lane goes on or, when it has none, autopilot starts a
+new one; a full machine or spent usage only delays that. When that start fails before the
+task is in progress, Dori pauses the task again with the reason, and Resume can be pressed
+anew. The request resolves the task's open blockers, as a start does. Any status change, a
+wait, or taking the task off autopilot drops the request.
+
+Pause in the web app also stops the task's agent: Dori pauses the goal and the running turn
+of every open lane that works on the task, and only then is the task paused. The lanes and
+their worktrees stay open, and Resume has the same lanes go on, whether autopilot or a
+person started them. When a lane does not confirm that it stopped or went on (its machine
+is not connected, or Dori does not run), the task keeps its status and the app says why, so
+the user can press the button again. A lane that claimed done has nothing left to stop and
+its pull request would still merge, so its task is not paused; a message to the lane takes
+the claim back. A pause by `pause_task`, a wait, or a new prerequisite changes only the task,
+and its lane keeps working.
+
 ### 4. Record progress
 
-While work goes on, the executor writes down what matters for later:
+While work goes on, the executor writes down what matters for later; what belongs in each kind of
+note is defined in [`fields.md`](../server/src/mcp/shared/fields.md):
 
-- `add_progress_note` with kind `progress` for a milestone, or kind `decision` for a
-  choice and its reason. The review report lists decisions on their own.
-- `report_blocker` when the work needs someone. A blocker shows as a "Blocker" chip and
-  puts the task under "Needs attention" until a later progress note, a resume, or the
-  task's completion.
+- `add_progress_note` with kind `progress` or `decision`. The review report lists decisions on their
+  own. A decision stands until another replaces it (`supersedes`) or it is withdrawn, with `close_note` or in the
+  task's details in the web app.
+- `report_blocker`. A blocker shows as a "Blocker" chip and
+  puts the task under "Needs attention" until it is resolved, with `close_note` or in the task's
+  details in the web app, the task starts or resumes, or the task is done. A progress note leaves it open.
 - `pause_task` with a required reason when the work stops for now, and `resume_task`
   when it can go on.
 - `wait_task` with a time when the work can only go on later, e.g. after a reply; the
@@ -160,8 +183,9 @@ While work goes on, the executor writes down what matters for later:
 
 Work found during a task that the task needs before it can finish becomes a
 **prerequisite** of that task, never a dependent. Adding a prerequisite that isn't done
-to an `in_progress` task pauses it, and a blocker note names what it waits on. It shows
-as ready again once those prerequisites are done.
+to an `in_progress` task pauses it, and a blocker note names what it waits on. The
+blocker closes, and the task shows as ready again, once those prerequisites are done, or
+are removed.
 
 ### 5. Review
 
@@ -172,9 +196,33 @@ work.
 
 A Dori lane keeps its task in step with the lane. Its done claim moves the task to
 `in_review` with a `pr:<url>` ref per claimed PR, and pausing or resuming the lane pauses
-or resumes the task. When the lead objects that the lane isn't done, Dori returns the task
-to `in_progress` with `pause_task` then `resume_task`, because `in_review` can't go
-straight back to `in_progress`.
+or resumes the task. When the lead objects that the lane isn't done, or the owner writes to
+the lane after its done claim, Dori returns the task to `in_progress` with `pause_task`
+then `resume_task`, because `in_review` can't go straight back to `in_progress`.
+
+The owner can also work with an agent without a task: Open lane, in a workspace or on the Agents page, opens a Dori lane
+there with its folder prepared. The machine it opens on shows beside the button, where the owner may pick another; a
+machine that cannot open it says why. While the workspace's machine has no room or is away, the lane opens on another
+connected machine that has the workspace's repository; when none has room, it does not open and the app says why. A lane
+never moves off a picked machine. The owner writes to it in its conversation and ends it with End lane; no task is
+created or changed while it is open.
+
+Once a lane the owner opened ends, by End lane or because its agent exited, Dori records it. A separate lane reads a copy
+of the conversation with its secrets masked, over every session the owner started or resumed in the lane and only for the
+time it was open there, and writes down what was done, each decision with its reason and who took it
+(the owner, the owner on the agent's proposal, or the agent), the pull requests, commits and files, and what is left. Dori
+checks that against the conversation before it writes it to Toodo:
+
+- A lane opened for a task is recorded in that task's notes. The task's status stays as the lane's end left it.
+- Work in a lane without a task gets a task of its own in the workspace, completed when it is finished and paused when
+  something is left. Work on an open task of the workspace is added to that task's notes instead.
+- A conversation in which nothing was worked on or decided makes no task.
+- The result files the lane left in its output folder, such as a plan, a report or SQL, are attached to the task of the
+  work that made them; a `report.md` or `not-adopted.md` becomes a document of that task instead. A file that is not
+  attached is named with the reason in a note on the task: it is a draft, holds a secret, is larger than 256 KB, or could
+  not be fetched.
+
+The task's `lane:<key>` ref opens the original conversation (Open work), which stays on the machine the lane ran on.
 
 ### 6. Complete
 
@@ -186,18 +234,18 @@ becomes ready once its other dependencies are done too. In the app, "Complete" d
 same.
 
 Work that ends without being adopted, typically research, is concluded instead.
-`conclude_task` takes a required note (what was tried, what was found, why it isn't
-adopted) and ends the task as `not_adopted`. Its dependents stay blocked until someone
-removes the dependency or changes the plan. A `planned` task can be concluded as well,
-without starting it first, e.g. an idea that is dropped before anyone works on it; its
+`conclude_task` takes a required completion note and ends the task as `not_adopted`. The
+work wasn't needed, so its dependents are released as if it had completed; each one becomes ready once its other dependencies
+are done too, and the last one announces it with a `task-ready` event. A `planned` task
+can be concluded as well, without starting it first, e.g. an idea that is dropped before anyone works on it; its
 prerequisites don't have to be done. In the app, "Conclude" does the same.
 
 When another task's work shipped this one, call `conclude_task` with outcome
 `shipped_with` and `shipped_with` set to that task's id. The task counts as done and no
 longer holds back its dependents; each one becomes ready once its other dependencies are
 done too. This also corrects a task already concluded as `not_adopted`, as does Set
-outcome (`set_task_outcome`) with `completed`; either releases its dependents the same
-way and announces those it makes ready with a `task-ready` event.
+outcome (`set_task_outcome`) with `completed`. Since a `not_adopted` task already
+released its dependents, the correction changes no readiness and sends no `task-ready`.
 
 The completion note can be edited later in the app.
 

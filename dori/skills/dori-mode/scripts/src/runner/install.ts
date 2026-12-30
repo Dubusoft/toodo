@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { encodedPowerShell, machineKind, sshArgv, type GuardMachine, type KindResult } from "../remote-guard.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript } from "../lane-sandbox-install.ts";
 import { RUN_TIMEOUT_CODE, type Ran, type Runner } from "../run.ts";
-import { RUNNER_UNIT, WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
+import { WIN_RUNNER_FUNCTIONS } from "./service.ts";
+import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 import { RUNNER_VERSION_DEFINE, sourceVersion } from "./version.ts";
 import type { RunnerRelayLink } from "../../../../../../src/lib/machines.ts";
 import type { SupervisorAuth } from "./auth.ts";
@@ -40,7 +41,7 @@ import { sha256 } from "../hash.ts";
  * existing one) at 0700, and enrolls once (skipped when
  * `<root>/runner/keys/supervisor.pub` already exists, so a reinstall or upgrade keeps the runner's keys; a pasted
  * install enrolls every time, see EnrollIssue `reenroll`). An existing runner-config.json is normalized by the new
- * bundle (`runner normalize-config`, migrate-config.ts) when its paths still name a legacy root that is only a symlink.
+ * bundle (`runner normalize-config`, normalize-config.ts) when its paths still name a legacy root that is only a symlink.
  *
  * Linux needs `bun` on the remote PATH; it writes `~/.config/systemd/user/dori-runner.service`, turns on linger, and
  * enables and restarts the unit so a new bundle takes effect.
@@ -95,10 +96,9 @@ import { sha256 } from "../hash.ts";
  * its transport (machines.ts writeRunnerTransport), which later upgrades and removes follow.
  */
 
-export const RUNNER_REMOTE_UNIT_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-remote.service");
-export const RUNNER_LAUNCHD_PLIST_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-launchd.plist");
-export const RUNNER_LAUNCHD_LABEL = "com.dori.runner";
-export const RUNNER_CLI_ENTRY = join(import.meta.dir, "bin.ts");
+const RUNNER_REMOTE_UNIT_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-remote.service");
+const RUNNER_LAUNCHD_PLIST_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-launchd.plist");
+const RUNNER_CLI_ENTRY = join(import.meta.dir, "bin.ts");
 export const INSTALL_TIMEOUT_MS = 180_000;
 /** The ssh step of a Windows pass: a first install downloads and expands the pinned Bun zip, perhaps twice. */
 export const WIN_INSTALL_TIMEOUT_MS = 600_000;
@@ -110,7 +110,7 @@ export const INSTALL_EXIT = {
   noBun: 3, notLinux: 4, enroll: 5, systemd: 6, noHc: 7, windowsShell: 8, enrollPending: 9, runnerDir: ENROLL_DIR_UNSAFE_EXIT,
 } as const;
 
-export type InstallFailure =
+type InstallFailure =
   | "RUNNER_INSTALL_UNREACHABLE"
   | "RUNNER_INSTALL_UNSUPPORTED"
   | "RUNNER_INSTALL_NO_BUN"
@@ -122,8 +122,8 @@ export type InstallFailure =
  * What the install did with hc: wrote and enabled its core autostart unit (or launchd agent), `DORI_HC enabled`; or, over
  * the hc transport, started the runner in the kept hc terminal HC_RUNNER_TERMINAL.
  */
-export type HcInstall = "enabled" | "terminal";
-export type InstallResult =
+type HcInstall = "enabled" | "terminal";
+type InstallResult =
   | { readonly ok: true; readonly version: string; readonly hc?: HcInstall }
   | { readonly ok: false; readonly code: InstallFailure; readonly detail: string };
 
@@ -142,7 +142,7 @@ const HC_SCRIPT_START = "DORI_INSTALL_START";
 const HC_UPLOADS = { bundle: ".toodo-runner-bundle.tmp", linux: ".toodo-runner-lane-sandbox.linux.tmp", macos: ".toodo-runner-lane-sandbox.macos.tmp" } as const;
 
 /** hc's core unit and launchd plist texts (default: runtime/hc.ts HC_CORE_UNIT_TEMPLATE, HC_LAUNCHD_PLIST_TEMPLATE); their `@NAME@` markers are filled on the remote host. */
-export type HcTemplates = { readonly unit: string; readonly plist: string };
+type HcTemplates = { readonly unit: string; readonly plist: string };
 const hcTemplates = (): HcTemplates => ({ unit: readFileSync(HC_CORE_UNIT_TEMPLATE, "utf8"), plist: readFileSync(HC_LAUNCHD_PLIST_TEMPLATE, "utf8") });
 
 /**
@@ -152,7 +152,7 @@ const hcTemplates = (): HcTemplates => ({ unit: readFileSync(HC_CORE_UNIT_TEMPLA
  * supervisor key is pinned already: the computer may have been removed in the web app, which revoked its key and dropped
  * its endpoints on the supervisor only, and the supervisor records a pasted runner's endpoints at the exchange.
  */
-export type EnrollIssue = {
+type EnrollIssue = {
   readonly code: string; readonly fingerprint: string; readonly reply?: string; readonly relayLink?: RunnerRelayLink; readonly reenroll?: boolean;
 };
 
@@ -177,7 +177,7 @@ export type InstallDeps = {
   readonly progress?: Progress;
 };
 
-export type InstallRequest = {
+type InstallRequest = {
   readonly machine: GuardMachine;
   readonly label: string;
   /** The private IP host:port the worker listens on. */
@@ -203,7 +203,7 @@ const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
  * An operator's own variables (`DORI_CLEANUP_TARGETS` and the like) thus survive a reinstall or upgrade, while the
  * template's keys (PATH, LANG) always take the new values.
  */
-export const PLIST_ENV_KEEP = String.raw`function key(s) { sub(/^[ \t]*<key>/, "", s); sub(/<\/key>.*$/, "", s); return s }
+const PLIST_ENV_KEEP = String.raw`function key(s) { sub(/^[ \t]*<key>/, "", s); sub(/<\/key>.*$/, "", s); return s }
 FNR == NR {
   if (e == 0 && $0 ~ /<key>EnvironmentVariables<\/key>/) { e = 1; next }
   if (e == 1 && $0 ~ /<dict>/) { e = 2; next }
@@ -343,8 +343,8 @@ export const installScript = (
     // The `dori` a runner lane runs (its footer names this path): the bundle in lane mode.
     `printf '#!/bin/sh\\nexec "%s" "%s/bin/dori.js" "$@"\\n' "$BUN" "$R" > "$R/bin/dori" || exit 1`,
     'chmod 700 "$R/bin/dori" || exit 1',
-    // An upgrade on a migrated host: paths in the operator's runner-config.json that still name ~/.dori, now only a
-    // symlink to the resolved root, are rewritten to that root by the new bundle (migrate-config.ts normalizeRunnerConfig).
+    // An upgrade on a host whose ~/.dori is only a symlink to the resolved root: paths in the operator's
+    // runner-config.json that still name ~/.dori are rewritten to that root by the new bundle (normalizeRunnerConfig).
     `if [ -L "$HOME/.dori" ] && [ "$T" != "$HOME/.dori" ] && [ -f "$R/runner-config.json" ]; then "$BUN" "$R/bin/dori.js" runner normalize-config </dev/null || printf 'RUNNER_CONFIG_NORMALIZE_FAILED %s\\n' "$R/runner-config.json"; fi`,
     // Enrollment comes before the hc and omo installs below: a first pass stops here (exit 9) for the exchange, so the
     // time those installers take does not count against the one-time code's 10 minutes.
@@ -369,17 +369,13 @@ export const installScript = (
     `    printf 'Installing omo (${OMO_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
     `    curl -fsSL ${OMO_INSTALL_URL} </dev/null | bash >&2`,
     '  fi',
-    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Dori\\n'; fi`,
+    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Agent\\n'; fi`,
     'fi',
     'if [ -n "$NEW" ]; then',
     '  case ":$LP:" in *":$LB:"*) ;; *) LP="$LB:$LP" ;; esac',
     '  case ":$PATH:" in *":$LB:"*) ;; *) PATH="$LB:$PATH" ;; esac',
     'fi',
     'unset NEW B',
-    // A Mac's lanes run omo under the dori-lane profile (the wrapper sets OMO_PROFILE), which keeps omo's memory
-    // reflection from nesting a sandbox-exec inside the lane's; the profile goes into ~/.omo/omo.jsonc. A failure is
-    // printed and does not stop the install: lanes then run as before, with reflection failing.
-    `if [ "$OS" = Darwin ]; then "$BUN" "$R/bin/dori.js" runner omo-profile </dev/null || printf 'OMO_LANE_PROFILE_FAILED %s\\n' "$HOME/.omo/omo.jsonc"; fi`,
     ...(viaHc ? hcModeTail(label, issue) : unitModeTail(unit, label, issue, plist, hc, body)),
   ].join("\n");
 };
@@ -525,7 +521,7 @@ const unitModeTail = (
 ];
 
 /** A pinned Bun build for Windows: the release version, its zip asset and that asset's SHA-256 from the release's SHASUMS256.txt. */
-export type BunPin = { readonly version: string; readonly asset: string; readonly sha256: string };
+type BunPin = { readonly version: string; readonly asset: string; readonly sha256: string };
 
 /**
  * The Bun builds a Windows runner gets, checked against these hashes on the remote host (never one fetched from the
@@ -544,7 +540,7 @@ export const bunPinDir = (pin: BunPin): string => (pin.asset.includes("-baseline
 
 const TEMPLATES = join(import.meta.dir, "..", "..", "templates");
 /** The files a Windows install writes besides the bundle: the task XML, the task wrapper, the shims, the sampler and the uninstaller. */
-export type WindowsTemplates = {
+type WindowsTemplates = {
   readonly taskXml: string;
   readonly runnerTask: string;
   readonly ps1: string;
@@ -557,7 +553,7 @@ export const windowsTemplates = (): WindowsTemplates => {
   const read = (name: string): string => readFileSync(join(TEMPLATES, name), "utf8");
   return {
     taskXml: read("dori-runner-task.xml"), runnerTask: read("runner-task.ps1"), ps1: read("dori.ps1"), cmd: read("dori.cmd"),
-    sh: read("dori"), sampler: read("runner-sample.ps1"), uninstall: read("uninstall.ps1"),
+    sh: read("dori"), sampler: read("runner-sample.ps1"), uninstall: read("uninstall.ps1").replace("# @RUNNER_FUNCTIONS@", () => WIN_RUNNER_FUNCTIONS),
   };
 };
 
@@ -578,7 +574,6 @@ export const winRun = (remoteName: string): string =>
 
 const psq = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
-const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
 
 /**
  * The PowerShell install script for a Windows worker, uploaded with scp and run from that file by `winRun`. Each step
@@ -592,8 +587,9 @@ const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
  * - installs the pinned Bun into `bun\<dir>\` after checking the zip's SHA-256, and falls back to the baseline build
  *   when `bun.exe --version` fails (exit 3 when none works); bun directories other than the new and the previous one
  *   are removed;
- * - writes every file as `.tmp`, checks the bundle's full SHA-256, stops a running runner (task and recorded tree),
- *   and moves the files into `bin\`; `bin\bun.txt` names the Bun directory the shims and the wrapper use;
+ * - writes every file as `.tmp`, checks the bundle's full SHA-256, stops a running runner (exit 1, with nothing replaced,
+ *   when it does not end) and moves the files into `bin\`; `bin\bun.txt` names the Bun directory the shims and the
+ *   wrapper use;
  * - removes the sandbox executors an older install put in `mxc\` (Windows has no lane sandbox any more);
  * - writes a starter runner-config.json (allowedRoots `%USERPROFILE%` and `%TEMP%`, `sandbox: "optional"`, only the
  *   `default` profile: Windows lanes run without a sandbox, and the lead says so at each launch) when there is none.
@@ -691,10 +687,10 @@ export const windowsInstallScript = (
     "function Write-DoriFile([string]$Name, [string]$Data) { [IO.File]::WriteAllBytes((Join-Path $Bin ($Name + '.tmp')), [Convert]::FromBase64String($Data)) }",
     ...payloads.map(([name, text]) => `Write-DoriFile ${psq(name)} '${b64(text)}'`),
     `if ((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Bin 'dori.js.tmp')).Hash.ToLowerInvariant() -ne '${sha256(bundle)}') { Exit-Dori 1 'dori.js does not match its SHA-256 after writing' }`,
-    // A running runner is stopped before its files are replaced: the task first, so its wrapper does not start it again.
+    // A running runner is stopped before its files are replaced, so the new bundle is the only one left running.
     "Step 'stop-runner'",
-    `if (Get-ScheduledTask ${TASK} -ErrorAction SilentlyContinue) { Stop-ScheduledTask ${TASK} }`,
-    WIN_KILL_RUNNER,
+    WIN_RUNNER_FUNCTIONS,
+    "try { Stop-DoriRunner } catch { Exit-Dori 1 $_.Exception.Message }",
     "Step 'move'",
     "function Move-DoriFile([string]$Name) {",
     "  $To = Join-Path $Bin $Name",
@@ -789,12 +785,15 @@ export const windowsInstallScript = (
     `  if (-not (Test-Path -LiteralPath $Omo)) { Write-Output 'RUNNER_OMO_MISSING omo could not be installed: run irm ${OMO_WINDOWS_INSTALL_URL} | iex in PowerShell on this computer' }`,
     "}",
     "Step 'task'",
+    // schtasks reads the definition from a UTF-16 file.
+    "$XmlFile = Join-Path $Bin 'dori-runner-task.utf16.xml'",
     "try {",
     "  $Xml = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $Bin 'dori-runner-task.xml'))).Replace('@RUNNER@', [Security.SecurityElement]::Escape($R)).Replace('@USER@', $Sid)",
-    `  Register-ScheduledTask ${TASK} -Xml $Xml -Force | Out-Null`,
-    `  Enable-ScheduledTask ${TASK} | Out-Null`,
-    `  Start-ScheduledTask ${TASK}`,
+    "  [IO.File]::WriteAllText($XmlFile, $Xml, [Text.Encoding]::Unicode)",
+    "  Invoke-DoriTask '/Create', '/XML', $XmlFile, '/F'",
+    "  Invoke-DoriTask '/Run'",
     `} catch { Exit-Dori ${INSTALL_EXIT.systemd} ('task scheduler: ' + $_.Exception.Message) }`,
+    "finally { Remove-Item -LiteralPath $XmlFile -Force -ErrorAction SilentlyContinue }",
     "Step 'done'",
     "Write-Output ('DORI_BUN ' + $BunDir)",
     "exit 0",
@@ -805,7 +804,7 @@ export const windowsInstallScript = (
 
 const NOT_POSIX = /not recognized|is not recognized as|CommandNotFoundException/i;
 
-export type InstallKind = "posix" | "windows";
+type InstallKind = "posix" | "windows";
 
 const installResult = (kind: InstallKind, r: Ran, bundle: string): InstallResult => {
   // PowerShell over a non-tty ssh appends its progress stream to stderr as CLIXML, which hides the real error line.

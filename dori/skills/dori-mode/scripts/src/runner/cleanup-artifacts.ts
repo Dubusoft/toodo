@@ -1,6 +1,7 @@
 import { readdir, readFile, lstat, realpath, rm } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import type { Runner } from "../run.ts";
+import { WIN32_PROC_TABLE } from "../session-id.ts";
 import { errText } from "../line-text.ts";
 import {
   CLEANUP_AGES, changedAt, gitDirOf, isCheckout, keyNames, noteError, safeRoot, skipped, stripSlash, treeBytes,
@@ -22,7 +23,7 @@ import {
  * tracks. A matching process anywhere on the host keeps the whole target for the day (`toolRunning`).
  */
 
-/** The process listing's command lines; Windows has none (and refuses to delete a file a process holds open). */
+/** The process listing's command lines; Windows reads Win32_Process (and refuses to delete a file held open). */
 export const processCommands = async (os: string, run: Runner): Promise<readonly string[]> => {
   if (os === "linux") {
     const out: string[] = [];
@@ -39,11 +40,19 @@ export const processCommands = async (os: string, run: Runner): Promise<readonly
     if (r.code !== 0) throw new Error(`ps exited ${r.code}: ${r.err.slice(0, 200)}`);
     return r.out.split("\n").map((l) => l.trim()).filter(Boolean);
   }
+  if (os === "win32") {
+    const r = await run(WIN32_PROC_TABLE, { timeoutMs: 30_000 });
+    if (r.code !== 0) throw new Error(`process listing exited ${r.code}: ${r.err.slice(0, 200)}`);
+    return r.out.split("\n").flatMap((line) => {
+      const command = /^\s*\d+\s+\d+\s+(.*?)\r?$/.exec(line)?.[1] ?? "";
+      return command.trim() ? [command] : [];
+    });
+  }
   return [];
 };
 
 /** Processes that write into each target: one of them running anywhere keeps that target for the day. */
-export const TOOL_PROCESSES = {
+const TOOL_PROCESSES = {
   gradle: /GradleDaemon|GradleWrapperMain|gradle-launcher|(^|[/\s])gradlew?(\s|$)/,
   metro: /\bmetro\b|@expo\/cli|(^|[/\s])expo(\.js)?\s+(start|run|export)|react-native(\.js)?\s+(start|run-)/i,
   xcode: /Xcode\.app|xcodebuild|Simulator\.app|(^|[/\s])pod(\s|$)/,
@@ -69,7 +78,7 @@ const subdirs = async (dir: string): Promise<string[]> => {
   } catch { return []; }
 };
 
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
+const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   {
     target: "closedAndroidBuild", tool: TOOL_PROCESSES.gradle,
     dirs: async (project) => [
@@ -81,7 +90,7 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   { target: "closedPods", tool: TOOL_PROCESSES.xcode, dirs: async () => [join("ios", "Pods")] },
   { target: "closedCargoTarget", tool: TOOL_PROCESSES.cargo, dirs: async () => ["target"], marker: "CACHEDIR.TAG", newestFile: true },
 ];
-export const METRO_ENTRY = /^metro-/;
+const METRO_ENTRY = /^metro-/;
 
 /** Whether anything under `dir` (or `dir` itself) changed at or after `since`; stops at the first one. */
 const changedSince = async (dir: string, since: number, depth = 0): Promise<boolean> => {
@@ -98,7 +107,7 @@ const changedSince = async (dir: string, since: number, depth = 0): Promise<bool
   return false;
 };
 
-export type ArtifactSweep = {
+type ArtifactSweep = {
   readonly deps: CleanupDeps;
   /** cleanup.ts's target gate: the count when the target runs, undefined (reason recorded) when off or the in-use list failed. */
   readonly runs: (name: CleanupTarget, needsInUse: boolean) => TargetCount | undefined;

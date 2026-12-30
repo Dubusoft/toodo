@@ -49,7 +49,8 @@ test("dori sync prints a summary by default and the table with --full, reading p
     expect(summaryCode, summaryErr).toBe(0);
     expect(summary).toContain("LANES 0; UNREGISTERED 0; --full for the table");
     expect(summary).not.toContain("key | thread | pane | session | status");
-    // First the supervisor check every lane command makes (RUNNER_UNAVAILABLE exit 2 when it is down), then one pane list.
+    // First the GitHub availability check the CLI makes before every lead command, then the supervisor check every
+    // lane command makes (RUNNER_UNAVAILABLE exit 2 when it is down), then one pane list.
     expect(queries).toEqual(["connected", "q.panes"]);
 
     const fullProc = spawnCli(dir, ["sync", "--full"]);
@@ -85,11 +86,18 @@ test("dori watch suppresses repeated warnings per lane and reason until they cle
       closedEvent: () => "",
       closeLane: async () => ({}),
       closeRunning: () => false,
+      closesAt: () => undefined,
+      endContinuation: async () => false,
+      endWait: async () => false,
       finishClosedTask: async () => undefined,
+      finishSupervisorClose: async () => undefined,
       finishedReason: () => "",
       laneMeta: () => ({}),
       mergeConfirmed: async () => undefined,
       objectDone: async () => "",
+      readClaimedPulls: async () => [],
+      postLateResults: async () => undefined,
+      pushFollowUps: async () => undefined,
       unpushedWork: async () => [],
       watchTick: async () => results[tick++] ?? [],
       withdrawClaim: async () => undefined,

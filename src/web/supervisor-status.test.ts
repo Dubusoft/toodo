@@ -1,7 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SUPERVISOR_STATUS_EVENT, type SupervisorStatusSnapshot } from "@/lib/supervisor-status";
-import { useSupervisorStatus } from "@/web/supervisor-status";
+import { reopenSupervisorStatus, useSupervisorStatus } from "@/web/supervisor-status";
 
 const serverFetch = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>());
 
@@ -312,6 +312,110 @@ describe("useSupervisorStatus kept snapshot", () => {
 
     const next = renderHook(() => useSupervisorStatus(true));
     expect(next.result.current.snapshot).toBeNull();
+  });
+});
+
+describe("useSupervisorStatus sharing", () => {
+  const paths = () => serverFetch.mock.calls.map(([path]) => path);
+  const signalOf = (call: number) => serverFetch.mock.calls[call]![1]!.signal!;
+  const WATCHING = "/api/supervisor/status";
+  const QUIET = "/api/supervisor/status?watch=0";
+
+  it("opens one watching stream for followers of both kinds and gives each its snapshot", async () => {
+    const stream = controlledStream();
+    serverFetch.mockResolvedValue(stream.response);
+    const { result } = renderHook(() => [
+      useSupervisorStatus(true),
+      useSupervisorStatus(true, { watch: false }),
+      useSupervisorStatus(true),
+    ]);
+    await settle();
+    stream.push(frame(snapshot(1)));
+    await settle();
+
+    expect(paths()).toEqual([WATCHING]);
+    expect(result.current.map((state) => state.snapshot)).toEqual([snapshot(1), snapshot(1), snapshot(1)]);
+  });
+
+  it("switches between quiet and watching as watchers join and leave, keeping the snapshot", async () => {
+    const quiet = controlledStream();
+    const watching = controlledStream();
+    serverFetch
+      .mockResolvedValueOnce(quiet.response)
+      .mockResolvedValueOnce(watching.response)
+      .mockResolvedValue(controlledStream().response);
+    const first = renderHook(() => useSupervisorStatus(true, { watch: false }));
+    await settle();
+    quiet.push(frame(snapshot(1)));
+    await settle();
+
+    const second = renderHook(() => useSupervisorStatus(true));
+    await settle();
+    expect(paths()).toEqual([QUIET, WATCHING]);
+    expect(signalOf(0).aborted).toBe(true);
+    expect(second.result.current.snapshot).toEqual(snapshot(1));
+
+    // What the aborted stream still sends, and its end, reach nobody.
+    quiet.push(frame(snapshot(9)));
+    quiet.end();
+    await settle();
+    expect(first.result.current).toEqual({ snapshot: snapshot(1), error: null });
+
+    second.unmount();
+    await settle();
+    expect(paths()).toEqual([QUIET, WATCHING, QUIET]);
+    expect(signalOf(1).aborted).toBe(true);
+    expect(signalOf(2).aborted).toBe(false);
+    expect(first.result.current.snapshot).toEqual(snapshot(1));
+  });
+
+  it("leaves the stream alone when a join or a leave does not change the need to watch", async () => {
+    serverFetch.mockResolvedValue(controlledStream().response);
+    renderHook(() => useSupervisorStatus(true));
+    await settle();
+    const quiet = renderHook(() => useSupervisorStatus(true, { watch: false }));
+    const watching = renderHook(() => useSupervisorStatus(true));
+    await settle();
+    quiet.unmount();
+    watching.unmount();
+    await settle();
+
+    expect(paths()).toEqual([WATCHING]);
+    expect(signalOf(0).aborted).toBe(false);
+  });
+
+  it("shows a follower that joins the current error at once", async () => {
+    serverFetch.mockRejectedValue(new TypeError("down"));
+    renderHook(() => useSupervisorStatus(true));
+    await settle();
+
+    const late = renderHook(() => useSupervisorStatus(true));
+
+    expect(late.result.current.error).toBe("down");
+    expect(serverFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reopens the shared stream at once, for every follower, only while there is one", async () => {
+    const second = controlledStream();
+    serverFetch.mockRejectedValueOnce(new TypeError("down")).mockResolvedValue(second.response);
+    const { result, unmount } = renderHook(() => [useSupervisorStatus(true), useSupervisorStatus(true)]);
+    await settle();
+
+    reopenSupervisorStatus();
+    await settle();
+    expect(paths()).toEqual([WATCHING, WATCHING]);
+    expect(signalOf(0).aborted).toBe(true);
+    second.push(frame(snapshot(1)));
+    await settle();
+    expect(result.current).toEqual([
+      { snapshot: snapshot(1), error: null },
+      { snapshot: snapshot(1), error: null },
+    ]);
+
+    unmount();
+    reopenSupervisorStatus();
+    await advance(MAX_RETRY_MS);
+    expect(serverFetch).toHaveBeenCalledTimes(2);
   });
 });
 

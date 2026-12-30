@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
+import * as connection from "@/web/connection";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { queryKeys } from "@/lib/queries";
 
@@ -18,9 +19,10 @@ vi.mock("@/lib/bindings", () => ({
     createTask: vi.fn(),
     startTask: vi.fn(),
     updateWorkspace: vi.fn(),
-    listEffectiveGuidelines: vi.fn(),
     deleteDoneTasks: vi.fn(),
     listTaskAttachments: vi.fn(),
+    listTaskDocuments: vi.fn(),
+    getTaskDocument: vi.fn(),
     removeTaskAttachment: vi.fn(),
   },
 }));
@@ -71,7 +73,6 @@ function task(id: number, workspace: Workspace, title: string, overrides: Partia
     status: "planned",
     resolution: null,
     dependsOn: [],
-    issue: null,
     estimate: null,
     dueDate: null,
     labels: [],
@@ -94,6 +95,7 @@ function task(id: number, workspace: Workspace, title: string, overrides: Partia
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     ...overrides,
   };
 }
@@ -192,7 +194,7 @@ describe("TaskList of a workspace", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
-    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
     vi.mocked(useDoriConnected).mockReturnValue(false);
   });
 
@@ -410,7 +412,8 @@ describe("TaskList of a workspace", () => {
     }
     const refs = await within(details).findByRole("list", { name: "Links of #4" });
     expect(within(refs).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["PR#7"]);
-    expect(within(details).getByLabelText("Technical details of #4")).toHaveTextContent("Lanedraft");
+    // Loaded in a part of its own, which may show after the links.
+    expect(await within(details).findByLabelText("Technical details of #4")).toHaveTextContent("Lanedraft");
     const pullRequest = within(refs).getByRole("link", { name: "Pull request #7" });
     expect(pullRequest).toHaveTextContent("#7");
     expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
@@ -423,20 +426,67 @@ describe("TaskList of a workspace", () => {
 
   it("lists the files attached to a task and removes one only once confirmed", async () => {
     const report = { id: 7, name: "report.md", contentType: "text/markdown", size: 2048 };
-    const shot = { id: 8, name: "shot.png", contentType: "image/png", size: 10 };
-    mocked.listTaskAttachments.mockResolvedValueOnce(ok([report, shot])).mockResolvedValue(ok([report]));
+    const data = { id: 8, name: "data.json", contentType: "application/json", size: 10 };
+    // What the app saved to draw a closed lane's workflow is no file of the owner's.
+    const workflow = { id: 9, name: "lane-dag-app-4.json", contentType: "application/json", size: 90 };
+    mocked.listTaskAttachments
+      .mockResolvedValueOnce(ok([report, data, workflow]))
+      .mockResolvedValue(ok([report, workflow]));
     mocked.removeTaskAttachment.mockResolvedValue(ok(null));
     renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
 
     const details = await openDetails("Draft chapter");
     const files = await within(details).findByRole("list", { name: "Files of #4" });
-    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md2.0 KB", "shot.png10 B"]);
+    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md2.0 KB", "data.json10 B"]);
+    expect(within(details).getByRole("region", { name: "Files (2)" })).toBeInTheDocument();
     expect(mocked.listTaskAttachments).toHaveBeenCalledWith(4);
-    fireEvent.click(within(files).getByRole("button", { name: "Remove shot.png" }));
+    fireEvent.click(within(files).getByRole("button", { name: "Remove data.json" }));
     expect(mocked.removeTaskAttachment).not.toHaveBeenCalled();
     fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
-    await waitFor(() => expect(within(files).queryByText("shot.png")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(files).queryByText("data.json")).not.toBeInTheDocument());
+  });
+
+  it("shows a task's images as previews, each with a menu that removes it once confirmed", async () => {
+    // jsdom has no object URLs.
+    URL.createObjectURL = () => "blob:shot";
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    const shot = { id: 8, name: "shot.png", contentType: "image/png", size: 10 };
+    mocked.listTaskAttachments.mockResolvedValueOnce(ok([shot])).mockResolvedValue(ok([]));
+    mocked.removeTaskAttachment.mockResolvedValue(ok(null));
+    vi.mocked(apiRequest).mockImplementation(async () => new Response("png"));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const images = await within(details).findByRole("list", { name: "Images of #4" });
+    expect(await within(images).findByRole("button", { name: "shot.png" })).toHaveAttribute("src", "blob:shot");
+    expect(within(details).queryByRole("list", { name: "Files of #4" })).not.toBeInTheDocument();
+    fireEvent.click(within(images).getByRole("button", { name: "Actions for shot.png" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove shot.png" }));
+    expect(mocked.removeTaskAttachment).not.toHaveBeenCalled();
+    fireEvent.click(await within(images).findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
+    await waitFor(() => expect(images).not.toBeInTheDocument());
+  });
+
+  it("leaves a report stored as a document out of the files and their count", async () => {
+    const file = (id: number, name: string) => ({ id, name, contentType: "text/markdown", size: 10 });
+    mocked.listTaskAttachments
+      .mockResolvedValueOnce(ok([{ ...file(7, "report.md"), storedAsDocument: true }, file(8, "report.md"), file(9, "notes.md")]))
+      .mockResolvedValue(ok([{ ...file(7, "report.md"), storedAsDocument: true }]));
+    mocked.removeTaskAttachment.mockResolvedValue(ok(null));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md10 B", "notes.md10 B"]);
+    expect(within(details).getByRole("region", { name: "Files (2)" })).toBeInTheDocument();
+
+    fireEvent.click(within(files).getByRole("button", { name: "Remove report.md" }));
+    fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
+    expect(await within(details).findByRole("region", { name: "Files" })).toBeInTheDocument();
+    expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8);
+    expect(within(details).queryByRole("list", { name: "Files of #4" })).not.toBeInTheDocument();
   });
 
   it("opens a Markdown file of a task in the viewer, which Escape closes without the details", async () => {
@@ -629,6 +679,93 @@ describe("TaskList of a workspace", () => {
     ).toBeNull();
   });
 
+  it("uses local text matches offline even with cached server hits", async () => {
+    const state = vi.spyOn(connection, "reachability").mockReturnValue("unreachable");
+    onTestFinished(() => state.mockRestore());
+    const client = renderTasks(app, [task(1, app, "Local text"), task(2, app, "Partial")]);
+    client.setQueryData([...queryKeys.tasks, "search", "local"], [2]);
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: "local" } });
+    act(() => void vi.advanceTimersByTime(250));
+    expect(screen.getByRole("button", { name: "Local text" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Partial" })).toBeNull();
+  });
+
+  it("shows a hit without the query's particle only after the server answers for that text", async () => {
+    const word = "\uac80\uc0c9";
+    const query = `${word}\uc744`;
+    renderTasks(app, [task(1, app, word), task(2, app, query)]);
+    mocked.searchTasks.mockResolvedValueOnce(ok([1, 2])).mockImplementation(() => new Promise(() => {}));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    const result = () => screen.queryByRole("button", { name: word });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: query } });
+    expect(result()).toBeNull();
+    expect(screen.getByRole("button", { name: query })).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    expect(mocked.searchTasks).toHaveBeenCalledWith(query, null, null, true);
+    expect(await screen.findByRole("button", { name: word })).toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.change(search, { target: { value: "other" } });
+    expect(result()).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    expect(mocked.searchTasks).toHaveBeenCalledWith("other", null, null, true);
+    expect(result()).toBeNull();
+  });
+
+  it("shows a task the server found by a document, unless another filter leaves it out", async () => {
+    const done = task(2, app, "Finished", { status: "done" });
+    renderTasks(app, [task(1, app, "Compare caches"), done, task(3, app, "Unrelated")]);
+    mocked.searchTasks.mockResolvedValue(ok([1, 2]));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    // No task of the list has the word: only documents, which the list does not load, do.
+    fireEvent.change(search, { target: { value: "eviction" } });
+    expect(screen.queryByRole("button", { name: "Compare caches" })).toBeNull();
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    expect(await screen.findByRole("button", { name: "Compare caches" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finished" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unrelated" })).toBeNull();
+    const statuses = screen.getByRole("group", { name: "Status filter" });
+    fireEvent.click(within(statuses).getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("button", { name: "Finished" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Compare caches" })).toBeNull();
+  });
+
+  it("opens the document a task was found by from its row, and closing it returns to the results", async () => {
+    renderTasks(app, [task(1, app, "Compare caches"), task(2, app, "Eviction")]);
+    const document = {
+      id: 5, taskId: 1, name: "report.md", source: "lane:cache", revision: 1, length: 20, createdAt: 0, updatedAt: 0,
+    };
+    mocked.searchTasks.mockResolvedValue(ok([2, { document, passage: "Eviction by age wins" }]));
+    mocked.getTaskDocument.mockResolvedValue(ok({ document, text: "The whole report", nextOffset: null }));
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: "eviction" } });
+    act(() => void vi.advanceTimersByTime(250));
+    vi.useRealTimers();
+    const found = await screen.findByRole("button", { name: /^report\.md/ });
+    expect(found).toHaveTextContent("Eviction by age wins");
+    expect(found.closest("[data-task-row]")).toHaveAttribute("data-task-row", "1");
+    expect(screen.getAllByTitle(/^Open document/)).toEqual([found]);
+
+    fireEvent.click(found);
+    const viewer = await screen.findByRole("dialog", { name: "report.md" });
+    expect(await within(viewer).findByText("The whole report")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Task details" })).toBeNull();
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "report.md" })).toBeNull());
+    expect(search).toHaveValue("eviction");
+    expect(screen.getByRole("button", { name: /^report\.md/ })).toBeInTheDocument();
+  });
+
   it("asks the server's search once the text rests and shows an older task it finds beyond the loaded pages", async () => {
     // A full page of newer finished tasks keeps the older one off the loaded pages.
     const newer = Array.from({ length: 100 }, (_, index) => task(index + 101, app, `Finished ${index + 101}`, { status: "done" }));
@@ -650,7 +787,7 @@ describe("TaskList of a workspace", () => {
     expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
     act(() => void vi.advanceTimersByTime(1));
     vi.useRealTimers();
-    expect(mocked.searchTasks).toHaveBeenCalledWith("migrate", null);
+    expect(mocked.searchTasks).toHaveBeenCalledWith("migrate", null, null, true);
     // No loaded task matches, so the empty result says the search goes on rather than that nothing matches.
     expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
     expect(screen.queryByText("No tasks match the search and filters.")).toBeNull();
@@ -700,7 +837,7 @@ describe("TaskList of every workspace showing a task", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
-    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
   });
 
   /** Renders the list of every workspace with buttons that show #5 and close its details, as the app does. */
@@ -783,7 +920,7 @@ describe("TaskList of every workspace on the timeline", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
-    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+    mocked.listTaskDocuments.mockResolvedValue(ok([]));
   });
 
   /**
