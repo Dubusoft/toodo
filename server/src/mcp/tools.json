@@ -1698,7 +1698,7 @@
   },
   {
     "name": "pause_task",
-    "description": "Pause an in_progress or in_review task with a required non-empty reason, e.g. {\"id\": 5, \"reason\": \"Waiting for the API design\"}. The task moves back to planned and shows as paused; the reason is recorded in its status history and notes. To wait for other tasks, use add_dependency, then resume_task when its prerequisites are done. Returns a receipt {id, status, ready}; pass verbose true for the whole task with its notes instead.",
+    "description": "Pause an in_progress or in_review task with a required non-empty reason, e.g. {\"id\": 5, \"reason\": \"Waiting for the API design\"}. The task moves back to planned and shows as paused; the reason is recorded in its status history. To wait for other tasks, use add_dependency, then resume_task when its prerequisites are done. Returns a receipt {id, status, ready}; pass verbose true for the whole task with its notes instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1712,7 +1712,7 @@
           ]
         },
         "reason": {
-          "description": "Why the work stops, in GitHub-flavored Markdown; recorded as a progress note.",
+          "description": "Why the work stops, in GitHub-flavored Markdown; recorded in the status history.",
           "type": "string"
         },
         "verbose": {
@@ -2195,7 +2195,7 @@
         },
         "note": {
           "default": null,
-          "description": "Why the work continues, in GitHub-flavored Markdown; recorded as a progress note.",
+          "description": "Why the work continues, in GitHub-flavored Markdown; recorded in the status history.",
           "type": [
             "string",
             "null"

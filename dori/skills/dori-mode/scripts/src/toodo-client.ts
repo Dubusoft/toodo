@@ -101,8 +101,13 @@ const RESOLUTIONS = new Set(["merged", "completed", "not_adopted"]);
 /** The progress note toodo-server records with `wait_task` (`Waiting until <time>`, or `Wait changed: waiting until <time>`). */
 const WAIT_SET_NOTE = /^(Waiting until |Wait changed: waiting until )/;
 
-/** The predicate's fields of one task as toodo-server returns it; ToodoUnreadable on a shape the predicate cannot read. */
-const toTask = (raw: unknown): ToodoTask => {
+type TimelineEntry = { readonly status: ToodoTask["status"]; readonly reason?: string | null };
+
+/**
+ * The predicate's fields of one task as toodo-server returns it, with its status moves, oldest first; ToodoUnreadable on a
+ * shape the predicate cannot read.
+ */
+const readTask = (raw: unknown): { readonly task: ToodoTask; readonly timeline: readonly TimelineEntry[] } => {
   const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a task with ${what}`); };
   if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
   const id = raw.id;
@@ -136,8 +141,13 @@ const toTask = (raw: unknown): ToodoTask => {
   if (completionNote !== null && typeof completionNote !== "string") return bad(`unreadable completionNote (#${id})`);
   const notes = raw.notes ?? [];
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string" && typeof n.at === "number")) return bad(`unreadable notes (#${id})`);
+  const timeline = raw.timeline ?? [];
+  if (!Array.isArray(timeline) || !timeline.every((e) => isRecord(e) && typeof e.status === "string" && STATUSES.has(e.status)
+    && (e.reason === undefined || e.reason === null || typeof e.reason === "string"))) return bad(`unreadable timeline (#${id})`);
+  const moves = timeline as TimelineEntry[];
+  const pausedReason = pausedAt === null ? undefined : moves.findLast((e) => e.status === "planned")?.reason;
   const waitSet = (notes as { kind: string; body: string; at: number }[]).filter((n) => n.kind === "progress" && WAIT_SET_NOTE.test(n.body)).map((n) => n.at);
-  return {
+  const task: ToodoTask = {
     id, workspaceId: raw.workspaceId, title: raw.title, description: raw.description, status: raw.status as ToodoTask["status"],
     resolution: resolution as ToodoTask["resolution"], dependsOn: dependsOn as number[], refs: refs as string[],
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
@@ -145,6 +155,7 @@ const toTask = (raw: unknown): ToodoTask => {
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
+    ...(pausedReason ? { pausedReason } : {}),
     ...(autopilotAt !== null ? { autopilotAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
     ...(completionNote ? { completionNote } : {}),
@@ -152,7 +163,10 @@ const toTask = (raw: unknown): ToodoTask => {
       kind: n.kind as string, body: n.body as string, ...(typeof n.closedAt === "number" ? { closed: true as const } : {}), ...(n.decidedBy === "owner" ? { byOwner: true as const } : {}),
     })) } : {}),
   };
+  return { task, timeline: moves };
 };
+
+const toTask = (raw: unknown): ToodoTask => readTask(raw).task;
 
 /** A task with its first start and its latest status move, as `get_task` shows them (`milestones.startedAt`, the last `timeline` entry). */
 export type ToodoTaskMoves = {
@@ -164,19 +178,16 @@ export type ToodoTaskMoves = {
 };
 
 const toTaskMoves = (raw: unknown): ToodoTaskMoves => {
-  const task = toTask(raw);
+  const { task, timeline } = readTask(raw);
   const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a task with ${what} (#${task.id})`); };
   const record = raw as Record<string, unknown>;
   const milestones = record.milestones ?? null;
   const startedAt = isRecord(milestones) ? milestones.startedAt ?? null : null;
   if (startedAt !== null && typeof startedAt !== "number") return bad("unreadable milestones.startedAt");
-  const timeline = record.timeline ?? [];
-  if (!Array.isArray(timeline) || !timeline.every((e) => isRecord(e) && typeof e.status === "string" && STATUSES.has(e.status)
-    && (e.reason === undefined || e.reason === null || typeof e.reason === "string"))) return bad("unreadable timeline");
-  const last = timeline.at(-1) as Record<string, unknown> | undefined;
+  const last = timeline.at(-1);
   return {
     task, startedAt,
-    latest: last === undefined ? null : { status: last.status as ToodoTask["status"], reason: (last.reason as string | null | undefined) ?? null },
+    latest: last === undefined ? null : { status: last.status, reason: last.reason ?? null },
   };
 };
 

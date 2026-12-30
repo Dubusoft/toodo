@@ -34,7 +34,7 @@ planned ------------------------- conclude_task ---------------------> done (not
 
 A `planned` task that was worked on before shows as **paused**. Pausing isn't a separate
 state: `pause_task` moves an `in_progress` or `in_review` task back to `planned` and
-records the required reason.
+records the required reason in its status history, not as a note.
 
 A task can also **wait** until a time: `wait_task` (or "Wait until..." in the app) pauses
 an `in_progress` or `in_review` task until then, and a `planned` task keeps its status.

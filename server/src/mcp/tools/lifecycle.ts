@@ -13,7 +13,7 @@ import type * as R from "./requests.ts";
 import { liveWorkspace, storedTask } from "./workspaces.ts";
 
 /** Pauses an `in_progress` or `in_review` task as the app's Pause does and records the
- * reason in its status history and as a progress note. References and criteria stay. */
+ * reason in its status history. References and criteria stay. */
 export function pauseTask(storage: Storage, request: ReturnType<typeof R.pauseTask>): B.Task {
   const reason = trim(request.reason);
   if (reason === "") {
@@ -28,8 +28,7 @@ export function pauseTask(storage: Storage, request: ReturnType<typeof R.pauseTa
   if (current.status === "done") {
     throw rejected(`task ${current.id} is done; create a follow-up task with create_task for more work`);
   }
-  tasks.pause(storage, request.id, reason);
-  return task(storage.addTaskNote(current.id, "progress", `Paused: ${reason}`));
+  return tasks.pause(storage, request.id, reason);
 }
 
 /** The seconds a `jiff::Timestamp` holds, `Timestamp::MIN` and `Timestamp::MAX`. */
@@ -65,7 +64,7 @@ export function endWait(storage: Storage, request: ReturnType<typeof R.endWait>)
   return tasks.endTaskWait(storage, request.id, request.note);
 }
 
-/** Resumes a previously started, paused task. */
+/** Resumes a previously started, paused task and records the optional note in its status history. */
 export function resumeTask(storage: Storage, request: ReturnType<typeof R.resumeTask>): B.Task {
   const current = task(storedTask(storage, request.id));
   if (current.status !== "planned" || current.milestones.startedAt === null) {
@@ -73,11 +72,7 @@ export function resumeTask(storage: Storage, request: ReturnType<typeof R.resume
       `task ${request.id} is not paused; call start_task to start a planned task, or pause_task before resuming active work`,
     );
   }
-  const resumed = tasks.startTask(storage, request.id, request.note, null);
-  const note = request.note === null ? "" : trim(request.note);
-  if (note === "") return resumed;
-  storage.addTaskNote(taskId(request.id), "progress", `Resumed: ${note}`);
-  return task(storedTask(storage, request.id));
+  return tasks.startTask(storage, request.id, request.note, null);
 }
 
 /** The reply of a tool that changes nothing until it is called again with `confirm: true`. */

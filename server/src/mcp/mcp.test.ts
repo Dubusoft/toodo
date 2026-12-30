@@ -241,7 +241,11 @@ test("Review status, pause, and resume go through the task history", async () =>
   const resumed = await value(served, "resume_task", { id: task.id, note: "Ready again", verbose: true });
   expect(resumed.status).toBe("in_progress");
   expect(resumed.refs).toEqual(["review:ready"]);
-  expect(resumed.notes.at(-1).body).toBe("Resumed: Ready again");
+  expect(resumed.timeline).toEqual(expect.arrayContaining([
+    expect.objectContaining({ status: "planned", reason: "Waiting" }),
+    expect.objectContaining({ status: "in_progress", reason: "Ready again" }),
+  ]));
+  expect(resumed.notes).toEqual([]);
 });
 
 test("Task changes reply with a receipt, and with the whole task when verbose", async () => {
@@ -801,8 +805,8 @@ test("A blocker stays open past a progress note until it is closed or the task r
   storage.setClock(() => 300);
   const resumed = await value(served, "resume_task", { id, verbose: true });
   expect(resumed.notes.find((note: Json) => note.id === key.note.id).closedAt).toBe(300);
-  // The server words the note of a pause itself.
-  expect(resumed.notes.map((note: Json) => note.author)).toEqual(["agent", "agent", "agent", "toodo"]);
+  // A pause and a resume add no note: the notes are the three the agent wrote.
+  expect(resumed.notes.map((note: Json) => note.author)).toEqual(["agent", "agent", "agent"]);
 });
 
 test("A refused note change says what to do instead and writes nothing", async () => {

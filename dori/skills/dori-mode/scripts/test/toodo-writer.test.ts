@@ -44,7 +44,7 @@ const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<str
         addRefs(); return undefined;
       case "pause_task":
         if (task.status !== "in_progress" && task.status !== "in_review") return { code: "rejected", message: `task ${task.id} is ${task.status}` };
-        task.status = "planned"; task.notes.push({ kind: "progress", body: `Paused: ${String(a.reason)}`, at: task.notes.length }); return undefined;
+        task.status = "planned"; return undefined;
       case "resume_task":
         if (task.status !== "planned") return { code: "rejected", message: `task ${task.id} is not paused` };
         task.status = "in_progress"; return undefined;

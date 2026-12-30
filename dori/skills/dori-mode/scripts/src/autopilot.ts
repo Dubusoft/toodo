@@ -131,6 +131,8 @@ export type ToodoTask = {
   readonly dueDate: string | null;
   /** Seconds: the latest move back to `planned` after work started (a pause, a wait's pause or a reopen); null when none since the latest start. */
   readonly pausedAt: number | null;
+  /** The reason recorded with the move that `pausedAt` names; absent when none. */
+  readonly pausedReason?: string;
   /** Seconds: when a wait was last set on the task (the progress note toodo records with `wait_task`); null when never. */
   readonly waitSetAt: number | null;
   /** Seconds: the latest completion (`milestones.completedAt`), unless the task was reopened after it; absent when none. */
