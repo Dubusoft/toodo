@@ -241,6 +241,30 @@ test("the sweep starts a recorded lane that a restart left unstarted", async () 
   expect(h.starts().map((s) => s.key)).toEqual(["ap-7-1-c1"]);
 });
 
+test("a start cut off before its texts were marked sends only those its brief does not carry, however alike they are", async () => {
+  const h = await setup();
+  await h.record("Why is that?", "t1");
+  await h.record("Go on", "t2");
+  await h.record("Go on", "t3");
+  // What the process leaves when it ends once the lane is registered: the record as it was while the runner started it.
+  const path = join(h.state.dir, "continuations", "ap-7-1.json");
+  let left = "";
+  const start = h.deps.ops.start;
+  const cut = { ...h.deps, ops: { ...h.deps.ops, start: async (input: StartInput) => { left = readFileSync(path, "utf8"); return start(input); } } };
+  await runContinuation(cut, "ap-7-1");
+  writeFileSync(path, left);
+  // Each of these is part of a text the brief carries.
+  await h.record("is that?", "t4");
+  await h.record("Go on", "t5");
+  await runContinuation(h.deps, "ap-7-1");
+  await runContinuation(h.deps, "ap-7-1");
+  expect(h.starts()).toHaveLength(1);
+  expect(readFileSync(h.input("owner-messages.md"), "utf8")).toBe("Why is that?\n\n---\n\nGo on\n\n---\n\nGo on\n");
+  expect(h.typed()).toHaveLength(2);
+  expect(h.typed()[0]).toContain("is that?");
+  expect(h.typed()[1]).toContain("Go on");
+});
+
 test("a recorded start waits for a runner that is away after a restart, then says that it is", async () => {
   const h = await setup();
   await h.record("first", "t1");
