@@ -212,6 +212,19 @@ const continueBase = async (deps: FlowDeps, closed: Lane, repo: string): Promise
 /** Where the supervisor writes the files a continuing lane's brief names, under the briefs attachment root. */
 const inputDir = (stateDir: string, key: string): string => join(stateDir, "briefs", "continue-inputs", key);
 
+const MESSAGES_FILE = "owner-messages.md";
+
+/** The owner's texts as the file the new lane's brief names holds them. */
+const messagesFile = (texts: readonly OwnerText[]): string => `${texts.map((t) => t.text.trim()).join("\n\n---\n\n")}\n`;
+
+/**
+ * The texts of `texts` that the messages file `file` was written from. Texts are only ever added at the end of a
+ * record, so these are its first ones, and each more makes the file longer: one count alone gives this file. Looking
+ * for each text in the file instead would also find one that is only part of another, or that was sent before.
+ */
+const carriedTexts = (texts: readonly OwnerText[], file: string): readonly OwnerText[] =>
+  texts.slice(0, texts.findIndex((_, i) => messagesFile(texts.slice(0, i + 1)) === file) + 1);
+
 type BriefInput = {
   readonly closed: Lane; readonly key: string; readonly repo?: string; readonly branch: string; readonly base?: string;
   readonly messages: string; readonly digest?: string; readonly instructions?: string; readonly reports?: string;
@@ -306,7 +319,7 @@ const launch = async (deps: FlowDeps, closed: Lane, key: string): Promise<void> 
   const reports = "digest" in source ? await earlierReports(deps, closed) : undefined;
   writeFileAtomic(planned.brief, continueBrief({
     closed, key, branch: continueBranch(key), ...(repo ? { repo } : {}), ...(base ? { base } : {}),
-    messages: write("owner-messages.md", `${texts.map((t) => t.text.trim()).join("\n\n---\n\n")}\n`),
+    messages: write(MESSAGES_FILE, messagesFile(texts)),
     ...("digest" in source ? { digest: write("earlier-conversation.md", source.digest) } : {}),
     ...(instructions ? { instructions: write("earlier-instructions.md", instructions) } : {}),
     ...(reports ? { reports: write("earlier-reports.md", reports) } : {}),
@@ -346,8 +359,8 @@ export const runContinuation = async (deps: FlowDeps, from: string): Promise<voi
       if (!(await deps.registry.read(record.key))) await launch(deps, closed, record.key);
       else if (!record.texts.some((t) => t.state)) {
         // The lane was registered, but the process ended before it marked the texts the lane's brief names.
-        const carried = readFileSync(join(inputDir(stateDir, record.key), "owner-messages.md"), "utf8");
-        markTexts(stateDir, from, new Set(record.texts.filter((t) => carried.includes(t.text.trim())).map((t) => t.clientId)), "briefed");
+        const carried = carriedTexts(record.texts, readFileSync(join(inputDir(stateDir, record.key), MESSAGES_FILE), "utf8"));
+        markTexts(stateDir, from, new Set(carried.map((t) => t.clientId)), "briefed");
       }
       change(stateDir, from, (c) => ({ ...c!, state: "started" }));
     }
