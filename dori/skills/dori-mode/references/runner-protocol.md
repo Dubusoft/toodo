@@ -742,7 +742,7 @@ supervisor takes of its own host, judged against `runner-config.json`'s `guard` 
 - `guard.sample {level, reasons, sampledAt, load1, memFreePct, diskFreeGb, swapFreeGb, swapTotalGb, os}` goes out once
   a minute and on every level change (`ok`, `alert`, `critical`); `guard.alert {reasons}` on entering alert or
   critical. The supervisor saves each sample's readings on the runner's row in `runners.sqlite` (`machine`), which
-  `dori status` shows as that machine's CPU load, free memory, disk and swap.
+  `dori status --json` holds as that machine's CPU load, free memory, disk and swap (its text only at alert or critical).
 - Under critical memory the runner kills by itself. It targets only processes whose command line matches a
   `heavyKill` pattern and that belong to a lane on the host (`DORI_LANE_KEY` in their own or an ancestor's
   environment). The runner and its ancestors are never targets. Each gets SIGTERM, then SIGKILL after 5 seconds. The

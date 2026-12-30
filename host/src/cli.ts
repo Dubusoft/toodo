@@ -30,7 +30,7 @@ export const ROOT = resolve(import.meta.dir, "..", "..");
 export const DORI_CLI = join(ROOT, "dori", "skills", "dori-mode", "scripts", "src", "cli.ts");
 
 const USAGE = `Usage: toodo update [--dev | --main] [--force]
-       toodo status [--json | --page N]
+       toodo status [--json]
        toodo quota [--json]
        toodo doctor [--data-dir DIR]
        toodo remote connect [--link CODE] | status | disconnect | forget [--data-dir DIR]
@@ -53,7 +53,7 @@ Commands:
                    the web app, restart or reload ${UNIT}, and roll out to the runners;
                    without either it stays on the checkout's channel (main when the checkout
                    is on main, else dev); --force restarts even when nothing moved
-  status           Dori's one-screen state: services, lead, lanes, waits, repos, gateway
+  status           Dori's state: problems first, then lead, open lanes, waits, machines
   quota            Claude 5h/7d usage of every account with reset times
   doctor           check ${UNIT}, the server's answer, the database, and the
                    healthchecks.io ping file, then run dori doctor;

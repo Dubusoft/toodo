@@ -74,9 +74,8 @@ without changing it. It lists git worktrees and prints fixes, but never runs the
   `config.json.<UTC stamp>.bak` scheme, which `dori setup` never removes and which may
   hold `secretCommands`, are listed for the owner to clear.
 
-`dori status` (`scripts/src/status.ts`) never runs `du`. It reads the saved snapshot and
-shows one line with the root's total, its largest entries, and when it was measured, or a
-hint to run `dori doctor` when there's no snapshot.
+`dori status` (`scripts/src/status.ts`) never runs `du`. `dori status --json` holds
+the saved snapshot as `dataUsage`, `null` until `dori doctor` has measured one.
 
 Bulk deletion of `dori/archive/`, `dori/research/`, `research/`, and `backup/` is the
 owner's decision. No sweep removes them, and an agent shouldn't either without being

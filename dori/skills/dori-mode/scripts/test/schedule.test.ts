@@ -9,7 +9,7 @@ import { openOperations, type OperationStore, plan, settleOperation } from "../s
 import type { Ran, Runner } from "../src/run.ts";
 import { nextCron, nextSlot, parseCron, queueRunNow, RUN_NOW_DIR, SCHEDULE_ACTION, scheduleRow, type ScheduleSpec } from "../src/schedule.ts";
 import { handleScheduleRequest, setSchedulePaused } from "../src/schedule-admin.ts";
-import { collectStatus, renderStatus } from "../src/status.ts";
+import { collectStatus, statusText } from "../src/status.ts";
 import { supervise } from "../src/supervise-loop.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { depsFor, fakeClock, manualPause, newWorld, readJournal, withState } from "./fakes.ts";
@@ -206,7 +206,7 @@ test("a heavy command job waits for a free slot, releases it, and a failing comm
   expect(readSourceStatus(w.dir)?.sources.backup?.lastResult).toBe("failed exit 2");
   expect(readSourceStatus(w.dir)?.sources.nightly?.waiting).toBeUndefined();
   const status = await collectStatus({ ...w.deps, config: { ...w.deps.config, displayTimeZone: "Asia/Seoul" }, run: async () => ok("active") });
-  expect(renderStatus(status)).toContain("\n■ 예약 작업\n- nightly: 다음 10-24 09:00 KST (24시간 후)\n- backup: 다음 10-24 09:00 KST (24시간 후), 지난 실행 failed exit 2\n");
+  expect(statusText(status)).toContain('\nschedules:\n  nightly next=10-24 09:00 KST (in 24h)\n  backup next=10-24 09:00 KST (in 24h) last="failed exit 2"\n');
 });
 
 test("a crash mid-command leaves an attempted row: it reads back ambiguous once and never reruns until resolved", async () => {

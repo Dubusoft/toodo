@@ -293,7 +293,7 @@ export type SupervisorQuotaAccount = {
 export type SupervisorStatusSnapshot = {
   /** Epoch milliseconds the supervisor collected the snapshot at. */
   readonly at: number;
-  /** The pages of `dori status`. */
+  /** The text of `dori status`, for the web apps up to 2.1.1, which show it. */
   readonly status: readonly string[];
   /**
    * The `/quota` text read through the shared quota cache, `fetchedAt` being when the usage

@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
-import { collectProjectSummary, type ProjectSummary, renderProjectSummary } from "../src/project-summary.ts";
-import { STATUS_MAX_CHARS } from "../src/status.ts";
+import { BLOCK_MAX_CHARS, collectProjectSummary, type ProjectSummary, renderProjectSummary } from "../src/project-summary.ts";
 import { ToodoClient, type ToodoFetch, TOODO_PAGE_SIZE } from "../src/toodo-client.ts";
 
 const T0 = Date.parse("2026-12-16T12:00:00.000Z");
@@ -148,10 +147,10 @@ test("English blocks name the window and fall back for titles in another languag
   ]);
 });
 
-test("a block longer than a status message is cut with a line counting what was left out", () => {
+test("a block longer than a message is cut with a line counting what was left out", () => {
   const many = Array.from({ length: 200 }, (_, i) => ({ task: i + 1, title: `Ship part ${i + 1} of the release` }));
   const [block] = renderProjectSummary([{ ...empty, workspaceId: 1, name: "Big", inProgress: many }], "en", 7);
-  expect(block!.length).toBeLessThanOrEqual(STATUS_MAX_CHARS);
+  expect(block!.length).toBeLessThanOrEqual(BLOCK_MAX_CHARS);
   const lines = block!.split("\n");
   expect(lines.slice(0, 3)).toEqual(["[Big] status", "In progress", "- #1 Ship part 1 of the release"]);
   expect(lines.at(-1)).toBe(`…and ${202 - (lines.length - 1)} more lines`);
