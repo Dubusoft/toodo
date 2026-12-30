@@ -306,10 +306,15 @@ export function Conversation({
   const { dots, reply } = useTypingReply(typing, messages.filter((message) => message.author === "agent").at(-1)?.id);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  // The content's height as last followed or scrolled: a scroll event at another height may come from the content
+  // itself, such as a reply growing out of the typing dots, and not from the reader.
+  const height = useRef(0);
   const newest = messages.at(-1)?.id;
   const followBottom = () => {
     const element = scroller.current;
-    if (element !== null && atBottom.current) element.scrollTop = element.scrollHeight;
+    if (element === null || !atBottom.current) return;
+    height.current = element.scrollHeight;
+    element.scrollTop = element.scrollHeight;
   };
   const pages = chat.data?.pages.length ?? 0;
   const start = useRef<HTMLDivElement>(null);
@@ -421,7 +426,9 @@ export function Conversation({
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2"
         onScroll={(event) => {
           const element = event.currentTarget;
-          atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+          const near = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+          if (near || element.scrollHeight === height.current) atBottom.current = near;
+          height.current = element.scrollHeight;
         }}
       >
         {chat.isError && !chat.isFetchNextPageError ? (
