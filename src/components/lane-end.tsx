@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Power } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button } from "@/components/button";
-import { laneStatus } from "@/components/lane-status";
+import { laneStatus, laneWaits } from "@/components/lane-status";
 import type { LaneEndReply, Task, TaskId } from "@/lib/api";
 import { useMessages } from "@/lib/i18n";
 import { useTasks } from "@/lib/queries/tasks";
@@ -52,7 +52,7 @@ function EndLaneDialog({
   const outcomes = [
     lane.omoSession === undefined ? t.endOutcome.agent : `${t.endOutcome.agent} ${t.endOutcome.conversation}`,
     taskOutcome(lane, lanes, task, m),
-    claimed ? `${t.endOutcome.pullRequest} ${t.endOutcome.merged}` : t.endOutcome.pullRequest,
+    ...(laneWaits(lane) ? [] : [claimed ? `${t.endOutcome.pullRequest} ${t.endOutcome.merged}` : t.endOutcome.pullRequest]),
     t.endOutcome.work,
   ];
   return (

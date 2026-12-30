@@ -11,20 +11,21 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { MoreMenu } from "@/components/more-menu";
-import { laneRuns, laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-status";
+import { laneRuns, laneStatus, LaneStatusBadge, laneTones, laneWaits } from "@/components/lane-status";
 import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";
 import type { Task, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { useCollapsedMachines } from "@/lib/collapsed-machines";
-import { useMessages } from "@/lib/i18n";
+import { type Locale, useI18n, useMessages } from "@/lib/i18n";
 import { HOST_MACHINE, MACHINE_NAME_LIMIT } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
 import { useChatThreads, useTasks } from "@/lib/queries";
 import { toneChip, toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorLaneActivity, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { lanesAwaitingAnswer } from "@/lib/task-chats";
+import { formatMessageTime } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { useRenameMachine, useRevokeMachine, useSavedMachineNames } from "@/web/machines";
@@ -209,11 +210,16 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
  * does not simply work while that report is a plain progress report, whose line says it is working and so contradicts
  * its chip. That lane (`answer`: it waits on the owner's answer; or paused, objected to as not done, or claimed as
  * done) shows the prompt it waits on, else that it waits on the owner's answer; the app's line for a paused or
- * claimed lane; and what the chip of any other lane means. A lane a failed model call stopped always says so. The
+ * claimed lane; and what the chip of any other lane means. A lane a failed model call stopped always says so, and one
+ * whose work is done (`laneWaits`) until when the owner can write to it, at the time format of `locale`. The
  * sidebar and the Agents card share it, so a lane reads the same in both.
  */
-export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages): string | null => {
+export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages, locale?: Locale): string | null => {
   const status = laneStatus(lane);
+  if (!answer && laneWaits(lane)) {
+    const { laneWaitsUntil, laneWaitsSoon } = m.app.machines;
+    return lane.closesAt > Date.now() ? laneWaitsUntil(formatMessageTime(lane.closesAt / 1000, locale)) : laneWaitsSoon;
+  }
   if (!answer && status === "working" && lane.modelStop !== undefined) return m.app.machines.modelStopHint[lane.modelStop];
   if (lane.report?.kind !== "progress" || (!answer && status === "working")) {
     return laneLine(lane, m.app.machines.laneReport);
@@ -262,13 +268,13 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   needsAnswer: boolean;
   onShowLane: (lane: SupervisorLane) => void;
 }) {
-  const m = useMessages();
+  const { locale, m } = useI18n();
   const t = m.app.machines;
   const working = laneRuns(lane);
   const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
   // A lane is named by its task, one opened in a workspace without a task as such; the lane key, also in the tooltip,
   // names any other.
-  const line = activity === undefined ? openLaneLine(lane, needsAnswer, m) : activityLine(activity, m);
+  const line = activity === undefined ? openLaneLine(lane, needsAnswer, m, locale) : activityLine(activity, m);
   const hint = (
     <>
       {taskTitle !== undefined && <span className="block break-words-keep">{breakAtHyphens(`#${lane.task} ${taskTitle}`)}</span>}

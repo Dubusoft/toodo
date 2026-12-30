@@ -674,6 +674,19 @@ describe("AgentStatus: the lane screen", () => {
     expect(screen.queryByRole("group", { name: "Live screen of ap-8-1" })).toBeNull();
   });
 
+  it("tells a lane that finished and waits for the owner from one whose claim is being checked, and lists it last", () => {
+    const closesAt = Date.now() + 20 * 60_000;
+    const waits = lane("ap-9-1", { status: "done-claimed", task: 9, closesAt });
+    const shown = snapshot([waits, lane("ap-8-1", { status: "done-claimed", task: 8 }), lane("ap-7-1", { task: 7 })]);
+    expect(agentLanes(shown, []).open.map(({ lane: { key }, standing }) => [key, standing])).toEqual([
+      ["ap-8-1", "claimed"], ["ap-7-1", "working"], ["ap-9-1", "waiting"],
+    ]);
+    show({ snapshot: shown }, [], "ap-9-1");
+    const view = screen.getByRole("region", { name: "Lane ap-9-1" });
+    expect(within(view).getByText(en.app.machines.laneWaits)).toBeInTheDocument();
+    expect(within(view).queryByText(en.app.machines.laneStatus["done-claimed"])).toBeNull();
+  });
+
   it("shows no lane while the first status is awaited, saying why it has not come", () => {
     show({ snapshot: null, error: "no connection" }, [], "ap-7-1");
     expect(screen.getByRole("alert")).toHaveTextContent("no connection");

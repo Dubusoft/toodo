@@ -261,6 +261,13 @@ test("a closed lane is sent with the tasks its work was recorded on, each once i
   ]);
 });
 
+test("a lane that waits for its owner is sent with when it closes", async () => {
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed", closesAt: 5_000 }] }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.closesAt])).toEqual([["ap-1-1", undefined], ["ap-2-1", undefined], ["ap-3-1", 5_000]]);
+});
+
 test("only a lane the owner took over is sent with takeover", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, takeover: true as const }, status.lanes[1]!] }),
