@@ -76,6 +76,19 @@ test("goalCommand counts only new whole lines: an old 'Goal paused' line does no
   expect(await goalCommand(deps(w), "hc:t1", "/goal pause", PAUSED_SHOWN)).toBe("unconfirmed");
 });
 
+test("goalCommand returns a scrolled transcript to its end, where its line shows, and counts no line that was hidden", async () => {
+  const scrolled = "↓ Jump to latest message · End\n❯ ";
+  const w = world("idle");
+  // scrolled before the command: an old line is hidden; then the guard's read, and a read-back scrolled up again
+  w.screens = [scrolled, "Goal paused\n❯ ", "❯ ", scrolled, "Goal paused\nGoal paused\n❯ "];
+  expect(await goalCommand(deps(w), "hc:t1", "/goal pause", PAUSED_SHOWN)).toBe("confirmed");
+  expect(w.calls.filter((c) => c[0] === "hc" && c[2] === "keys").map((c) => c[4])).toEqual(["end", "end"]);
+  const hidden = world("idle");
+  hidden.screens = [scrolled, "Goal paused\n❯ "];
+  hidden.screen = "Goal paused\n❯ ";
+  expect(await goalCommand(deps(hidden), "hc:t1", "/goal pause", PAUSED_SHOWN)).toBe("unconfirmed");
+});
+
 test("resume confirms 'Goal active' and a running turn, typing nothing more", async () => {
   const w = world("idle");
   w.screens = ["❯ ", "❯ ", "Goal active\n❯ "];
