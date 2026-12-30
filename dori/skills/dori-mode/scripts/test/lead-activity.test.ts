@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ChatActivity } from "../../../../../src/lib/api.ts";
+import { COMMANDS } from "../src/commands/index.ts";
 import type { AwaitingReply } from "../src/inbox.ts";
 import { activityStep, laneLineText, leadActivityPass, toolDoing } from "../src/lead-activity.ts";
+import { LANE_CLI_COMMANDS } from "../src/runner/lane-cli.ts";
 
 test("shell activity follows the first Dori subcommand, not a later command or the summary", () => {
   expect(toolDoing("eval", { code: 'tool.bash({ command: "dori inbox take && dori send" })' })).toBe("messages");
@@ -34,7 +36,7 @@ test("steps fit one line and reject technical text even beyond the cutoff", () =
   expect(activityStep("  Review \n the\t change ")).toBe("Review the change");
   expect(activityStep("a".repeat(80))).toBe("a".repeat(80));
   expect(activityStep("😀".repeat(81))).toBe(`${"😀".repeat(79)}…`);
-  for (const token of ["`", "/", "\\", "$", "<", ">", "{", "}", "--", "do_it", "a:b", "name.ts", "Dori"]) {
+  for (const token of ["`", "/", "\\", "$", "<", ">", "{", "}", "--", "do_it", "a:b", "a.b", "name.ts:12", "dori send"]) {
     expect(activityStep(`${"a".repeat(81)} ${token}`)).toBeNull();
   }
   expect(activityStep(" \t ")).toBeNull();
@@ -47,6 +49,24 @@ test("lane lines keep prose with an aside and drop calls, commands and paths who
   expect(laneLineText(`${"a ".repeat(100)}end`)).toHaveLength(160);
   for (const line of ["Calling render(lane) next", "Run git push now", "Reading src/app.tsx", "Set TOKEN=abc", "Then cd into it"]) {
     expect(laneLineText(line)).toBeUndefined();
+  }
+});
+
+test("lane lines keep the agent's name and bare file names, and still drop dori commands, paths and secrets", () => {
+  for (const line of [
+    "Read the Dori settings", "Compare dori with the server", "Check notes.md and app.test.tsx.", "Read git.md again",
+    "Restart omo", "Look at git, then at npm",
+  ]) {
+    expect(laneLineText(line)).toBe(line);
+  }
+  for (const line of [
+    "Read docs/notes.md", "Read ~/notes.md", "Read notes.md/private", "Read .env.json", "Run python notes.py", "Run git -C", "Try omo host",
+    "Call notes.ts(lane)", "Open process.env", "Open api.example.com", "Read key.pem", "Send Bearer abcdefghijk notes.md",
+  ]) {
+    expect(laneLineText(line)).toBeUndefined();
+  }
+  for (const command of [...Object.keys(COMMANDS), ...LANE_CLI_COMMANDS]) {
+    expect(laneLineText(`Try dori ${command} next`)).toBeUndefined();
   }
 });
 
