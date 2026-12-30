@@ -61,6 +61,7 @@ export {
   useTasks,
   useTaskSearch,
   startTaskKey,
+  useRequestResume,
   useStartTask,
   useCompleteTask,
   useConcludeTask,

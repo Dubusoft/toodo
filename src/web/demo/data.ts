@@ -284,6 +284,7 @@ function sampleTask(sample: Sample, now: Timestamp): Task {
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
   };
 }
 

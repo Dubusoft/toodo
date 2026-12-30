@@ -126,6 +126,9 @@ export type Task = {
   /** Since when the task is marked for autopilot, in seconds since the Unix epoch: an
    * executor may take it up on its own once it is ready. `null` when it is not marked. */
   readonly autopilotAt: number | null;
+  /** When the owner asked that autopilot run the paused task again, in seconds since the Unix epoch. `null` when nobody
+   * did, or once the task's status moved since. */
+  readonly resumeRequestedAt: number | null;
 };
 
 /** A wait on a task (see `docs/workflow.md`, Waiting): the task is `planned` until `until`,

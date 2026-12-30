@@ -197,6 +197,7 @@ function chatTask(id: number, overrides: Partial<Task> = {}): Task {
     wait: null,
     autopilot: false,
     autopilotAt: null,
+    resumeRequestedAt: null,
     timeline: [],
     milestones: {
       plannedAt: null,
@@ -746,6 +747,7 @@ describe("TaskWithLane of a manual Start", () => {
       wait: null,
       autopilot: false,
       autopilotAt: null,
+      resumeRequestedAt: null,
       timeline: [],
       milestones: {
         plannedAt: null,

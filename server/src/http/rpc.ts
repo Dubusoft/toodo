@@ -123,6 +123,7 @@ const TASK_COMMANDS: ReadonlySet<string> = new Set([
   "update_task",
   "move_task",
   "start_task",
+  "request_resume",
   "pause_task",
   "wait_task",
   "end_wait",
@@ -258,6 +259,7 @@ const ENTRIES: readonly Entry[] = [
     tasks.removeDependency(s.storage, task, dependsOn)),
   def("startTask", ["id:int", "reason:string?", "refs:strings?"], (s, id, reason, refs) =>
     tasks.startTask(s.storage, id, reason, refs)),
+  def("requestResume", ["id:int"], (s, id) => tasks.requestResume(s.storage, id)),
   def("completeTask", ["id:int", "note:string?", "refs:strings?"], (s, id, note, refs) =>
     completion.completeTask(s.storage, id, note, refs)),
   def("concludeTask", ["id:int", "note:string", "outcome:enum:not_adopted|shipped_with?", "shippedWith:int?"], (s, id, note, outcome, shippedWith) =>

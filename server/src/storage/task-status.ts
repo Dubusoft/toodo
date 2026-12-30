@@ -3,7 +3,7 @@ import { complete, conclude, reopen, transitionTo, TransitionError } from "../do
 import type { TaskStatus } from "../domain/status.ts";
 import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
-import { recordEvent } from "./task-events.ts";
+import { closeBlockers, recordEvent } from "./task-events.ts";
 import { ensureTaskReady, requireTask } from "./task-query.ts";
 import { invalidData } from "./task-rows.ts";
 import { addNote, writeRefs } from "./tasks.ts";
@@ -30,6 +30,21 @@ export function startTask(storage: Storage, id: TaskId, reason: string | null, r
     db.run("UPDATE tasks SET status = 'in_progress' WHERE id = ?1", [id]);
     writeRefs(db, id, refs);
     recordEvent(db, { task: id, status: "in_progress", at, reason });
+    return requireTask(db, id);
+  }, "deferred");
+}
+
+/** Asks autopilot to run paused task `id` again: it stays planned, no longer waiting or blocked, until a lane works on
+ * it. A task asked for already keeps its first time, so asking twice is one request. */
+export function requestResume(storage: Storage, id: TaskId): Task {
+  const { db } = storage;
+  const at = storage.now();
+  return storage.transaction(() => {
+    changeStatus(requireTask(db, id).status, "in_progress");
+    ensureTaskReady(db, id);
+    db.run(`UPDATE tasks SET resume_requested_at = COALESCE(resume_requested_at, ?2), wait_until = NULL, wait_status = NULL
+      WHERE id = ?1`, [id, at]);
+    closeBlockers(db, id, at);
     return requireTask(db, id);
   }, "deferred");
 }

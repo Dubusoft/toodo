@@ -96,10 +96,12 @@ export function createTasks(storage: Storage, plan: readonly NewPlanTask[]): Tas
   }, "deferred");
 }
 
+/** Writes the editable fields of `task`; taking it off autopilot drops its resume request. */
 export function updateTask(storage: Storage, task: Task): void {
   const { changes } = storage.db.run(`UPDATE tasks
     SET type = ?2, title = ?3, description = ?4, estimate_unit = ?5, estimate_amount = ?6,
-        due_date = ?7, autopilot = ?8, autopilot_at = ?9 WHERE id = ?1`,
+        due_date = ?7, autopilot = ?8, autopilot_at = ?9,
+        resume_requested_at = CASE WHEN ?9 IS NULL THEN NULL ELSE resume_requested_at END WHERE id = ?1`,
     [task.id, task.taskType, task.title, task.description, task.estimate?.unit ?? null,
     task.estimate?.amount ?? null, task.dueDate?.toString() ?? null, Number(task.autopilotAt !== null),
     task.autopilotAt]);

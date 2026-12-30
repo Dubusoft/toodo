@@ -94,6 +94,7 @@ export class Storage {
   readonly statusCursor = events.statusCursor.bind(null, this);
   readonly statusChangesAfter = events.statusChangesAfter.bind(null, this);
   readonly startTask = status.startTask.bind(null, this);
+  readonly requestResume = status.requestResume.bind(null, this);
   readonly completeTask = status.completeTask.bind(null, this);
   readonly concludeTask = status.concludeTask.bind(null, this);
   readonly reopenTask = status.reopenTask.bind(null, this);

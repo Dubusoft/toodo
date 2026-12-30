@@ -66,6 +66,7 @@ export function entry(id: number, outcome: ReviewOutcome): ReviewEntry {
       wait: null,
       autopilot: false,
       autopilotAt: null,
+      resumeRequestedAt: null,
     },
     outcome,
     at: local(2026, 10, 13, 15),

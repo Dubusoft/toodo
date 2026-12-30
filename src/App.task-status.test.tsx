@@ -195,6 +195,27 @@ describe("App: task status and completion", () => {
     expect(screen.queryByRole("complementary", { name: "Lane details" })).toBeNull();
   });
 
+  it("asks autopilot to resume a paused task marked for it, which then waits to start", async () => {
+    const autopilot: Task = { ...paused, autopilot: true, autopilotAt: 1760000000, refs: ["lane:ap-1"] };
+    const waiting: Task = { ...autopilot, resumeRequestedAt: 1760300000 };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [autopilot] });
+    mocked.requestResume.mockResolvedValue({ status: "ok", data: waiting });
+    const starts = answerStarts();
+    await renderWorkspace();
+
+    const resume = await screen.findByRole("button", { name: "Resume #1" });
+    await waitFor(() => expect(isDisabled(resume)).toBe(false));
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [waiting] });
+    fireEvent.click(resume);
+
+    const waits = await screen.findByRole("button", { name: "#1 is waiting to start" });
+    expect(isDisabled(waits)).toBe(true);
+    expect(mocked.requestResume.mock.calls).toEqual([[1]]);
+    expect(mocked.startTask).not.toHaveBeenCalled();
+    expect(starts).toEqual([]);
+  });
+
   it("starts only the status when the server runs no supervisor", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });

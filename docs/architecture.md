@@ -70,6 +70,7 @@ A unit of work inside a workspace.
 | `dueDate` | Optional calendar day (`YYYY-MM-DD`) the task should be done by. It's met when the task is completed before the end of that day in local time. |
 | `labels` | Free text such as a project or goal; each trimmed, at most 40 characters, without commas, at most 20 per task. |
 | `autopilot`, `autopilotAt` | Whether the task is marked for autopilot, and since when: an executor may take it up on its own once it is ready. Set on creation or edit, by the user in the app or by an agent the user asked; `list_tasks` with `autopilot: true` lists the marked tasks. Toodo stores the mark and never starts work itself. |
+| `resumeRequestedAt` | When the user asked, with Resume in the app, that autopilot run the paused task again; `null` when nobody did or once its status changed. While it is set, the task stays `planned` and shows as waiting to start; see [workflow.md](workflow.md#3-start). |
 | `status` | `planned`, `in_progress`, `in_review`, or `done`; see [workflow.md](workflow.md#task-states). |
 | `resolution` | How a `done` task ended: `completed`, `not_adopted` (concluded without adopting it), or `merged` (historic, for tasks completed before the tracker-only model); `null` for every other status. |
 | `dependsOn` | IDs of tasks that must be done first; see [Task Dependencies](#task-dependencies-dag). |

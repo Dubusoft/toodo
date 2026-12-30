@@ -241,9 +241,9 @@ export type TaskStart = { task: Task; laneKey: string | null };
  * task only changes status: it goes in progress with no lane. When no machine has room (`held`), the lane's start could
  * not be confirmed, or the workspace names no repository or machine, the task stays as it was and the start fails with
  * that. A paused (started once, then paused or reopened) manual task resumes the same way, reusing its still-open lane;
- * only a paused task that carries an autopilot lane (`resumeInPlace`) resumes directly, its lane picking the work up
- * again. Every Start of the task carries
- * `startTaskKey(id)`, so the task's details can follow one started anywhere.
+ * only a paused task that carries an autopilot lane (`resumeInPlace`) resumes directly. A paused task marked for
+ * autopilot does not come here (`useRequestResume`). Every Start of the task carries `startTaskKey(id)`, so the task's
+ * details can follow one started anywhere.
  */
 export function useStartTask(id: TaskId) {
   const queryClient = useQueryClient();
@@ -258,6 +258,18 @@ export function useStartTask(id: TaskId) {
       if (reply === null) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
       return { task: reply.task, laneKey: reply.laneKey };
     },
+    onSuccess: () => invalidateTasks(queryClient),
+  });
+}
+
+/**
+ * Asks autopilot to run a paused task marked for it again. The task waits to start (`resumeRequestedAt`) until the
+ * supervisor has its open lane go on or starts a new one, so nothing shows as in progress without an agent.
+ */
+export function useRequestResume() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: TaskId) => unwrap(commands.requestResume(id)),
     onSuccess: () => invalidateTasks(queryClient),
   });
 }

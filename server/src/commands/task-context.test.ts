@@ -35,7 +35,7 @@ function taskOf(id: number, fields: Partial<Task> = {}): Task {
   return {
     id: taskId(id), workspaceId: workspaceId(1), taskType: "feat", title: `Task ${id}`, description: "",
     status: "planned", resolution: null, dependsOn: new Set(), estimate: null, dueDate: null, labels: [], refs: [],
-    completionNote: null, timeline: [], notes: [], criteria: [], wait: null, autopilotAt: null, ...fields,
+    completionNote: null, timeline: [], notes: [], criteria: [], wait: null, autopilotAt: null, resumeRequestedAt: null, ...fields,
   };
 }
 

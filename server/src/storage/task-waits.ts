@@ -32,7 +32,7 @@ export function waitTask(storage: Storage, id: TaskId, until: number, reason: st
       db.run("UPDATE tasks SET status = ?2 WHERE id = ?1", [id, paused]);
       recordEvent(db, { task: id, status: paused, at, reason: note });
     }
-    db.run("UPDATE tasks SET wait_until = ?2, wait_status = ?3 WHERE id = ?1", [id, until, status]);
+    db.run("UPDATE tasks SET wait_until = ?2, wait_status = ?3, resume_requested_at = NULL WHERE id = ?1", [id, until, status]);
     addNote(db, id, { kind: "progress", body: note, at });
     return requireTask(db, id);
   }, "deferred");

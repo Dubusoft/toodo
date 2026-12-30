@@ -25,6 +25,7 @@ import { run, type Runner, setDefaultRunTimeout } from "./run.ts";
 import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOODO_CHAT_WAKE_EVENTS, TOODO_DEFAULT_ROOM, toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
 import { stalledClaim } from "./stalled-claim.ts";
 import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
+import { resumeRequestedTasks } from "./resume-requests.ts";
 import { attachLaneOutput, laneFollowUps, laneQuestionCaptures, laneSummary, postInConversation, resumeWaitingLaneTasks, setOutcomeStatus } from "./lane-toodo.ts";
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
@@ -307,7 +308,11 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
     execute: async (ids) => { const exec = executorDeps(); await reconcileExecutions(exec); return runExecutor(exec, ids); },
     judge: () => judgeCandidates({ ...liveJudgeDeps(deps, ops), contracts: { stateDir: deps.config.stateDir, toodo: () => new ToodoClient(deps.tunables.toodoEvents) } }), enqueue: registry.enqueueFor("toodo"), now: deps.clock.now,
     localState: async () => autopilotLocalStateKey(ops, new Set((await deps.registry.open()).map((l) => l.key))),
-    resumeLanes: async () => resumeWaitingLaneTasks(await deps.registry.open(), new ToodoClient(deps.tunables.toodoEvents), new ToodoWriter(deps.tunables.toodoWriter)),
+    resumeLanes: async () => {
+      const reader = new ToodoClient(deps.tunables.toodoEvents);
+      await resumeWaitingLaneTasks(await deps.registry.open(), reader, new ToodoWriter(deps.tunables.toodoWriter));
+      await resumeRequestedTasks(deps, reader);
+    },
     // Toodo is read only for the tasks of lanes closed past the window; each lane it names is marked so it is named once.
     unfinished: async () => {
       const rows = ledgerRows(ops);

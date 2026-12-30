@@ -129,6 +129,8 @@ const readTask = (raw: unknown): { readonly task: ToodoTask; readonly timeline: 
   if (typeof autopilot !== "boolean") return bad(`unreadable autopilot (#${id})`);
   const autopilotAt = raw.autopilotAt ?? null;
   if (autopilotAt !== null && typeof autopilotAt !== "number") return bad(`unreadable autopilotAt (#${id})`);
+  const resumeRequestedAt = raw.resumeRequestedAt ?? null;
+  if (resumeRequestedAt !== null && typeof resumeRequestedAt !== "number") return bad(`unreadable resumeRequestedAt (#${id})`);
   const dueDate = raw.dueDate ?? null;
   if (dueDate !== null && typeof dueDate !== "string") return bad(`unreadable dueDate (#${id})`);
   const milestones = raw.milestones ?? null;
@@ -157,6 +159,7 @@ const readTask = (raw: unknown): { readonly task: ToodoTask; readonly timeline: 
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
     ...(pausedReason ? { pausedReason } : {}),
     ...(autopilotAt !== null ? { autopilotAt } : {}),
+    ...(resumeRequestedAt !== null ? { resumeRequestedAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
     ...(completionNote ? { completionNote } : {}),
     ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({

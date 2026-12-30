@@ -125,6 +125,11 @@ export function makeCommands(invoke: Invoke) {
 		 *  notes, criteria, refs, and links.
 		 */
 		moveTask: (id: TaskId, workspaceId: WorkspaceId) => typedError<Task, CommandError>(invoke("move_task", { id, workspaceId })),
+		/**
+		 *  Asks autopilot to run a paused task marked for it again: its open lane goes on, or else a
+		 *  new one starts. The task stays `planned` with `resumeRequestedAt` set until a lane works on it.
+		 */
+		requestResume: (id: TaskId) => typedError<Task, CommandError>(invoke("request_resume", { id })),
 		/**  Pauses an `in_progress` or `in_review` task by returning it to `planned`. */
 		pauseTask: (id: TaskId) => typedError<Task, CommandError>(invoke("pause_task", { id })),
 		/**
@@ -1453,6 +1458,11 @@ export type Task = {
 	autopilot: boolean,
 	/**  Since when the task is marked for autopilot; `None` when it is not. */
 	autopilotAt: Timestamp | null,
+	/**
+	 *  When the owner asked, with Resume, that autopilot run the paused task again; `None` when
+	 *  nobody did, or once its status changed since. While it is set, the task waits to start.
+	 */
+	resumeRequestedAt: Timestamp | null,
 };
 
 /**  The editable task fields. Lifecycle commands handle status changes other than review. */

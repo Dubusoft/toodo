@@ -127,6 +127,8 @@ export type ToodoTask = {
   readonly autopilot: boolean;
   /** Seconds: since when it is marked; absent while it is not. */
   readonly autopilotAt?: number;
+  /** Seconds: when the owner pressed Resume on the paused task; absent when nobody did or its status moved since. */
+  readonly resumeRequestedAt?: number;
   /** `YYYY-MM-DD`, or null when the task has no due date. */
   readonly dueDate: string | null;
   /** Seconds: the latest move back to `planned` after work started (a pause, a wait's pause or a reopen); null when none since the latest start. */
@@ -252,11 +254,15 @@ const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | undefine
 const markedAgain = (task: ToodoTask, endedAt: number): boolean =>
   task.autopilotAt !== undefined && task.autopilotAt >= Math.floor(endedAt / 1000) && task.autopilotAt >= (task.pausedAt ?? 0);
 
+/** Whether the owner asked to resume `task` after its attempt at `attemptAt` (ms). A later attempt needs a new request. */
+const resumeRequested = (task: ToodoTask, attemptAt: number): boolean =>
+  task.resumeRequestedAt !== undefined && task.resumeRequestedAt * 1000 >= attemptAt;
+
 /**
- * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal or
- * markedAgain released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt;
+ * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal,
+ * markedAgain or resumeRequested released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt;
  * `last` is the highest attempt number taken or covered (0: none), so the next attempt is `last + 1`. `signal` is
- * ownerSignal against the latest attempt above the re-arm (`released` too when markedAgain), present only when the task
+ * ownerSignal against the latest attempt above the re-arm (`released` too when markedAgain or resumeRequested), present only when the task
  * was given and it has one. `changed` is set when that latest attempt failed and the task's contract changed since its
  * reservation, so it counts as covered (`through` is its number); `retryLimit` when the contract changed but
  * AUTO_RETRY_LIMIT attempts were taken since the last re-arm, so it stays uncovered.
@@ -540,8 +546,9 @@ export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outco
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
  * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own
- * pause of a cancelled lane's task), or when a pause and an ended wait followed it (ownerSignal). Once the owner ended
- * the task's lane, a changed contract no longer covers it; marking the task for autopilot again does (markedAgain).
+ * pause of a cancelled lane's task), when the owner asked to resume the task after it (resumeRequested), or when a
+ * pause and an ended wait followed it (ownerSignal). Once the owner ended the task's lane, a changed contract no longer
+ * covers it; marking the task for autopilot again does (markedAgain).
  */
 export const ledgerState = (rows: readonly Operation[], taskId: number, openLanes: ReadonlySet<string>, task?: ToodoTask): LedgerState => {
   const all = rowsOf(rows, taskId);
@@ -555,7 +562,8 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
   const retryLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
   const released = changed && !retryLimit;
   const again = task !== undefined && endedAt !== undefined && markedAgain(task, endedAt);
-  const signal = again ? "released" : task && latest && !released ? ownerSignal(task, latest.at) : undefined;
+  const requested = task !== undefined && latest !== undefined && resumeRequested(task, latest.at);
+  const signal = again || requested ? "released" : task && latest && !released ? ownerSignal(task, latest.at) : undefined;
   const through = released || signal === "released" ? Number(latest!.target) : rearmed;
   const counted = mine.filter((op) => Number(op.target) > through);
   return {
@@ -691,7 +699,8 @@ const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: rea
 /**
  * Judges one task on its own (no slot assignment; judgeAll adds that). Every failing reason is collected; the verdict
  * is REFUSE if any reason is a refusal, else HOLD if any reason holds, else LAUNCH. Reasons come in REFUSE_REASONS then
- * HOLD_REASONS order. Any earlier launch attempt that is not covered refuses. The owner covers it with a re-arm, or by
+ * HOLD_REASONS order. Any earlier launch attempt that is not covered refuses. The owner covers it with a re-arm, by
+ * resuming the paused task in the app, or by
  * pausing the task and then setting a wait: paused without a wait it holds `paused`, while that wait runs it holds
  * `waiting`, and once the wait ends it judges afresh as attempt n+1. After ending the task's lane, the owner covers the
  * attempt by marking the task for autopilot again. Any other failed attempt is also covered by itself once the

@@ -9,7 +9,7 @@ import { StorageError } from "./errors.ts";
 
 export const TASK_SELECT = `SELECT t.id, t.workspace_id, t.type, t.title, t.description,
   t.status, t.completion_note, t.resolution, t.estimate_unit,
-  t.estimate_amount, t.due_date, t.wait_until, t.wait_status, t.autopilot_at
+  t.estimate_amount, t.due_date, t.wait_until, t.wait_status, t.autopilot_at, t.resume_requested_at
   FROM tasks t JOIN workspaces w ON w.id = t.workspace_id`;
 
 export type TaskRow = {
@@ -27,6 +27,7 @@ export type TaskRow = {
   readonly wait_until: number | null;
   readonly wait_status: string | null;
   readonly autopilot_at: number | null;
+  readonly resume_requested_at: number | null;
 };
 
 export function invalidData(reason: string): StorageError {
@@ -91,6 +92,6 @@ export function taskFromRow(row: TaskRow, details: TaskDetails): Task {
     completionNote: row.completion_note,
     estimate: parseEstimate(row.estimate_unit, row.estimate_amount),
     dueDate: due === null ? null : planValue(() => DueDate.parse(due)),
-    refs: [...details.refs], wait, autopilotAt: row.autopilot_at,
+    refs: [...details.refs], wait, autopilotAt: row.autopilot_at, resumeRequestedAt: row.resume_requested_at,
   };
 }

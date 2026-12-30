@@ -2,7 +2,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
 import { createContext, lazy, memo, Suspense, useContext, useState } from "react";
-import { AlarmClock, AlarmClockOff, Check, CircleSlash, FileText, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
+import { AlarmClock, AlarmClockOff, Check, CircleSlash, FileText, Flag, GitMerge, Hourglass, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
@@ -19,6 +19,7 @@ import {
   useEndWait,
   usePauseTask,
   useRemoveDependency,
+  useRequestResume,
   useStartTask,
 } from "@/lib/queries";
 import {
@@ -163,6 +164,7 @@ export const TaskRow = memo(function TaskRow({
 }: TaskRowProps) {
   const { m, locale } = useI18n();
   const startTask = useStartTask(task.id);
+  const requestResume = useRequestResume();
   const completeTask = useCompleteTask();
   const pauseTask = usePauseTask();
   const endWait = useEndWait();
@@ -211,6 +213,7 @@ export const TaskRow = memo(function TaskRow({
   const serverDown = useServerDown();
   const actionError =
     startTask.error ??
+    requestResume.error ??
     completeTask.error ??
     pauseTask.error ??
     endWait.error ??
@@ -234,17 +237,27 @@ export const TaskRow = memo(function TaskRow({
   const linkedShown =
     confirmingPrerequisite !== null || prerequisitesShown || showRoots || dependents.length > 0 || relatedShown;
 
+  const starting = startTask.isPending || requestResume.isPending;
+  // Resume was pressed and no agent works on the task yet: autopilot starts it once it can. An older server sends no
+  // such field.
+  const waitingToStart = task.resumeRequestedAt != null;
   // Actions in a fixed order; the first applicable of the main ones is the task's next action.
   const start: Action | null =
     task.status === "planned"
       ? {
           key: "start", changesData: true,
-          label: startTask.isPending ? m.tasks.starting : paused ? m.tasks.resume : m.tasks.start,
-          ariaLabel: paused ? m.tasks.resumeTask(task.id) : m.tasks.startTask(task.id),
-          icon: <Play />,
-          title: startable ? undefined : m.tasks.startBlocked,
-          disabled: !startable || startTask.isPending,
+          label: waitingToStart ? m.tasks.waitingToStart : starting ? m.tasks.starting : paused ? m.tasks.resume : m.tasks.start,
+          ariaLabel: waitingToStart
+            ? m.tasks.taskWaitingToStart(task.id)
+            : paused ? m.tasks.resumeTask(task.id) : m.tasks.startTask(task.id),
+          icon: waitingToStart ? <Hourglass /> : <Play />,
+          title: !startable ? m.tasks.startBlocked : waitingToStart ? m.tasks.waitingToStartHint : undefined,
+          disabled: !startable || starting || waitingToStart,
           onSelect: () => {
+            if (paused && task.autopilot) {
+              requestResume.mutate(task.id);
+              return;
+            }
             const resumeInPlace = paused && hasAutopilotLane(task);
             startTask.mutate({ resumeInPlace });
             // A manual lane opens for the task: its details say it is starting, then move to the lane's screen on the
