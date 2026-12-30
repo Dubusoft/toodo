@@ -75,9 +75,12 @@ const callsSince = (file: string, since: number): number => {
   return calls;
 };
 
-/** The Toodo MCP tools that read task state, as the lead calls them directly, as `tool.<name>(` inside an eval cell, or through its own raw helper, `mcp("<tool>", ...)`, in eval code. */
-const TOODO_READ_TOOLS = new Set(["mcp_toodo_get_task", "mcp_toodo_list_tasks", "mcp_toodo_search_tasks", "mcp_toodo_current_task"]);
-const TOODO_READ_IN_CODE = /\btool\.mcp_toodo_(?:get_task|list_tasks|search_tasks|current_task)\s*\(|\bmcp\(\s*(['"`])(?:get_task|list_tasks|search_tasks|current_task)\1/;
+/**
+ * The Toodo MCP tools that read task state, as the lead calls them directly, as `tool.<name>(` inside an eval cell, or
+ * through its own raw helper, `mcp("<tool>", ...)`, in eval code.
+ */
+const TOODO_READ_TOOLS = new Set(["mcp_toodo_get_task", "mcp_toodo_get_task_context", "mcp_toodo_list_tasks", "mcp_toodo_search_tasks", "mcp_toodo_current_task"]);
+const TOODO_READ_IN_CODE = /\btool\.mcp_toodo_(?:get_task(?:_context)?|list_tasks|search_tasks|current_task)\s*\(|\bmcp\(\s*(['"`])(?:get_task(?:_context)?|list_tasks|search_tasks|current_task)\1/;
 
 const readsToodo = (item: unknown): boolean => {
   const call = item as { type?: unknown; name?: unknown; arguments?: { code?: unknown } } | null;
@@ -94,6 +97,44 @@ export const toodoReadSince = (file: string, since: number): boolean => {
     if (Array.isArray(content) && content.some(readsToodo)) return true;
   }
   return false;
+};
+
+/** The Toodo MCP tools that show a task's own record, and the one whose reply is the task the lead wrote. */
+const TASK_BODY_TOOLS = new Set(["mcp_toodo_get_task", "mcp_toodo_get_task_context"]);
+const TASK_CREATE_TOOL = "mcp_toodo_create_task";
+const TASK_BODY_IN_CODE = /\bmcp\(\s*(['"`])get_task(?:_context)?\1/;
+
+type ToolCall = { readonly name?: unknown; readonly arguments?: unknown; readonly status?: unknown };
+
+const numbersIn = (value: unknown): number[] => (JSON.stringify(value ?? "").match(/\d+/g) ?? []).map(Number);
+
+/**
+ * The tasks whose record this omo session file shows as read: `get_task` or `get_task_context` answered for them,
+ * called directly or in an eval cell (omo records a cell's own calls as the result's `nestedCalls`), or named in a cell
+ * that reads through the raw `mcp("get_task", ...)` helper, whose calls omo does not see. A task `create_task` returned
+ * counts too: the lead wrote it.
+ */
+export const tasksReadIn = (file: string): ReadonlySet<number> => {
+  const read = new Set<number>();
+  const calls = new Map<unknown, ToolCall>();
+  for (const { record } of sessionRecords(file, (line) => line.includes('"toolCall"') || line.includes('"toolResult"'))) {
+    const message = record.message as { role?: unknown; content?: unknown; toolCallId?: unknown; isError?: unknown; nestedCalls?: { calls?: unknown } } | undefined;
+    if (isAssistant(record) && Array.isArray(message?.content)) {
+      for (const item of message.content as (ToolCall & { type?: unknown; id?: unknown })[]) if (item?.type === "toolCall") calls.set(item.id, item);
+    }
+    if (message?.role !== "toolResult") continue;
+    const call = calls.get(message.toolCallId);
+    const nested = Array.isArray(message.nestedCalls?.calls) ? message.nestedCalls.calls as ToolCall[] : [];
+    const answered = [...(call && message.isError !== true ? [call] : []), ...nested.filter((c) => c.status === "ok")];
+    for (const { name, arguments: args } of answered) {
+      const { id, code } = (args ?? {}) as { id?: unknown; code?: unknown };
+      if (typeof name !== "string") continue;
+      if (TASK_BODY_TOOLS.has(name)) read.add(Number(id));
+      else if (name === TASK_CREATE_TOOL) for (const n of numbersIn(message.content)) read.add(n);
+      else if (name === "eval" && typeof code === "string" && TASK_BODY_IN_CODE.test(code)) for (const n of numbersIn(code)) read.add(n);
+    }
+  }
+  return read;
 };
 
 /** When the first record of an omo session file holding one of `needles` (not followed by a digit) was written. */

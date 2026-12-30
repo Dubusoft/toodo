@@ -132,6 +132,8 @@ const toTask = (raw: unknown): ToodoTask => {
   if (pausedAt !== null && typeof pausedAt !== "number") return bad(`unreadable milestones.pausedAt (#${id})`);
   const completedAt = milestones?.completedAt ?? null;
   if (completedAt !== null && typeof completedAt !== "number") return bad(`unreadable milestones.completedAt (#${id})`);
+  const completionNote = raw.completionNote ?? null;
+  if (completionNote !== null && typeof completionNote !== "string") return bad(`unreadable completionNote (#${id})`);
   const notes = raw.notes ?? [];
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string" && typeof n.at === "number")) return bad(`unreadable notes (#${id})`);
   const waitSet = (notes as { kind: string; body: string; at: number }[]).filter((n) => n.kind === "progress" && WAIT_SET_NOTE.test(n.body)).map((n) => n.at);
@@ -145,8 +147,9 @@ const toTask = (raw: unknown): ToodoTask => {
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
     ...(autopilotAt !== null ? { autopilotAt } : {}),
     ...(completedAt !== null ? { completedAt } : {}),
+    ...(completionNote ? { completionNote } : {}),
     ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({
-      kind: n.kind as string, body: n.body as string, ...(typeof n.closedAt === "number" ? { closed: true as const } : {}),
+      kind: n.kind as string, body: n.body as string, ...(typeof n.closedAt === "number" ? { closed: true as const } : {}), ...(n.decidedBy === "owner" ? { byOwner: true as const } : {}),
     })) } : {}),
   };
 };
@@ -296,10 +299,11 @@ export class ToodoClient {
   }
 
   /**
-   * Every task with one of `statuses`, of one workspace or of all, read in pages of TOODO_PAGE_SIZE: toodo-server answers
-   * the highest ids first, and each next page asks for the ids below the lowest one read, until a page comes back short.
+   * Every task with one of `statuses`, of one workspace or of all, and completed since `completedSince` (seconds) when
+   * given, read in pages of TOODO_PAGE_SIZE: toodo-server answers the highest ids first, and each next page asks for
+   * the ids below the lowest one read, until a page comes back short.
    */
-  async tasksWhere(filter: { readonly workspaceId?: number; readonly statuses: readonly ToodoTask["status"][] }): Promise<ToodoTask[]> {
+  async tasksWhere(filter: { readonly workspaceId?: number; readonly statuses: readonly ToodoTask["status"][]; readonly completedSince?: number }): Promise<ToodoTask[]> {
     const out: ToodoTask[] = [];
     let before: number | undefined;
     for (;;) {

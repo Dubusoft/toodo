@@ -10,6 +10,7 @@ import { launchPromise, recordLaunchPromise } from "./launch-promise.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { banmalEndings, claimProblems, fileSecretProblems, labelFormProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
+import { unreadTaskClaims } from "./task-claims.ts";
 import { threadRefusal } from "./thread-guard.ts";
 import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
 
@@ -159,7 +160,13 @@ export const toodoChatMain = async (
           return 3;
         }
       }
-      // The lead's own session file (inherited from omo) tells whether it read Toodo since the handled messages arrived.
+      // The lead's own session file (inherited from omo) tells which tasks it read, and whether it read Toodo since the
+      // handled messages arrived.
+      const unreadTasks = unreadTaskClaims(text, process.env.PI_SESSION_FILE);
+      if (unreadTasks) {
+        console.log(unreadTasks);
+        return 3;
+      }
       const unread = sendToodoUnread(flow.config.stateDir, toodoRef(place), answered, text, process.env.PI_SESSION_FILE);
       const attachments: number[] = [];
       for (const f of read) attachments.push((await chat.upload(f)).id);
