@@ -1,5 +1,7 @@
 import type { LaneConversation, LaneConversationEntry } from "../../../../../src/lib/lane-conversation.ts";
+import type { LaneOps } from "./lane-ops.ts";
 import type { LaneSessionVisit } from "./lane-sessions.ts";
+import type { Lane } from "./registry.ts";
 import { redactSecrets } from "./redact.ts";
 
 /*
@@ -109,6 +111,13 @@ export const readVisits = async (
     last = session;
   }
   return { entries: numbered(entries), ...(sessions[0] === undefined ? {} : { session: sessions[0] }) };
+};
+
+/** Reads what was said in `lane` through its runner: in the sessions it had open (`visits`), else in its newest one. */
+export const laneTranscript = (ops: Pick<LaneOps, "conversation">, lane: Lane, visits: readonly LaneSessionVisit[]): Promise<Transcript> => {
+  if (visits.length > 0) return readVisits(visits, (session, before) => ops.conversation(lane, undefined, before, false, false, session));
+  const read = (before?: number): Promise<LaneConversation> => ops.conversation(lane, undefined, before, false, before === undefined);
+  return read().then((newest) => readTranscript(newest, read));
 };
 
 /** Whether nothing happened in the session that a record could hold: no word of the owner's, or only small talk. */

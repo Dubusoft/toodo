@@ -16,6 +16,7 @@ import type { FlowDeps, Emit } from "./done-flow.ts";
 import { eventText, machineClose } from "./done-claim.ts";
 import { cwdWorktree, closeId, closePlan, pendingTaskFinish, closeLockPath, taskLane, receiptPath, autopilotOutcome, pushOutcomes, laneMeta } from "./done-close.ts";
 import { viewPull } from "./done-watch.ts";
+import { endContinuation } from "./continuation-end.ts";
 
 /**
  * autoReport `final`: the merged post claim `claim` was waiting for is not coming soon (`why`: the merge stalled, a review
@@ -57,7 +58,9 @@ export const pushClaimClose = async (
   const seen = lane.claim?.autoReported !== undefined || lane.claim?.finalReport !== undefined || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
   const marked = seen ? line.replace(/^(LANE_CLOSED \S+ closed)(?= |$)/, "$1 seen-claim") : line;
   const closed = finish ? marked.replace(/^(LANE_CLOSED \S+ closed(?: seen-claim)?)(?= |$)/, `$1 toodo=${finish.tag}`) : marked;
-  await push(machineClose(lane) ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, finish ? `lane-closed:${lane.key}` : undefined, laneMeta(lane));
+  if (!(await endContinuation(deps, lane, push))) {
+    await push(machineClose(lane) ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, finish ? `lane-closed:${lane.key}` : undefined, laneMeta(lane));
+  }
   for (const extra of finish?.lines ?? []) await push(extra, undefined, laneMeta(lane));
   await pushOutcomes(push, lane, outcomes);
 };

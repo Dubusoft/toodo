@@ -5,7 +5,7 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { GitHubAuthError } from "./github-types.ts";
-import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
+import { closeLane, closeRunning, endContinuation, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
 import { runnerJournalHead } from "./runner/lanes-hub.ts";
 import { resumeArgv } from "./runner/lane-control.ts";
@@ -308,8 +308,9 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
     const emit: RecoveryEnqueue = enqueue ?? (async (line) => { events.push(line); });
     const skipped = () => emit(event, `recovery-skipped:${JSON.stringify([lane.key, lane.openedAt, current.lastRecoveryAt ?? null, reason, finished, closed.closed])}`);
     if (!closed.closed) await skipped();
-    else await finishSupervisorClose(deps, current, closed.lines, async (_, finish, outcomes) => {
+    else await finishSupervisorClose(deps, current, closed.lines, async (ended, finish, outcomes) => {
       await skipped();
+      await endContinuation(deps, ended, emit);
       for (const line of outcomes) await emit(line, laneOutcomeEventId(lane.key));
       for (const line of finish?.lines ?? []) await emit(line, `task-finish:${lane.key}:${lane.openedAt}`);
     });

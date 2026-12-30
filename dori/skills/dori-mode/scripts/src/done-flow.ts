@@ -25,6 +25,7 @@ export type { CloseOptions } from "./done-close.ts";
 export { readClaimedPulls, watchTick } from "./done-watch.ts";
 export type { ClaimedPullRead } from "./done-watch.ts";
 export { finishSupervisorClose, laneMerges, closedLaneRead, finishClosedTask, mergeConfirmed, finishedReason } from "./done-finish.ts";
+export { endContinuation, settleContinuations } from "./continuation-end.ts";
 
 export type FlowDeps = {
   /** Hears of each lane that ended (lane-end.ts); the supervisor worker tells the core, which pauses the lane's task. */

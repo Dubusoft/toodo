@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import type { LaneConversation } from "../../../../../src/lib/lane-conversation.ts";
 import { closeLane, type Emit, type FlowDeps, objectDone } from "./done-flow.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 import { installedLaneFile, laneOutputDir } from "./lane-files.ts";
@@ -16,7 +15,7 @@ import { attachOutputs, type ListedOutputs, listOutputs, type RecordOutput } fro
 import { redactSecrets } from "./redact.ts";
 import { changeSessionRecord, readSessionRecord, type SessionRecord, sessionRecordKeys } from "./session-record-store.ts";
 import { type TopicWrite, writeTopic } from "./session-record-write.ts";
-import { isIdle, readTranscript, readVisits, renderTranscript, type Transcript } from "./session-transcript.ts";
+import { isIdle, laneTranscript, renderTranscript, type Transcript } from "./session-transcript.ts";
 import { tryStateLock } from "./state-lock.ts";
 import { ToodoClient } from "./toodo-client.ts";
 
@@ -168,13 +167,10 @@ const startRecorder = async (deps: FlowDeps, lane: Lane, record: SessionRecord):
     if (late) failTry(deps, lane.key, `no free lane slot: ${placed.plan.check.verdict.reasons.join(" | ")}`, "waiting");
     return;
   }
-  const read = (before?: number): Promise<LaneConversation> => deps.ops.conversation(lane, undefined, before, false, before === undefined);
   const visits = await deps.ops.sessions(lane);
   let transcript: Transcript;
   try {
-    transcript = visits.length > 0
-      ? await readVisits(visits, (session, before) => deps.ops.conversation(lane, undefined, before, false, false, session))
-      : await readTranscript(await read(), read);
+    transcript = await laneTranscript(deps.ops, lane, visits);
   } catch (e) {
     // A lane whose agent never opened a session, such as an abandoned start, has nothing to record.
     if (visits.length === 0 && lane.omoSession === undefined && /RUNNER_LANE_CONVERSATION \S+ (?:is not a lane|has no|runs no)/.test(errLine(e))) {
