@@ -12,34 +12,29 @@ import { statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 
 /*
- * `dori decision close` on a decision that relays to its lane (a lane's own question or request, or a lead decision
- * opened with `--relay-to`: relaysToLane) hands the close text to that lane: queued as a lead steering message
+ * The close of a lane's own question the owner dismissed hands its text to that lane: queued as a lead steering message
  * `decision-close-<id>` and typed once right away through the lane's runner (local or remote), like a done-claim notice.
  * A text the pane does not take is superseded between attempts, so the general lane message pass never types it on its
  * own; the supervisor tries it again (retryDecisionRelays) under the same message id and delivery operation, so a text
  * that was typed is never typed twice, up to DECISION_RELAY_ATTEMPTS tries DECISION_RELAY_RETRY_MS apart. Only then does
- * the tick raise urgent DECISION_RELAY_FAILED once, and the lead hands the answer over itself. A lane the owner's answer
+ * the tick raise urgent DECISION_RELAY_FAILED once, and the lead hands the text over itself. A lane the owner's answer
  * already reached directly (DECISION_ANSWER_DIRECT, delivered or acked) gets nothing more, unless that answer was then
  * handed over as undelivered (typed into a session relaunched before its ack).
  */
 
 const relayMessageId = (id: string): string => `decision-close-${id}`;
 
-/**
- * The lane's text: the decision, the owner's choice when the close records one, and the lead's close text as written
- * (line breaks kept, only the ends trimmed).
- */
+/** The lane's text: the decision, its choice when the close records one, and the close text. */
 export const relayText = (d: OwnerDecision, text: string): string => {
-  const what = d.kind === "request" ? "request" : "question";
   const picked = d.choice !== undefined ? ` Choice ${d.choice}. ${short(d.options[d.choice - 1] ?? "", 120)}.` : "";
-  const head = d.cancelled ? `[LEAD] Your ${what} ${d.id} (${short(d.question, 120)}) was cancelled.` : `[LEAD] Answer to your ${what} ${d.id} (${short(d.question, 120)}).${picked}`;
+  const head = d.cancelled ? `[LEAD] Your question ${d.id} (${short(d.question, 120)}) was cancelled.` : `[LEAD] Answer to your question ${d.id} (${short(d.question, 120)}).${picked}`;
   return `${head} ${text.replace(/\r\n?/g, "\n").trim()}`;
 };
 
-/** The close's line about the relay; undefined when the decision is no lane's. */
+/** The log line about the relay; undefined when nothing was relayed. */
 export const relayLine = (d: OwnerDecision): string | undefined => {
   const r = d.relay;
-  if (!r) return d.lane && !relaysToLane(d) ? `DECISION_RELAY_SKIPPED ${d.lane} ${d.id}: the lead opened this decision without --relay-to; relay the answer to lane ${d.lane} yourself` : undefined;
+  if (!r) return undefined;
   if (r.state === "relayed") return `DECISION_RELAYED ${r.lane} ${d.id} ${r.message ?? "-"}${r.reason ? ` (${r.reason})` : ""}: the close text was typed into the lane; it confirms with dori report ack ${r.message ?? "-"}`;
   if (r.state === "skipped") return `DECISION_RELAY_SKIPPED ${r.lane} ${d.id}: ${r.reason ?? "nothing to relay"}`;
   const attempts = r.attempts ?? 1;
@@ -99,7 +94,7 @@ export const closeDismissedDecisions = async (deps: FlowDeps, ctx: DecisionConte
     let closed = d;
     if (d.state !== "closed") {
       try {
-        closed = (await closeOwnerDecision(ctx, d.id, { text: DISMISSED_LANE_TEXT, quiet: true, cancel: true })).decision;
+        closed = await closeOwnerDecision(ctx, d.id, { text: DISMISSED_LANE_TEXT, quiet: true, cancel: true });
         log(`DECISION_CLOSED_DISMISSED ${d.id} lane=${d.lane ?? "-"}`);
       } catch (e) {
         log(`DECISION_DISMISS_CLOSE_FAILED ${d.id}: ${errLine(e)}; retried next round`);

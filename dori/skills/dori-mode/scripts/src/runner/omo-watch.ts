@@ -13,7 +13,7 @@ import {
 import { isRecord } from "../guards.ts";
 import { oneLine } from "../line-text.ts";
 import { redactSecrets } from "../redact.ts";
-import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX } from "./decision-text.ts";
+import { DECISION_OPTION_DESCRIPTION_MAX, DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX, ONE_TIME_HEADER } from "./decision-text.ts";
 import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
 import { itemOf, type LiveMessages, type OmoItem, textOf, titleOf } from "./omo-read.ts";
 import type { OmoSendResult } from "./omo-send.ts";
@@ -116,6 +116,8 @@ export type OmoQuestion = {
   readonly options: readonly string[];
   readonly optionDescriptions?: readonly (string | null)[];
   readonly truncated: boolean;
+  /** Its header asks for a one-time value (ONE_TIME_HEADER) and it has no options. */
+  readonly oneTime?: true;
 };
 
 /**
@@ -146,7 +148,6 @@ const questionsOf = (args: unknown): OmoQuestion[] => {
   for (const item of args.questions) {
     if (!isRecord(item) || typeof item.question !== "string" || !item.question.trim()) continue;
     const header = typeof item.header === "string" ? item.header.trim() : "";
-    const question = questionText(header ? `[${header}] ${item.question}` : item.question, DECISION_QUESTION_MAX);
     const options: string[] = [];
     const descriptions: (string | null)[] = [];
     let truncated = false;
@@ -157,7 +158,9 @@ const questionsOf = (args: unknown): OmoQuestion[] => {
       const description = typeof option.description === "string" ? questionText(option.description, DECISION_OPTION_DESCRIPTION_MAX) : "";
       descriptions.push(description || null);
     }
-    questions.push({ question, options, ...(descriptions.some((d) => d !== null) ? { optionDescriptions: descriptions } : {}), truncated });
+    const oneTime = header === ONE_TIME_HEADER && !options.length;
+    const question = questionText(header && !oneTime ? `[${header}] ${item.question}` : item.question, DECISION_QUESTION_MAX);
+    questions.push({ question, options, ...(oneTime ? { oneTime } : {}), ...(descriptions.some((d) => d !== null) ? { optionDescriptions: descriptions } : {}), truncated });
   }
   return questions;
 };

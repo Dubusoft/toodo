@@ -14,9 +14,8 @@ import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts
  */
 export const DECISIONS_FILE = "decisions.json";
 const NEXT_SEQ = "decisions.next_seq";
-/** Closed decisions are dropped this long after they closed; `dori decision list --all` shows the last DECISION_LIST_CLOSED_MS. */
+/** Closed decisions are dropped this long after they closed. */
 export const DECISION_KEEP_CLOSED_MS = 30 * 24 * 60 * 60_000;
-export const DECISION_LIST_CLOSED_MS = 7 * 24 * 60 * 60_000;
 /** A close text its lane did not take is tried this many times in all (the close's own try first), this far apart, before DECISION_RELAY_FAILED. */
 export const DECISION_RELAY_ATTEMPTS = 3;
 export const DECISION_RELAY_RETRY_MS = 60_000;
@@ -42,16 +41,10 @@ export type OwnerDecision = DecisionChoices & {
   readonly form?: QuestionForm;
   /** `d<n>`. */
   readonly id: string;
-  /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
-  readonly kind?: "request";
-  /** A request's non-secret file the owner puts there instead of replying in the thread. */
-  readonly file?: string;
-  /** A request's Dori secret name: the owner enters the value in Toodo Settings > Dori > Details > Work secret keys. */
-  readonly secret?: string;
   readonly state: OwnerDecisionState;
   readonly task?: number;
   readonly lane?: string;
-  /** The thread ref the question came from (a lane's `thread`, or `--thread`). */
+  /** The thread ref the question came from (a lane's `thread`). */
   readonly origin?: string;
   readonly source: "lead" | "lane";
   /** The lane report row a lane decision came from (the first row of a bundle). */
@@ -71,14 +64,8 @@ export type OwnerDecision = DecisionChoices & {
   readonly cancelled?: boolean;
   /** Closed by the supervisor on the recommendation the work already went ahead on (CloseOptions.proceeded). */
   readonly proceeded?: boolean;
-  /** The answer messages (`<channel>/<message>`) the close covers with a handled --reply receipt, set when it closes. */
-  readonly coveredAnswers?: readonly string[];
-  /** The close's `--tasks` (the task count each covered message is recorded with). */
-  readonly closeTasks?: number;
-  /** The covered answers whose handled receipt is recorded; a close of a closed decision records the rest. */
-  readonly handledAnswers?: readonly string[];
   /**
-   * The target of a lane's question or request when it opened: a direct answer goes to this lane session only
+   * The target of a lane's question when it opened: a direct answer goes to this lane session only
    * (references/messaging.md). Absent on a lead decision and on a record opened before targets were recorded.
    */
   readonly target?: DecisionTarget;
@@ -86,12 +73,7 @@ export type OwnerDecision = DecisionChoices & {
   readonly revisions?: readonly AnswerRevision[];
   /** The capped review job whose outcome is recorded when this decision closes. */
   readonly reviewCap?: ReviewCapDecision;
-  /**
-   * Set on a lead decision opened with `--relay-to` (always its `lane`): its close text goes to that lane like a lane's
-   * own question's (relaysToLane), instead of being left for the lead to hand over.
-   */
-  readonly relayTo?: string;
-  /** What `dori decision close` did with its text for the lane (decision-relay.ts); set when it closes, updated by retries. */
+  /** What became of the close text for the lane (decision-relay.ts); set when it closes, updated by retries. */
   readonly relay?: DecisionRelay;
   /**
    * Set once the supervisor dealt with the lane's goal after this blocking ask was answered (decision-resume.ts): `resumed`
@@ -100,10 +82,6 @@ export type OwnerDecision = DecisionChoices & {
   readonly goalResume?: { readonly at: number; readonly outcome: string };
   /** The decision's card in the Toodo chat (decision-toodo-cards.ts), set once it is posted there. */
   readonly toodo?: ToodoCard;
-  /** A lead decision's `--remind-at`: the owner gets no reminder of the card before this time (decision-toodo-cards.ts remindOwnerDecisions). */
-  readonly remindAt?: number;
-  /** A follow-up suggestion card: closeStaleDecisions never closes it; it waits for the owner's answer or the lead's close. */
-  readonly followUp?: true;
   /** When the owner was last reminded of the open card, and how many reminders it got so far. */
   readonly remindedAt?: number;
   readonly reminders?: number;
@@ -272,8 +250,7 @@ export type DecisionsFile = {
 };
 
 export class OwnerDecisionError extends Error {
-  /** Receipt lines printed before reporting that a decision was already closed. */
-  constructor(readonly code: string, message: string, readonly lines: readonly string[] = []) { super(message); }
+  constructor(readonly code: string, message: string) { super(message); }
 }
 
 const EMPTY: DecisionsFile = { nextSeq: 1, decisions: [] };
@@ -404,7 +381,7 @@ export const sameTarget = (a: DecisionTarget, b: DecisionTarget): boolean =>
 
 /**
  * Which lanes wait on the owner, for the sweeps that would otherwise wake or report them (freshness, milestone drift).
- * A lane waits while one of its own blocking questions or requests, asked in its current session, is not closed and no
+ * A lane waits while one of its own blocking questions, asked in its current session, is not closed and no
  * direct answer to it is queued or acked. Only the newest revision counts: a withdrawal (a revision without a choice)
  * opens the question again, so the lane waits again even once the withdrawal reached it. `resolvedAt` is when the lane's
  * last wait ended (a close, or a direct answer queued for it): its silence and milestone clocks count from there, not
@@ -426,14 +403,13 @@ export const answerUndelivered = (d: OwnerDecision): boolean => {
 
 /**
  * Whether `d` waits on the owner: open, with no direct answer on its way to the lane and none the lead holds because it
- * could not be delivered (answerUndelivered). The lead closes that one, so nothing reminds the owner of it or closes it
- * as stale; the lane itself still waits (laneOwnerWait, pendingBlockingDecisions).
+ * could not be delivered (answerUndelivered): the next decision round closes that one (decisionDeliveryTick).
  */
 export const waitsOnOwner = (d: OwnerDecision): boolean =>
   d.state === "open" && directAnswer(d) === undefined && !answerUndelivered(d);
 
 /**
- * The blocking decisions (questions or requests) among `decisions` that still wait on an answer: not closed, and no direct
+ * The blocking decisions among `decisions` that still wait on an answer: not closed, and no direct
  * answer to them queued or acked. Work they block neither starts nor closes: a lane's done claim and its close are
  * refused while its own wait (`d.lane`), and an autopilot or `dori launch --task` start while its task's (`d.task`).
  * One that timed out in its lane blocks nothing: the lane got no answer and may finish without it, and closing the lane

@@ -2808,9 +2808,9 @@ describe("LaneConversation with the task's thread", () => {
   const requestHead = "[\uC694\uCCAD d479]";
   const requestCard = report(2, `${requestHead} Which branch should the release come from?\nIt blocks the build.`, 40);
 
-  it("shows a request card and posts the owner's own words to the thread while it waits on that request", async () => {
+  it("shows a past request card without a field to answer it", async () => {
     serve(windowOf(brief));
-    const sent = serveThread([requestCard]);
+    serveThread([requestCard]);
     renderConversation({
       thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: `${requestHead} Which branch should the release come from?` }),
     });
@@ -2818,31 +2818,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(await within(conversation).findByText(/Which branch should the release come from\?/)).toBeVisible();
     expect(within(conversation).getByText(en.chat.laneRequest)).toBeVisible();
     expect(within(conversation).queryByText(en.chat.laneDecision)).toBeNull();
-    const field = await within(conversation).findByRole("textbox", { name: t.decisionAnswer("d479") });
-    fireEvent.change(field, { target: { value: "Release from main" } });
-    fireEvent.click(within(field.closest("form")!).getByRole("button", { name: t.answer }));
-    await waitFor(() =>
-      expect(sent).toContainEqual({
-        name: "send_chat_message",
-        args: { place: { thread: THREAD }, body: "d479: Release from main", clientId: expect.any(String), attachments: [], replyTo: null },
-      }),
-    );
-  });
-
-  it("offers no field under a request card once the thread no longer waits on it", async () => {
-    serve(windowOf(brief));
-    serveThread([requestCard]);
-    const { unmount } = renderConversation({ thread: taskThread({ awaitingQuestion: null }) });
-    expect(await screen.findByText(/Which branch should the release come from\?/)).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: t.decisionAnswer("d479") })).toBeNull();
-    unmount();
-
-    serveThread([requestCard]);
-    renderConversation({
-      thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: "[\uC694\uCCAD d480] Another request?" }),
-    });
-    expect(await screen.findByText(/Which branch should the release come from\?/)).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: t.decisionAnswer("d479") })).toBeNull();
+    expect(within(conversation).queryByRole("button", { name: t.answer })).toBeNull();
   });
 
   it("lists the owner's own words to a request under its card, showing their words alone", async () => {

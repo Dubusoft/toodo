@@ -15,12 +15,3 @@ export const laneSendRefusal = (caller: string | undefined): string | undefined 
   caller === undefined
     ? undefined
     : `LANE_PERMISSION_DENIED lane ${caller} may not run send; it is lead-only. Ask the lead instead: dori report ${caller} blocked --text "<what you need from the lead>"; ask the owner a decision with omo's question tool ask_user_question (waitForAnswer true, 2-9 options)`;
-
-/**
- * Why `caller` may not run `dori decision`, or undefined for the lead. Only the lead opens, closes and lists owner
- * decisions: a lane asks with omo's question tool, which the runner reports and the supervisor opens as a decision.
- */
-export const laneDecisionRefusal = (caller: string | undefined): string | undefined =>
-  caller === undefined
-    ? undefined
-    : `LANE_PERMISSION_DENIED lane ${caller} may not run decision; it is lead-only. Ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, one question call open at a time); without that tool ask the lead: dori report ${caller} blocked --text "<what you need decided>"`;

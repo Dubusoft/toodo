@@ -43,7 +43,7 @@ test("staleDoriFlags finds removed flags in a dori mention and leaves prose, oth
     "- `dori reported` no longer has --final/--thread",
     "dori reported <key> --append TEXT --owner none --next none; gh pr create --fill",
     "post a result (or dori reported <key>), or answer with --handles <id>",
-    "dori decision <id> --whatever && dori nosuch --x",
+    "dori merge <id> --whatever && dori nosuch --x",
   ].join("\n");
   expect(staleDoriFlags(text, known)).toEqual([
     { line: 1, command: "reported", flags: ["final", "thread"] },

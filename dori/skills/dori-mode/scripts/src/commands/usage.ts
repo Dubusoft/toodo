@@ -148,8 +148,7 @@ export const USAGE = `dori <command> [options]
                                        or merged PRs; exit 1 when action is needed, 2 when it cannot check
   report <key> <progress|blocked|milestone|done> --text T [--evidence E]
                                        inside a lane: its structured report (own key only), sent through its runner to the supervisor;
-                                       owner questions and approvals go through omo's question tool ask_user_question; request is only
-                                       for a code (replied in the lane's task thread) or a file (--file: where the owner puts it)
+                                       everything the owner is asked goes through omo's question tool ask_user_question
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>
@@ -179,26 +178,6 @@ export const USAGE = `dori <command> [options]
                                        WAIT_*, DEAD_PANE; config resolveKinds); without it urgent UNRESOLVED <eventId> after resolveTimeoutMin;
                                        inbox take marks such lines [resolve]; a known event that opens none prints
                                        RESOLVED_NOT_NEEDED and records nothing
-  decision open ...                    removed for the lead: it exits 2 DECISION_REFUSED (every form, --request included). Ask the
-                                       owner in a plain chat message with dori send ("How should I proceed: A or B?") and record
-                                       the open question (what you asked, where, what waits on it) in memory or the registry; the
-                                       answer arrives as an ordinary INBOUND owner message. Lanes still ask with their own tool
-  decision interview --doc PATH (--task N | --lane KEY) --answer dN=@TOKEN
-                                       lead-only: records the answers of an interview that is already open into its document;
-                                       without --answer it exits 2 INTERVIEW_REFUSED (opening an interview was removed)
-  decision close <id> --text TEXT [--choice N] [--from REF/MESSAGE] [--cancel] [--tasks N] [--owner-text TEXT]
-                                       lead-only, the first call on the owner's answer: ack the answer messages, post the outcome
-                                       where the decision was posted (the reply; no separate dori send there), resolve its
-                                       OWNER_DECISION_ANSWERED event and record each answer handled (DECISION_CLOSED);
-                                       --tasks N: the answer asks for N tasks; --from names an answer given elsewhere;
-                                       a closed one exits 2 DECISION_ALREADY_CLOSED; a lane's own question or request, or a
-                                       decision opened earlier with --relay-to, gets --text typed into the lane (DECISION_RELAYED,
-                                       DECISION_RELAY_SKIPPED, or DECISION_RELAY_RETRYING: the supervisor retries; hand it over
-                                       yourself only on DECISION_RELAY_FAILED); pass an owner's text on stdin, never in
-                                       shell quotes: --text - <<'EOF' then the text, then EOF alone on a line (backticks,
-                                       quotes, $ and line breaks arrive as written; --owner-text - likewise, not both)
-  decision list [--all] [--json]       lead-only: decisions not closed, oldest first (DECISION_NONE when none); --all adds those
-                                       closed in the last 7 days
   ack REF ID [REF ID ...]              the lead's read receipt on owner messages of the Toodo chat (one REF ID pair per message);
                                        REF is toodo:channel/<id>, toodo:thread/<id> or toodo
   handled REF ID (--reply ID | --task ID)

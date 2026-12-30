@@ -6,7 +6,7 @@ import { type Lane, ownerDriven, statusOf } from "./registry.ts";
 import type { SweepView } from "./sweep-view.ts";
 
 /**
- * Resumes the goal a lane parked on its own blocking question or request once the answer reached it. The lane footer
+ * Resumes the goal a lane parked on its own blocking question once the answer reached it. The lane footer
  * tells it to set its goal blocked and end its turn while it waits, and omo lets neither the model (update_goal sets only
  * complete or blocked) nor an answer typed into the pane (it reactivates only mechanical blocks) make that goal active
  * again; `/goal resume` does. An answer counts as reached only on positive proof: the close text typed in (`relayed`, or

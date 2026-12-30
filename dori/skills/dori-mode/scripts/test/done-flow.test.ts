@@ -382,7 +382,7 @@ const seedDecision = (d: Partial<OwnerDecision> & { readonly id: string }): void
 test("a done claim is refused while a blocking owner decision of the lane waits: nothing is recorded and the lane hears why", async () => {
   livePane();
   seedDecision({ id: "d1" });
-  seedDecision({ id: "d2", kind: "request" });
+  seedDecision({ id: "d2" });
   seedDecision({ id: "d3", lane: "other-lane" });
   const refused = "LANE_DONE_NOT_CLAIMED demo-lane: blocking owner decision d1 d2 still waits on the owner; wait for its answer ([dori] Owner answered <id> ...), run the report ack it names, act on it, then claim done again";
   expect(await claimDone(at(T0), lane, "merged acme/app#1 abc123")).toBe(refused);

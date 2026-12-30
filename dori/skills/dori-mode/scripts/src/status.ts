@@ -651,8 +651,6 @@ const problems = (s: Status, now: number): Problem[] => {
     });
   }
   const decisions = s.decisions ?? [];
-  const answered = decisions.filter((decision) => decision.state === "answered");
-  if (answered.length) out.push({ label: `결정 반영 대기 ${answered.length}`, line: `오너가 답한 결정 ${answered.length}개를 아직 닫지 않음 (dori decision close)` });
   const waiting = decisions.filter((decision) => decision.state === "open");
   if (waiting.length) out.push({
     label: `오너 답 대기 결정 ${waiting.length}개`,

@@ -4,11 +4,10 @@ import { routeFormSubmission, routeOwnerMessage } from "../src/decision-inbound.
 import { readDecisions } from "../src/decision-store.ts";
 import { SqliteLaneMessages } from "../src/lane-messages.ts";
 import type { ToodoChat } from "../src/messenger/toodo-chat.ts";
-import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
-import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "../src/runner/decision-doc.ts";
+import { type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { decisionQuestionAnswer } from "../src/decision-delivery.ts";
 import {
-  LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText, serializeQuestionsText, toolQuestionItems,
+  LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionItems,
 } from "../src/runner/decision-text.ts";
 import type { FormAnswer } from "../src/runner/interview-form.ts";
 
@@ -51,7 +50,7 @@ const setup = () => {
   return { ctx, events, submit, item, store, routing, decision: () => readDecisions(state.dir).decisions[0] };
 };
 
-test("one lead decision posts a form and a numbered submission supplies the close choice and receipt", async () => {
+test("one lead decision posts a form and a numbered submission is the answer the lead holds, with its choice", async () => {
   const w = setup();
   await openOwnerDecision(w.ctx, { ...choices, source: "lead", origin: lane.thread });
   expect(w.item()).toMatchObject({ id: "D1", question: choices.question, options: choices.options, recommend: 1, allowText: true });
@@ -59,12 +58,7 @@ test("one lead decision posts a form and a numbered submission supplies the clos
   expect((await w.submit({ item: "D1", choice: 2 })).side).toBe("lead");
   expect(w.decision()?.answers?.[0]).toMatchObject({ message: "50", choice: 2 });
   expect(w.decision()?.answers?.[0]?.form).toBeUndefined();
-  expect(w.events[0]).toContain('OWNER_DECISION_ANSWERED - d1 blocking toodo:thread/7: Which path? choice=2 "Replace" via form; run dori decision close d1 --choice 2');
-  const handled: string[] = [];
-  await closeOwnerDecision({ ...w.ctx, receipts: {
-    ack: async () => {}, handled: async (_, id) => { handled.push(id); },
-  } }, "d1", { choice: 2, text: "Replace it." });
-  expect(handled).toEqual(["50"]);
+  expect(w.events[0]).toContain('OWNER_DECISION_ANSWERED - d1 blocking toodo:thread/7: Which path? choice=2 "Replace" via form; the decision closes by itself, act on the answer');
 });
 
 test("one lane question posts a form and delivers the same revisions as numbered and own-words replies", async () => {
@@ -152,22 +146,4 @@ test("closing a lane question's form without answering marks it dismissed once; 
   await openOwnerDecision(lead.ctx, { ...choices, source: "lead", origin: lane.thread });
   expect((await routeFormSubmission(lead.routing, lane.thread, { id: "61", content: "Closed", attachments: [] }, { messageId: 1, answers: [] })).side).toBe("lead");
   expect(lead.decision()?.dismissed).toBeUndefined();
-});
-
-test("a single document item posts a form and keeps its recording token", async () => {
-  const w = setup();
-  const text = "## Decisions\n### D3. Which path?\n1. Keep\n2. Replace\nRecommend: 1\nReason: Less work";
-  const parsed = parseDecisionDoc(text);
-  expect(parsed.problems).toEqual([]);
-  const interview = interviewForm(parsed, "plan.md");
-  if (!interview || "problem" in interview) throw new Error("Expected an interview");
-  await openLaneDecision(w.ctx, lane, { id: "row", text: serializeInterviewText(interview) });
-  expect(w.item()?.id).toBe("D3");
-  expect((await w.submit({ item: "D3", choice: 2 })).side).toBe("direct");
-  const token = w.store.get("decision-d1-r1")?.text.match(/--answer (d1=@[\w-]+)/)?.[1];
-  const answer = parseInterviewAnswer(token ?? "", 1000);
-  if (!answer) throw new Error("Missing recording token");
-  const applied = applyInterviewAnswer(text, answer);
-  if ("problem" in applied) throw new Error(applied.problem);
-  expect(parseDecisionDoc(applied.text).items[0]?.decided).toMatchObject({ choice: 2, by: "d1" });
 });

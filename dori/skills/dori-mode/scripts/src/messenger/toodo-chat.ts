@@ -230,8 +230,9 @@ export class ToodoChat {
     const posted = await this.mcp.call("reply_in_chat", {
       body: text, ...placeArgs(place), handles: [...handles], ...(attachments.length ? { attachments: [...attachments] } : {}),
       ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}), ...(changeable ? { changeable: true } : {}),
-      ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, optionDescriptions, ...item }) => ({
+      ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, optionDescriptions, oneTime, ...item }) => ({
         ...item, ...(optionDescriptions ? { option_descriptions: optionDescriptions } : {}), allow_text: allowText,
+        ...(oneTime ? { one_time: true } : {}),
       })) } } : {}),
       ...(effectKey !== undefined ? { effect_key: effectKey } : {}),
     });
@@ -247,16 +248,9 @@ export class ToodoChat {
     await this.mcp.call("update_thread", { id: thread, status_line: guardText(text).trim(), status_source: source, status_version: version });
   }
 
-  /**
-   * Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows the choice as applied.
-   * `decided` (a server whose capabilities have `decided`) records what Dori itself settled when no person answered:
-   * the action `key` it chose and the answer `note` it sent. Only the first close keeps them.
-   */
-  async closeActions(id: number, decided?: { readonly key?: string; readonly note?: string }): Promise<void> {
-    await this.mcp.call("close_chat_actions", {
-      id, ...(decided?.key !== undefined ? { decided_key: decided.key } : {}),
-      ...(decided?.note !== undefined ? { decided_note: decided.note } : {}),
-    });
+  /** Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows it as applied. */
+  async closeActions(id: number): Promise<void> {
+    await this.mcp.call("close_chat_actions", { id });
   }
 
   /**

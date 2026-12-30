@@ -156,7 +156,7 @@ test("a stale or missing heartbeat is a problem: the supervisor stopped", async 
   expect(renderStatus(s)).toContain("하트비트 응답 끊김");
 });
 
-test("status shows open owner decisions and answered decisions awaiting close", async () => {
+test("status lists open and answered owner decisions and reports only the ones waiting on the owner", async () => {
   const f = await fixture();
   const db = openStateDb(f.dir);
   try {
@@ -172,7 +172,7 @@ test("status shows open owner decisions and answered decisions awaiting close", 
   ]);
   const text = renderStatus(s);
   expect(text).toContain("오너 답 대기 결정 1개: d1 #889 2일");
-  expect(text).toContain("오너가 답한 결정 1개를 아직 닫지 않음 (dori decision close)");
+  expect(text).not.toContain("아직 닫지 않음");
 });
 
 test("lead state reads the session file from the lead's --session-dir, and from the pane cwd without one", async () => {
