@@ -19,7 +19,7 @@ import type { Timers } from "../src/runner/call.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import { connectUnix, controlSocketPath } from "../src/runner/unix-transport.ts";
-import { collectStatus, renderStatus } from "../src/status.ts";
+import { collectStatus, statusText } from "../src/status.ts";
 import { openRunnerHub } from "../src/supervise-hub.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -479,7 +479,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
   const status = await collectStatus(deps);
   expect(status.runners?.[0]).toMatchObject({ label: "local", state: "connected", proto: PROTO, gen: 1, heartbeatAgeSec: 0 });
   // The lane count is the registry's open lanes on the machine, not the hello inventory ("demo" is not in the registry).
-  expect(renderStatus(status)).toMatch(/^- local: 연결됨 · 레인 0개 · 미전달 이벤트 1개 \(가장 오래된 것 \d+초 전\)$/m);
+  expect(statusText(status)).toMatch(/^ {2}local connected undelivered-events=1 readings=none$/m);
 
   // Commands the runner settles after its hello leave the pending count at its next heartbeat, with no new hello.
   for (const seq of [1, 2]) {
@@ -502,7 +502,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
 
   // Past the stale threshold with no heartbeat the line reads stale; the runner stopping reads offline.
   clock.at += 61_000;
-  expect(renderStatus(await collectStatus(deps))).toMatch(/^- local: 응답 늦음 · 마지막 응답 1분 전 · /m);
+  expect(statusText(await collectStatus(deps))).toMatch(/^ {2}local stale heartbeat=1m ago /m);
   const gone = logged.when((line) => line === "RUNNER_DISCONNECTED runner=local");
   controller.abort();
   await serving;
@@ -510,7 +510,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
   expect(await pendingQuery).toMatchObject({ code: "RUNNER_UNAVAILABLE", why: "disconnected" });
   expect(hub.calls.pending()).toBe(0);
   expect(readRunnerRows(stateDir)[0]?.disconnectedAt).toBe(clock.at);
-  expect(renderStatus(await collectStatus(deps))).toMatch(/^- local: 오프라인 · /m);
+  expect(statusText(await collectStatus(deps))).toMatch(/^ {2}local offline /m);
 });
 
 test("without a runners section dori status still shows the local runner, offline until it says hello", async () => {
@@ -519,5 +519,5 @@ test("without a runners section dori status still shows the local runner, offlin
   const clock = fakeClock(Date.parse("2026-11-05T00:00:00Z"));
   const status = await collectStatus(depsFor(newWorld(), clock, state.dir));
   expect(status.runners?.map((r) => [r.label, r.state])).toEqual([["local", "offline"]]);
-  expect(renderStatus(status)).toContain("\n■ 머신 (1)\n- local: 오프라인 · 레인 0개\n  머신 샘플 없음\n");
+  expect(statusText(status)).toContain("\nmachines:\n  local offline");
 });

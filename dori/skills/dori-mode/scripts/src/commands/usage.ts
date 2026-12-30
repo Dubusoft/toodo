@@ -2,7 +2,7 @@
 export const USAGE = `dori <command> [options]
 
   doctor                                                         read-only health check: OK/WARN/FAIL with the exact fix; exit 1 on any FAIL
-  status [--json | --page N]                                     one-screen summary: services, lead, lanes, waits, repos, supervisor heartbeat; --page N lists more lanes, --json every lane with its latest report
+  status [--json]                                                the state an agent reads: every problem on the first line, then lead, open lanes, waits, machines; --json everything, with each lane's latest report
   setup  [--yes] [--advanced] [--autostart] [--set KEY=VALUE ...] [--unset KEY ...] [--migrate]
                                        interactive install: issue auto-start and autostart; --set/--unset set or delete config.json
                                        keys as given without asking; keys config.json no longer reads are warned about once, then removed (backup config.json.<time>.bak, newest 3 kept);

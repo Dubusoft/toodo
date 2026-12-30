@@ -183,7 +183,7 @@ Real work runs in its own hc terminal, called a lane. The protocol, with the rea
 | `dori launch` / `dori adopt` | open a lane in a new tab, or register one already running |
 | `dori claim-done` / `dori object-done` / `dori close --cancelled` | the done flow (the supervisor closes; you cancel on the owner's word) |
 | `dori pause` / `dori resume` | the owner said wait: goal paused, running turn stopped; and back |
-| `dori doctor` / `dori status [--json]` | read-only health check; one-screen state |
+| `dori doctor` / `dori status [--json]` | read-only health check; the state to read: problems, open lanes, waits, machines |
 | `dori can-launch` | is there room for a new lane; exit 4 with the reasons if not |
 | `dori ack` / `dori handled` / `dori send` | owner message receipts and replies on the Toodo chat |
 | `dori confirm <token>` | confirm you read this file (`skill-`) or a take's output (`take-`) |

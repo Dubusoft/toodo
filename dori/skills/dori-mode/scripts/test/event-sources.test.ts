@@ -9,7 +9,7 @@ import {
   EMIT_DIR, EventSources, publicSpec, queueEmit, queueReviewSummary, readSourceStatus, SOURCE_STATUS_FILE, SourceError, SourceSpecs, sourceViews, validateSpec,
 } from "../src/event-sources.ts";
 import type { Ran, Runner } from "../src/run.ts";
-import { collectStatus, renderStatus } from "../src/status.ts";
+import { collectStatus, statusText } from "../src/status.ts";
 import { supervise } from "../src/supervise-loop.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { Waits } from "../src/waits.ts";
@@ -260,9 +260,9 @@ test("a failing source is isolated: the others keep delivering, it is reported o
   expect(failed[0]).toBe("SOURCE_FAILED bad poll: bad exited 2: boom: no such host; the other sources keep running (dori source list)");
   expect(failed[1]).toStartWith("SOURCE_FAILED missing file: ENOENT");
   const status = await collectStatus({ ...f.deps, run: async () => ok("active") });
-  const text = renderStatus(status);
-  expect(text).toContain("- 소스 bad 실패 (방금부터): bad exited 2: boom: no such host");
-  expect(text).toContain("- 이벤트 소스: github 이벤트 없음, sweeps 이벤트 없음, waits 이벤트 없음, emit 이벤트 없음, toodo 이벤트 없음, bad (poll) 이벤트 없음 실패, good (poll) GOOD 방금, missing (file) 이벤트 없음 실패");
+  const text = statusText(status);
+  expect(text).toContain("\n  source bad failing: 0m ago: bad exited 2: boom: no such host\n");
+  expect(text.split("\n")[0]).toContain("source failing: bad, missing");
   // Recovered: no longer failing, and its last error stays visible.
   broken = false;
   f.clock.at += 5_000;

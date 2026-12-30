@@ -12,7 +12,7 @@ import {
 import { Registry } from "../src/registry.ts";
 import { kindStatusText } from "../src/owner-post.ts";
 import { questionKey, screenQuestion } from "../src/ask-user.ts";
-import { type Status, statusPages } from "../src/status.ts";
+import { type Status, statusText } from "../src/status.ts";
 
 const AT = Date.parse("2026-10-21T00:53:36.000Z");
 
@@ -69,10 +69,10 @@ const deps = (over: Partial<StatusPanelDeps> = {}): StatusPanelDeps => ({
   ...over,
 });
 
-test("a watched snapshot holds the /status pages and the /quota text of the same read, and every lane's screen", async () => {
+test("a watched snapshot holds the `dori status` text and the /quota text of the same read, and every lane's screen", async () => {
   const snapshot = await collectPanel(deps(), true);
   expect(snapshot.at).toBe(AT);
-  expect(snapshot.status).toEqual(statusPages(status));
+  expect(snapshot.status).toEqual([statusText(status)]);
   expect(snapshot.quota).toEqual({
     text: quotaReportText(await quota(AbortSignal.timeout(1000)), AT, "Asia/Seoul"),
     fetchedAt: AT - 40_000,
@@ -382,7 +382,7 @@ test("an unwatched snapshot carries the cached quota without a live read, reads 
   expect(reads).toBe(0);
   expect(snapshot.quota).toEqual(watched.quota);
   expect(snapshot.lanes.map((lane) => lane.screen)).toEqual([null, null]);
-  expect(snapshot.status).toEqual(statusPages(status));
+  expect(snapshot.status).toEqual([statusText(status)]);
   expect((await unwatched(() => undefined)).quota).toBeNull();
   expect(reads).toBe(0);
 });

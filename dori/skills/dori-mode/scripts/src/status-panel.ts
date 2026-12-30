@@ -27,7 +27,7 @@ import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota
 import type { QuotaPeek } from "./quota-cache.ts";
 import { kindStatusText } from "./owner-post.ts";
 import type { RunnerView, Status, StatusLane } from "./status.ts";
-import { statusPages } from "./status.ts";
+import { statusText } from "./status.ts";
 import { readToken, TOODO_TIMEOUT_MS, type ToodoClientConfig, type ToodoFetch } from "./toodo-client.ts";
 
 /** How often the status panel task runs; each pass decides whether a push is due. */
@@ -278,7 +278,8 @@ export const collectPanel = async (
     }];
   });
   return {
-    at, status: statusPages(status), quota: await quota, lanes: await lanes,
+    // Servers require `status`, and the web apps up to 2.1.1 show it.
+    at, status: [statusText(status)], quota: await quota, lanes: await lanes,
     ...(recentClosed ? { recentClosed } : {}),
     machines: (status.runners ?? []).map(panelMachine),
   };

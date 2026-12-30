@@ -1322,8 +1322,8 @@ Settings > Account & devices shows them under GitHub, with the button that insta
   another server start, or a reader falls behind, the stream sends a `resync` event
   instead, after which the client refetches everything.
 - `GET /api/supervisor/status`: Dori's status (Settings > Agent, the Agents page), as
-  server-sent `status` events carrying the supervisor's latest snapshot (the `/status`
-  pages, the `/quota` text with the same read per account, which the account menu's Usage draws as one card per account, every open lane with its status, its thread and pull request
+  server-sent `status` events carrying the supervisor's latest snapshot (the `dori status`
+  text, which web apps up to 2.1.1 show, the `/quota` text with the same read per account, which the account menu's Usage draws as one card per account, every open lane with its status, its thread and pull request
   links (`https` only), and the working lanes' recent screens, and the runner machines with
   their last reading, typed in `src/lib/supervisor-status.ts`), then each new one; before the
   supervisor's first snapshot the stream starts with `ready`. The navigation's workspace list,

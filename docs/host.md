@@ -134,8 +134,8 @@ so the two never drift:
   checkout's channel: `dev` unless the checkout is on `main`. This host's checkout is on
   `dev`, so a plain `toodo update` is `dori update --dev`, the same update the supervisor
   runs after a merge; plain `dori update` would switch the checkout to `main`.
-- `toodo status [--json | --page N]`: `dori status`, Dori's one-screen state (services,
-  lead, lanes, waits, repos, gateway).
+- `toodo status [--json]`: `dori status`, Dori's state as agents read it: every problem on
+  the first line, then the lead, open lanes, waits, and machines.
 - `toodo quota [--json]`: `dori quota`, the Claude usage of every account.
 - `toodo review [--period ...] [--format markdown|csv]`: the review of a period, with the
   options of the Rust command, read from the database directly.
