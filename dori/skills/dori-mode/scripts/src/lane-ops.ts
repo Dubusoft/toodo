@@ -256,8 +256,9 @@ export type LaneOps = {
    * connected, and like `start` otherwise; a refusal is the result's outcome.
    */
   readonly answer: (lane: LaneRef, answer: LaneAnswerInput) => Promise<CommandResults["lane.answer"]>;
-  readonly pause: (lane: LaneRef, step?: "goal" | "stop" | "both") => Promise<CommandResults["lane.pause"]>;
-  readonly resume: (lane: LaneRef) => Promise<CommandResults["lane.resume"]>;
+  /** `owner`: the lane's owner asks, which a web-manual lane's runner requires of a pause and a resume. */
+  readonly pause: (lane: LaneRef, step?: "goal" | "stop" | "both", owner?: boolean) => Promise<CommandResults["lane.pause"]>;
+  readonly resume: (lane: LaneRef, owner?: boolean) => Promise<CommandResults["lane.resume"]>;
   /** Throws LaneOpsError LANE_OP_FAILED with the runner's detail (RUNNER_CMD_REJECTED cwd-outside-roots, RUNNER_LANE_TARGET_BUSY, ...). */
   readonly start: (input: StartInput) => Promise<CommandResults["lane.start"]>;
   readonly adopt: (input: AdoptInput) => Promise<CommandResults["lane.adopt"]>;
@@ -786,8 +787,8 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         ...("option" in answer ? { option: answer.option } : { text: answer.text }), ...(answer.owner ? { owner: true } : {}),
       });
     },
-    pause: (lane, step) => effect(runnerOf(lane), "lane.pause", { key: lane.key, ...(step ? { step } : {}) }),
-    resume: (lane) => effect(runnerOf(lane), "lane.resume", { key: lane.key }),
+    pause: (lane, step, owner) => effect(runnerOf(lane), "lane.pause", { key: lane.key, ...(step ? { step } : {}), ...(owner ? { owner } : {}) }),
+    resume: (lane, owner) => effect(runnerOf(lane), "lane.resume", { key: lane.key, ...(owner ? { owner } : {}) }),
     start: (input) => effect(machineRunner(input.machine), "lane.start", {
       key: input.key, briefText: input.briefText, done: input.done, thread: input.thread, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       agentProfile: input.review ? REVIEW_PROFILE : input.sandbox ? SANDBOXED_PROFILE : AGENT_PROFILE, mode: input.mode, model: input.model, sandbox: input.sandbox,

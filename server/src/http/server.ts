@@ -274,7 +274,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/rpc\/([^/]+)$/, async (request, _caller, [command]) => {
       const name = segment(command!);
       if (name === null) return text(400, "Invalid URL: the command is not UTF-8");
-      return rpc.handle(services, name, await request.text(), request.headers.get(CLIENT_HEADER));
+      return rpc.handle(services, name, await request.text(), request.headers.get(CLIENT_HEADER), options.lanes ?? null);
     }],
     ["GET", /^\/api\/events$/, (request, _caller, _params, connection) => {
       connection.keepOpen();

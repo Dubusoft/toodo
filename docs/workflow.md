@@ -150,6 +150,16 @@ new one; a full machine or spent usage only delays that. The request resolves th
 open blockers, as a start does. Any status change, a wait, or
 taking the task off autopilot drops the request.
 
+Pause in the web app also stops the task's agent: Dori pauses the goal and the running turn
+of every open lane that works on the task, and only then is the task paused. The lanes and
+their worktrees stay open, and Resume has the same lanes go on, whether autopilot or a
+person started them. When a lane does not confirm that it stopped or went on (its machine
+is not connected, or Dori does not run), the task keeps its status and the app says why, so
+the user can press the button again. A lane that claimed done has nothing left to stop and
+its pull request would still merge, so its task is not paused; a message to the lane takes
+the claim back. A pause by `pause_task`, a wait, or a new prerequisite changes only the task,
+and its lane keeps working.
+
 ### 4. Record progress
 
 While work goes on, the executor writes down what matters for later; what belongs in each kind of

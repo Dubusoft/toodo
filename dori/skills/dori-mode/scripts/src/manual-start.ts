@@ -11,6 +11,7 @@ import { WorktreeInstallError } from "./worktree-install.ts";
 import { closeLane, type FlowDeps } from "./done-flow.ts";
 import type { ManualLaunch } from "./launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type LaunchOutcome, type PlacedLaunch, placeLaunch, removeLaunchWorktree, WorktreePlaceError, worktreePlace } from "./launch-service.ts";
+import { resumeLane } from "./pause.ts";
 import { LOCAL_MACHINE, verdictLine } from "./placement.ts";
 import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
 import { readRunnerRows } from "./runner/hub.ts";
@@ -145,6 +146,14 @@ const registered = (lane: Lane, wanted: Pick<Lane, "key" | "task" | "workspace">
   return { outcome: "staged", laneKey: lane.key };
 };
 
+/** `registered`, once a lane paused with its task goes on: starting a paused manual task again resumes its lane. */
+const goesOn = async (deps: FlowDeps, lane: Lane, wanted: Pick<Lane, "key" | "task" | "workspace">, again: string): Promise<ManualLaneStageReply> => {
+  const reply = registered(lane, wanted, again);
+  if (reply.outcome !== "staged" || statusOf(lane) !== "paused") return reply;
+  const { code, lines } = await resumeLane(deps, lane, "Resumed in the app", undefined, "owner");
+  return code === 3 ? { outcome: "failed", detail: `its lane ${lane.key} did not go on (${lines.join("; ")}); ${again}` } : reply;
+};
+
 /** Closes a candidate this request started that cannot be used: `failed` once it is closed, `unconfirmed` while that is unknown. */
 const closeCandidate = async (deps: FlowDeps, lane: Lane, why: string): Promise<ManualLaneStageReply> => {
   try {
@@ -179,10 +188,10 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
   if (!release) return { outcome: "unconfirmed", laneKey: key, detail: `another manual start of ${manualSubject(target)} is still running` };
   try {
     const own = await deps.registry.read(key);
-    if (own) return registered(own, target, again);
+    if (own) return await goesOn(deps, own, target, again);
     const live = task === undefined ? undefined : (await deps.registry.open()).find((l) => l.webManual && l.task === task);
     if (live) {
-      const reply = registered(live, target, again);
+      const reply = await goesOn(deps, live, target, again);
       if (reply.outcome === "staged") await deps.registry.patch(live.key, { manualRequest: requestId });
       return reply;
     }

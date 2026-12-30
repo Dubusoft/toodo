@@ -155,6 +155,19 @@ test("resume: a session with no goal that stays held is held", async () => {
   expect(sentText(w)).toEqual(["/goal resume", RESUME_TEXT]);
 });
 
+test("resume: the idle agent of an owner-driven lane is told nothing and waits, but its cut turn goes on", async () => {
+  const none = "Error: cannot update goal: no goal exists\n❯ ";
+  const idle = world("idle");
+  idle.screens = ["❯ ", "❯ ", none];
+  expect(await resume(deps(idle), "hc:t1", undefined, true)).toEqual({ goal: "confirmed", execution: "waiting" });
+  expect(sentText(idle)).toEqual(["/goal resume"]);
+  const cut = world("idle");
+  cut.screens = ["❯ ", "❯ ", none];
+  cut.screen = ESC_FOOTER;
+  expect(await resume(deps(cut), "hc:t1", undefined, true)).toEqual({ goal: "confirmed", execution: "held" });
+  expect(sentText(cut)).toEqual(["/goal resume", "/resume", RESUME_TEXT]);
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 
 

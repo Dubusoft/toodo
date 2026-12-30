@@ -387,9 +387,10 @@ export type RejectCode = "RUNNER_PROTO_MISMATCH" | "RUNNER_CONFLICT" | "RUNNER_R
 export type GoalOutcome = "confirmed" | "unconfirmed" | "failed";
 /**
  * Whether a lane's agent runs a turn again after `/goal resume` (`lane.resume`): `running` once its pane reads working,
- * `held` when it stayed idle (a held session or human wait the goal command did not release, or no goal to continue).
+ * `held` when it stayed idle (a held session or human wait the goal command did not release, or no goal to continue),
+ * and `waiting` when a web-manual lane's agent is idle with no cut turn to continue: it waits for its owner, as before.
  */
-export type ExecutionOutcome = "running" | "held";
+export type ExecutionOutcome = "running" | "held" | "waiting";
 /** How a lane's last turn ended, from the labels senpi prints under an aborted turn (runner/observe.ts `turnStop`). */
 export type TurnStopCause = "finished" | "aborted" | "system-aborted" | "provider-failed";
 /**

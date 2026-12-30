@@ -818,6 +818,16 @@ export type CommandErrorCode =
 "dependenciesNotDone" | 
 /**  The caller may not use this tool, e.g. a chat app connected over OAuth. */
 "notPermitted" | 
+/**  Dori does not run or answer, so whether the task's lane stopped, or goes on, is not known. */
+"laneUnavailable" | 
+/**  The machine of the task's lane is not connected. */
+"laneUnreachable" | 
+/**  The task's lane did not confirm that it stopped. */
+"laneNotPaused" | 
+/**  The task's lane did not go on. */
+"laneNotResumed" | 
+/**  The task's lane claimed done and waits for its merge, so there is no work to pause. */
+"laneFinished" | 
 /**  An external tool failed. */
 "external" | 
 /**  The server failed. */
@@ -1863,6 +1873,18 @@ export type LaneEndCause = "owner" | "exited";
 export type LaneEnded = { readonly laneKey: string; readonly task: number | null };
 /** `ended`: the lane is closed, now or before; `unconfirmed`: it is still open or that is not known, so try again. */
 export type LaneEndReply = { readonly outcome: "ended" } | { readonly outcome: "unconfirmed" | "failed"; readonly detail: string };
+
+/** Pause or resume the open lanes that work on `task`, as its owner asked in the app. */
+export type TaskLanesRequest = { readonly op: "pause" | "resume"; readonly task: number };
+/**
+ * `done`: they stopped, or go on. `none`: no lane is to stop or go on, so only the task's status changes. `finished`:
+ * lane `laneKey` claimed done and waits for its merge, so there is nothing to stop. `failed`: lane `laneKey` could not
+ * be reached, or did not confirm; the task's status stays.
+ */
+export type TaskLanesReply =
+	| { readonly outcome: "done" | "none" }
+	| { readonly outcome: "finished"; readonly laneKey: string }
+	| { readonly outcome: "failed"; readonly cause: "unreachable" | "unconfirmed"; readonly laneKey: string | null; readonly detail: string };
 
 /**
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc

@@ -33,7 +33,9 @@ import { oauthListGrants, oauthRevokeGrant } from "../storage/oauth.ts";
 import { removeAttachmentFiles } from "./attachments.ts";
 import { failed } from "./auth.ts";
 import { json } from "../surface/auth.ts";
+import type { LaneBridge } from "./lane-terminal.ts";
 import type { Services } from "./services.ts";
+import * as taskLanes from "./task-lanes.ts";
 import { VERSION } from "../surface/version.ts";
 
 type Name = keyof Commands;
@@ -47,7 +49,7 @@ type Param = { readonly key: string; readonly kind: string; readonly detail: str
 type Entry = {
   readonly name: string;
   readonly params: readonly Param[];
-  readonly run: (s: Services, args: unknown[]) => unknown;
+  readonly run: (s: Services, args: unknown[], lanes: LaneBridge | null) => unknown;
 };
 
 function snakeCase(name: string): string {
@@ -71,10 +73,19 @@ function def<N extends Name>(
   params: Specs<Args<N>>,
   run: (s: Services, ...args: Args<N>) => Reply<N> | Promise<Reply<N>>,
 ): Entry {
+  return laneDef(name, params, (s, _lanes, ...args) => run(s, ...args));
+}
+
+/** `def` for a command that also asks the supervisor about lanes: `null` when the server runs none. */
+function laneDef<N extends Name>(
+  name: N,
+  params: Specs<Args<N>>,
+  run: (s: Services, lanes: LaneBridge | null, ...args: Args<N>) => Reply<N> | Promise<Reply<N>>,
+): Entry {
   return {
     name: snakeCase(name),
     params: (params as readonly string[]).map(param),
-    run: (s, args) => run(s, ...(args as Args<N>)),
+    run: (s, args, lanes) => run(s, lanes, ...(args as Args<N>)),
   };
 }
 
@@ -241,7 +252,7 @@ const ENTRIES: readonly Entry[] = [
     tasks.closeNote(s.storage, task, noteId, note)),
   def("updateTask", ["task:object:TaskEdit"], (s, edit) => tasks.updateTask(s.storage, edit)),
   def("moveTask", ["id:int", "workspaceId:int"], (s, id, workspace) => tasks.moveTask(s.storage, id, workspace)),
-  def("pauseTask", ["id:int"], (s, id) => tasks.pauseTask(s.storage, id)),
+  laneDef("pauseTask", ["id:int"], taskLanes.pauseTask),
   def("waitTask", ["id:int", "until:int", "reason:string?"], (s, id, until, reason) =>
     tasks.waitTask(s.storage, id, until, reason)),
   def("endWait", ["id:int"], (s, id) => tasks.endWait(s.storage, id)),
@@ -257,8 +268,7 @@ const ENTRIES: readonly Entry[] = [
     tasks.addDependency(s.storage, task, dependsOn, confirm)),
   def("removeDependency", ["taskId:int", "dependsOn:int"], (s, task, dependsOn) =>
     tasks.removeDependency(s.storage, task, dependsOn)),
-  def("startTask", ["id:int", "reason:string?", "refs:strings?"], (s, id, reason, refs) =>
-    tasks.startTask(s.storage, id, reason, refs)),
+  laneDef("startTask", ["id:int", "reason:string?", "refs:strings?"], taskLanes.startTask),
   def("requestResume", ["id:int"], (s, id) => tasks.requestResume(s.storage, id)),
   def("completeTask", ["id:int", "note:string?", "refs:strings?"], (s, id, note, refs) =>
     completion.completeTask(s.storage, id, note, refs)),
@@ -525,7 +535,7 @@ export function badArguments(message: string): Response {
 }
 
 /** Runs `command` with the JSON `args`, answering with its result or its error. */
-async function dispatch(s: Services, command: string, args: unknown): Promise<Response> {
+async function dispatch(s: Services, lanes: LaneBridge | null, command: string, args: unknown): Promise<Response> {
   if (EMPTY_LIST_COMMANDS.has(command)) return json(200, []);
   const entry = COMMANDS.get(command);
   if (entry === undefined) {
@@ -545,7 +555,7 @@ async function dispatch(s: Services, command: string, args: unknown): Promise<Re
     throw error;
   }
   try {
-    return json(200, (await entry.run(s, parsed)) ?? null);
+    return json(200, (await entry.run(s, parsed, lanes)) ?? null);
   } catch (error) {
     let reported: CommandError;
     try {
@@ -561,7 +571,9 @@ async function dispatch(s: Services, command: string, args: unknown): Promise<Re
  * changed workspaces or tasks then tells the open apps so. One that may change data but changes no tasks announces the
  * status changes it made, and moves the notifications' baseline: changes the user makes in the app are not news to
  * them. */
-export async function handle(s: Services, command: string, body: string, client: string | null): Promise<Response> {
+export async function handle(
+  s: Services, command: string, body: string, client: string | null, lanes: LaneBridge | null = null,
+): Promise<Response> {
   let args: unknown = {};
   if (body !== "") {
     try {
@@ -570,7 +582,7 @@ export async function handle(s: Services, command: string, body: string, client:
       return badArguments(error instanceof Error ? error.message : String(error));
     }
   }
-  const reply = await dispatch(s, command, args);
+  const reply = await dispatch(s, lanes, command, args);
   if (reply.ok && WORKSPACE_COMMANDS.has(command)) s.workspacesChangedInApp(client);
   if (reply.ok && TASK_COMMANDS.has(command)) {
     s.tasksChangedInApp(client);

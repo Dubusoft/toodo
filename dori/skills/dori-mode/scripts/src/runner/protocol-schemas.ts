@@ -178,8 +178,8 @@ export const COMMAND_SCHEMAS = {
   "lane.adopt": cmd({ key: req("string"), pane: req("string"), cwd: opt("string"), mode: req("string"), model: req("string") }),
   "lane.stop": cmd(laneKey),
   /** `step` (since proto 3) defaults to `both`. */
-  "lane.pause": cmd({ key: req("string"), step: opt({ enum: ["goal", "stop", "both"] }) }),
-  "lane.resume": cmd(laneKey),
+  "lane.pause": cmd({ key: req("string"), step: opt({ enum: ["goal", "stop", "both"] }), owner: opt("bool") }),
+  "lane.resume": cmd({ key: req("string"), owner: opt("bool") }),
   /**
    * `session` (since proto 3): resume that agent session when relaunching. `briefText` and `files` (since proto 5) are a
    * fresh lead brief and input snapshot: both present or both absent.

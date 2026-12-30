@@ -57,7 +57,7 @@ export const resumeRequestedTasks = async (
     try {
       if ((!live && !paused) || !(await ready(reader, task))) continue;
       if (live) await continueLane(deps, live, task, log);
-      else for (const line of (await resumeLane(deps, paused!, "the owner resumed the task in the app")).lines) log(line);
+      else for (const line of (await resumeLane(deps, paused!, "the owner resumed the task in the app", undefined, "owner")).lines) log(line);
     } catch (e) {
       log(`TASK_RESUME_FAILED ${(live ?? paused)!.key} #${task.id}: ${toodoErrorText(e)}`);
     }

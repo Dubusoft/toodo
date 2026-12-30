@@ -47,6 +47,8 @@ import {
   type ManualLaneDiscardReply,
   type ManualLaneStage,
   type ManualLaneStageReply,
+  type TaskLanesReply,
+  type TaskLanesRequest,
 } from "../../../src/lib/api.ts";
 import type {
   LaneAnswerReply, LaneAnswerRequest, LaneCommandsReply, LaneCommandsRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest, LaneFileReply, LaneFileRequest,
@@ -68,6 +70,8 @@ export type LaneBridge = {
   readonly machines: (request: LaneMachinesRequest) => Promise<LaneMachinesReply>;
   readonly discard: (request: ManualLaneDiscard) => Promise<ManualLaneDiscardReply>;
   readonly end: (request: LaneEnd) => Promise<LaneEndReply>;
+  /** Pauses or resumes the open lanes of a task (`task-lanes.ts`). */
+  readonly ofTask: (request: TaskLanesRequest) => Promise<TaskLanesReply>;
   readonly onEnded: (listener: (ended: LaneEnded, cause: LaneEndCause) => void) => () => void;
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
   /** The newest window of an open lane's omo conversation, read on its runner (`lane-conversation.ts`). */

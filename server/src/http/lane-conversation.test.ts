@@ -22,7 +22,7 @@ function bridge(
   commands: LaneBridge["commands"] = () => Promise.reject(new Error("not used by this test")),
 ): LaneBridge {
   const unused = () => Promise.reject(new Error("not used by the conversation routes"));
-  return { stage: unused, machines: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, toolOutput, dir, commands, file, send, answer };
+  return { stage: unused, machines: unused, discard: unused, end: unused, ofTask: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, toolOutput, dir, commands, file, send, answer };
 }
 
 async function start(

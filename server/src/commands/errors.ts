@@ -36,8 +36,13 @@ function codeKind(code: CommandErrorCode): CommandErrorKind {
     case "dependenciesNotDone":
     case "notPermitted":
     case "chatMessageNotDeletable":
+    case "laneFinished":
       return "rejected";
     case "external":
+    case "laneUnavailable":
+    case "laneUnreachable":
+    case "laneNotPaused":
+    case "laneNotResumed":
       return "external";
     case "internal":
     case "storageFailed":

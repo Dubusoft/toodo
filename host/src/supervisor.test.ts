@@ -191,11 +191,13 @@ describe("SupervisorHost", () => {
     const discard = host.manualDiscard({ laneKey: "wm-7-abc", requestId: "req-1" });
     const terminal = host.terminal({ op: "check", laneKey: "wm-7-abc" });
     const end = host.endLane({ laneKey: "wm-7-abc" });
+    const moved = host.taskLanes({ op: "pause", task: 7 });
     expect(latest().posted).toEqual([
       { type: "manual-start", id: 1, request: { task: 7, requestId: "req-1" } },
       { type: "manual-discard", id: 2, request: { laneKey: "wm-7-abc", requestId: "req-1" } },
       { type: "lane-terminal", id: 3, request: { op: "check", laneKey: "wm-7-abc" } },
       { type: "lane-end", id: 4, request: { laneKey: "wm-7-abc" } },
+      { type: "task-lanes", id: 5, request: { op: "pause", task: 7 } },
     ]);
     const ended = { type: "lane-ended", task: 7, laneKey: "wm-7-abc", cause: "owner" } as const;
     const notices: unknown[] = [];
@@ -203,7 +205,9 @@ describe("SupervisorHost", () => {
     latest().events.message(ended);
     expect(notices).toEqual([ended]);
     stop();
+    latest().events.message({ type: "task-lanes", id: 5, reply: { outcome: "done" } });
     latest().events.message({ type: "lane-end", id: 4, reply: { outcome: "ended" } });
+    expect(await moved).toEqual({ outcome: "done" });
     latest().events.message({ type: "lane-terminal", id: 3, reply: { ok: true, gen: 2 } });
     latest().events.message({ type: "manual-discard", id: 2, reply: { outcome: "closed" } });
     latest().events.message({ type: "manual-start", id: 1, reply: { outcome: "staged", laneKey: "wm-7-abc" } });
@@ -212,8 +216,8 @@ describe("SupervisorHost", () => {
     expect(await terminal).toEqual({ ok: true, gen: 2 });
     expect(await end).toEqual({ outcome: "ended" });
     const machines = host.laneMachines({ workspaces: [] });
-    expect(latest().posted.at(-1)).toEqual({ type: "lane-machines", id: 5, request: { workspaces: [] } });
-    latest().events.message({ type: "lane-machines", id: 5, reply: { ok: true, workspaces: [] } });
+    expect(latest().posted.at(-1)).toEqual({ type: "lane-machines", id: 6, request: { workspaces: [] } });
+    latest().events.message({ type: "lane-machines", id: 6, reply: { ok: true, workspaces: [] } });
     expect(await machines).toEqual({ ok: true, workspaces: [] });
     const silent = host.terminal({ op: "close", lease: "l1" });
     timers.advance(5_000);

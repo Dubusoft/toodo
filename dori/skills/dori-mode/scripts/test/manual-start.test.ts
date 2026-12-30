@@ -318,6 +318,20 @@ test("a retry of the same request answers its lane again, and a new request reus
   expect(h.w.ops.filter((o) => o.op === "close").map((o) => o.key)).toEqual([key]);
 });
 
+test("starting a paused manual task again resumes its lane, or fails while the lane does not go on", async () => {
+  const h = world();
+  const key = manualLaneKey(42, REQUEST);
+  await startManualLane(h.deps, { task: 42, requestId: REQUEST });
+  await h.deps.registry.patch(key, { status: "paused", pausedFrom: "working" });
+  h.w.resumeResult = { goal: "confirmed", execution: "held" };
+  expect(await startManualLane(h.deps, { task: 42, requestId: OTHER })).toMatchObject({ outcome: "failed" });
+  expect((await h.deps.registry.read(key))?.status).toBe("paused");
+  h.w.resumeResult = { goal: "confirmed", execution: "waiting" };
+  expect(await startManualLane(h.deps, { task: 42, requestId: OTHER })).toEqual({ outcome: "staged", laneKey: key });
+  expect((await h.deps.registry.read(key))?.status).toBe("working");
+  expect(h.starts()).toHaveLength(1);
+});
+
 test("a machine without room answers held and queues nothing; an unreadable task or a missing sandbox fails with nothing started", async () => {
   const h = world();
   h.w.runnerDown = true;

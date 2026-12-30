@@ -58,6 +58,16 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.invalidTransition;
     case "notPermitted":
       return copy.notPermitted;
+    case "laneUnavailable":
+      return copy.laneUnavailable;
+    case "laneUnreachable":
+      return copy.laneUnreachable;
+    case "laneNotPaused":
+      return copy.laneNotPaused;
+    case "laneNotResumed":
+      return copy.laneNotResumed;
+    case "laneFinished":
+      return copy.laneFinished;
     default:
       return error.message;
   }
