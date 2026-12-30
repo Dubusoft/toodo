@@ -47,7 +47,7 @@ test("adds and removes a dependency", async ({ app, server }) => {
   // Dependencies are edited in the task's details sheet, opened from its title.
   await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: second.title }).click();
   const details = app.getByRole("complementary", { name: "Task details" });
-  await details.getByRole("combobox", { name: `Add dependency to #${second.id}` }).click();
+  await details.getByRole("combobox", { name: `Add dependency to #${second.id}` }).fill("parser");
   await app.getByRole("option", { name: `#${first.id} ${first.title}` }).click();
 
   const dependencies = details.getByRole("group", { name: `Linked tasks of #${second.id}` });

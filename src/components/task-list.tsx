@@ -20,6 +20,7 @@ import {
   useOlderTasksWhileShown,
   useRecentlyCompleted,
   useTaskSearch,
+  useRelatedIds,
   useTasks,
   useWorkspaces,
 } from "@/lib/queries";
@@ -212,7 +213,8 @@ export function TaskList({
   const serverIds = useMemo(() => serverHits && new Set(serverHits.ids), [serverHits]);
   // The document a search result opened, read over the list so closing it returns to the results.
   const [readDocument, setReadDocument] = useState<TaskDocument | null>(null);
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data?.ids ?? [])]);
+  const related = useRelatedIds(detailId);
+  const allTasks = useTasks([shownTask?.id, detailId, ...related, taskNumber(taskFilter.query), ...(search.data?.ids ?? [])]);
   // A list narrowed to finished statuses alone shows the latest completions first, so it loads every task completed
   // lately, also those older than the loaded pages. A workspace only has the list.
   const byCompletion =

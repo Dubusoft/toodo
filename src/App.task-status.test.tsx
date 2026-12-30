@@ -13,10 +13,12 @@ import {
   mocked,
   openDetails,
   openOptions,
+  pickTask,
   renderApp,
   renderWorkspace,
   row,
   setUpApp,
+  suggestedNumbers,
   task,
   taskList,
   toodo,
@@ -651,7 +653,7 @@ describe("App: task status and completion", () => {
     fireEvent.click(screen.getByRole("button", { name: "Complete #2 as shipped by another task" }));
     const shipper = screen.getByRole("combobox", { name: "Task that shipped #2" });
     // Only work that shipped can be named.
-    expect(within(openOptions(shipper)).queryByRole("option", { name: "#3 Add logout" })).not.toBeInTheDocument();
+    expect(suggestedNumbers(shipper, "add")).toEqual([1]);
 
     const done: Task = {
       ...extra,
@@ -662,7 +664,7 @@ describe("App: task status and completion", () => {
     };
     mocked.concludeTask.mockResolvedValue({ status: "ok", data: done });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [batch, done, planned] });
-    chooseOption(shipper, "#1 Add login");
+    pickTask(shipper, 1);
     fireEvent.change(screen.getByRole("textbox", { name: "Shipped note of #2" }), { target: { value: "Fixed in #1" } });
     fireEvent.click(screen.getByRole("button", { name: "Complete as shipped" }));
 
@@ -685,7 +687,7 @@ describe("App: task status and completion", () => {
 
     const details = await openDetails("Verify login");
     const add = within(details).getByRole("combobox", { name: "Add dependency to #2" });
-    chooseOption(add, "#1 Fix login");
+    pickTask(add, 1);
     const confirmation = await screen.findByRole("group", { name: "Confirm prerequisite of #2" });
     mocked.addDependency.mockResolvedValue({ status: "ok", data: "added" });
     mocked.listTasks.mockResolvedValue({
@@ -781,7 +783,7 @@ describe("App: task status and completion", () => {
       ),
     ).toHaveClass("text-muted-foreground");
 
-    chooseOption(add(), "#1 Fix login");
+    pickTask(add(), 1);
     const confirmation = await within(linked).findByRole("group", { name: "Confirm prerequisite of #2" });
     expect(confirmation).toHaveTextContent("Adding #1 as a prerequisite pauses #2");
     // The question takes the place of the prerequisites; the rest of the section stays.
@@ -792,7 +794,7 @@ describe("App: task status and completion", () => {
     expect(screen.queryByRole("group", { name: "Confirm prerequisite of #2" })).not.toBeInTheDocument();
     expect(mocked.addDependency).not.toHaveBeenCalledWith(2, 1, true);
 
-    chooseOption(add(), "#1 Fix login");
+    pickTask(add(), 1);
     const again = await screen.findByRole("group", { name: "Confirm prerequisite of #2" });
     mocked.addDependency.mockResolvedValue({ status: "ok", data: "added" });
     fireEvent.click(within(again).getByRole("button", { name: "Pause and add" }));

@@ -52,8 +52,8 @@ criteria. Say in the description what the outcome is and why. A criterion is eit
 checked by hand or is a URL that Toodo fetches when the task completes. Select
 **Add task**.
 
-To make one task wait for another, pick the prerequisite in "Add dependency..." in the
-task's details, or on the timeline drag from the prerequisite's right handle to the task
+To make one task wait for another, type the prerequisite's number or a part of its title
+under "Must finish first" in the task's details and pick it, or on the timeline drag from the prerequisite's right handle to the task
 that waits for it. A task can start only once every task it depends on is done.
 
 ![Tasks of a workspace, oldest first](images/task-list.png)

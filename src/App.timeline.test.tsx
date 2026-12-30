@@ -8,8 +8,8 @@ import {
   herdr,
   mocked,
   openDetails,
-  openOptions,
   optionNames,
+  pickTask,
   renderApp,
   renderWorkspace,
   row,
@@ -34,15 +34,19 @@ describe("App: timeline", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^herdr/ }));
     const details = await openDetails("Build UI");
     const add = await within(details).findByRole("combobox", { name: "Add dependency to #3" });
-    const groups = within(openOptions(add)).getAllByRole("group");
-    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["herdr", "toodo"]);
-    expect(within(groups[1]).getByRole("option", { name: "#1 Add low level API" })).toBeInTheDocument();
+    // A task of another workspace names it.
+    fireEvent.change(add, { target: { value: "i" } });
+    const options = within(document.getElementById(add.getAttribute("aria-controls")!)!).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      expect.stringMatching(/^#4Write docs/),
+      expect.stringMatching(/^toodo#1Add low level API/),
+    ]);
 
     mocked.listTasks.mockResolvedValue({
       status: "ok",
       data: [api, { ...ui, status: "planned", dependsOn: [1] }, docs],
     });
-    chooseOption(add, "#1 Add low level API");
+    pickTask(add, 1);
     const dependencies = await screen.findByRole("group", { name: "Linked tasks of #3" });
     await waitFor(() => expect(within(dependencies).getByRole("button", { name: "Open toodo #1" })).toBeInTheDocument());
     expect(mocked.addDependency).toHaveBeenCalledWith(3, 1, false);

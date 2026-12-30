@@ -412,7 +412,8 @@ describe("TaskList of a workspace", () => {
     }
     const refs = await within(details).findByRole("list", { name: "Links of #4" });
     expect(within(refs).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["PR#7"]);
-    expect(within(details).getByLabelText("Technical details of #4")).toHaveTextContent("Lanedraft");
+    // Loaded in a part of its own, which may show after the links.
+    expect(await within(details).findByLabelText("Technical details of #4")).toHaveTextContent("Lanedraft");
     const pullRequest = within(refs).getByRole("link", { name: "Pull request #7" });
     expect(pullRequest).toHaveTextContent("#7");
     expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
