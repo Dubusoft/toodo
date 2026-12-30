@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
-import { MarkdownViewer, ViewerFailure, ViewerMarkdown } from "@/components/markdown-viewer";
+import { MarkdownViewer, ViewerDownload, ViewerFailure, ViewerMarkdown } from "@/components/markdown-viewer";
 import { DetailField } from "@/components/task-common";
 import { When } from "@/components/when";
 import type { DocumentId, Task, TaskDocument } from "@/lib/bindings";
@@ -11,6 +11,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { useTaskDocuments, useTaskDocumentText } from "@/lib/queries";
 import type { Messages } from "@/locales/en";
+import { platform } from "@/platform";
 
 /** Where a document came from, in words: the lane that wrote it, or the file attached to the task it copies. */
 function documentSource(source: string, m: Messages): string | null {
@@ -91,15 +92,35 @@ export function TaskDocuments({ task }: { task: Task }) {
 }
 
 /**
+ * Saves a document's whole `text` as a file of its name, or shows it in the mobile app's system viewer. Agents may
+ * name a document without an extension, which the file then gets.
+ */
+function download(name: string, text: string) {
+  const file = new File([text], /\.(md|markdown|txt)$/i.test(name) ? name : `${name}.md`, { type: "text/markdown" });
+  void platform.saveFile(file).catch((error: unknown) => console.error("toodo: download failed", error));
+}
+
+/**
  * A document of a task in the app's Markdown viewer, read in parts until its end, each shown as it comes in. A part
- * that could not be read waits for Retry, the text before it still shown.
+ * that could not be read waits for Retry, the text before it still shown. It can be downloaded once all of it is read.
  */
 export function TaskDocumentViewer({ document, onClose }: { document: TaskDocument; onClose: () => void }) {
   const m = useMessages();
   const copy = m.details.documents;
   const { text, complete, percent, failure, retry } = useTaskDocumentText(document);
   return (
-    <MarkdownViewer title={document.name} subtitle={<DocumentFacts document={document} />} onClose={onClose}>
+    <MarkdownViewer
+      title={document.name}
+      subtitle={<DocumentFacts document={document} />}
+      actions={
+        <ViewerDownload
+          name={document.name}
+          isDisabled={!complete}
+          onClick={() => text !== null && download(document.name, text)}
+        />
+      }
+      onClose={onClose}
+    >
       <div className="flex flex-col gap-4">
         {text !== null && <ViewerMarkdown source={text} />}
         {failure !== null ? (
